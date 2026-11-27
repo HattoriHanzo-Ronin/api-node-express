@@ -51,6 +51,7 @@ const API_ERROR = Object.freeze({
     ftpRenameFailed: "FTP_RENAME_FAILED",
     ftpDeleteFailed: "FTP_DELETE_FAILED",
     ftpConfigurationInvalid: "FTP_CONFIGURATION_INVALID",
+    ftpLockReservationFailed: "FTP_LOCK_RESERVATION_FAILED",
     ftpConnectionCloseFailed: "FTP_CONNECTION_CLOSE_FAILED",
     ftpManagerClosed: "FTP_MANAGER_CLOSED",
     ftpPoolRestoreFailed: "FTP_POOL_RESTORE_FAILED",

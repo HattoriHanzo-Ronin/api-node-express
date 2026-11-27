@@ -16,6 +16,7 @@ export type FtpLockRequest = {
 
 export type ExecuteFtpOperationParams<Client, Result> = {
     authUser: FtpSessionUser;
+    operationId?: string;
     pool: FtpPoolType;
     paths?: string[];
     sharedPaths?: string[];
@@ -33,8 +34,15 @@ export type ExecuteRequiredFtpOperationParams<Client, Result> = ExecuteFtpOperat
 
 export type FtpLockTransferParams = {
     authUser: FtpSessionUser;
+    operationId?: string;
     paths: string[];
     sharedPaths: string[];
     treePaths: string[];
     sharedTreePaths?: string[];
 };
+
+export type FtpLockReservationParams = Pick<FtpLockTransferParams, "authUser" | "paths" | "treePaths"> & {
+    operationId: string;
+};
+
+export type FtpLockReservationId = Pick<FtpLockReservationParams, "authUser" | "operationId">;

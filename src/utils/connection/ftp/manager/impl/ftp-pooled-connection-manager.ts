@@ -9,6 +9,8 @@ import type FtpConnectionManager from "../ftp-connection-manager.js";
 import type {
     ExecuteFtpOperationParams,
     FtpLockRequest,
+    FtpLockReservationParams,
+    FtpLockReservationId,
     FtpLockTransferParams,
     FtpPoolType,
     Release
@@ -46,6 +48,7 @@ const {
 } = ENV;
 const {
     ftpConfigurationInvalid,
+    ftpLockReservationFailed,
     ftpManagerClosed,
     ftpPoolScaleFailed,
     ftpConnectionCloseFailed,
@@ -102,6 +105,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
 
     private createClient: NonNullable<FtpConnectionManagerDependencies["createClient"]>;
     private closeClient: NonNullable<FtpConnectionManagerDependencies["closeClient"]>;
+    private readonly shutdownController = new AbortController();
     private sessions = new Map<string, FtpSession>();
     private totalConnections = 0;
     private activeTransfers = 0;
@@ -118,6 +122,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
     async execute<Result>(params: ExecuteFtpOperationParams<SftpClient, Result>): Promise<Result | undefined>;
     async execute<Result>({
         authUser,
+        operationId,
         pool,
         paths = [],
         sharedPaths = [],
@@ -149,12 +154,13 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             }
 
             if (pool !== "watcher") {
-                releasePaths = await this.lockPaths(
-                    session,
-                    readOnly ? [] : paths,
-                    readOnly ? [...paths, ...sharedPaths] : sharedPaths,
-                    treePaths
-                );
+                const request = this.unreservedPaths(session, operationId, {
+                    paths: readOnly ? [] : paths,
+                    sharedPaths: readOnly ? [...paths, ...sharedPaths] : sharedPaths,
+                    treePaths,
+                    sharedTreePaths: []
+                });
+                releasePaths = await this.lockPaths(session, request.paths, request.sharedPaths, request.treePaths);
             }
 
             connection = await this.acquire(session, pool);
@@ -199,12 +205,31 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         this.touchSession(session);
     }
 
-    async lockTransfer({ authUser, paths, sharedPaths, treePaths, sharedTreePaths }: FtpLockTransferParams) {
+    async lockTransfer({
+        authUser,
+        operationId,
+        paths,
+        sharedPaths,
+        treePaths,
+        sharedTreePaths = []
+    }: FtpLockTransferParams) {
         const session = await this.getSession(authUser);
         this.touchSession(session);
         session.transferLocks += 1;
         try {
-            const release = await this.lockPaths(session, paths, sharedPaths, treePaths, sharedTreePaths);
+            const request = this.unreservedPaths(session, operationId, {
+                paths,
+                sharedPaths,
+                treePaths,
+                sharedTreePaths
+            });
+            const release = await this.lockPaths(
+                session,
+                request.paths,
+                request.sharedPaths,
+                request.treePaths,
+                request.sharedTreePaths
+            );
             let released = false;
             return () => {
                 if (released) {
@@ -224,7 +249,50 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         }
     }
 
+    async reserveTransfer({ authUser, operationId, paths, treePaths }: FtpLockReservationParams) {
+        const session = await this.getSession(authUser);
+        ApiError.handle([
+            {
+                condition: session.pendingReservations.has(operationId),
+                message: "La operación ya tiene una reserva pendiente",
+                apiError: ftpLockReservationFailed
+            }
+        ]);
+        session.pendingReservations.add(operationId);
+        try {
+            const release = await this.lockTransfer({ authUser, operationId, paths, treePaths, sharedPaths: [] });
+            const reservation = session.reservations.get(operationId) ?? { paths: [], treePaths: [], releases: [] };
+            reservation.paths.push(...paths);
+            reservation.treePaths.push(...treePaths);
+            reservation.releases.push(release);
+            session.reservations.set(operationId, reservation);
+        } finally {
+            session.pendingReservations.delete(operationId);
+        }
+    }
+
+    releaseReservation({ authUser, operationId }: FtpLockReservationId) {
+        const session = this.sessions.get(authUser.id);
+        ApiError.handle([
+            {
+                condition: Boolean(session?.pendingReservations.has(operationId)),
+                message: "La operación tiene una reserva pendiente",
+                apiError: ftpLockReservationFailed
+            }
+        ]);
+        const reservation = session?.reservations.get(operationId);
+        if (!session || !reservation) {
+            return;
+        }
+
+        session.reservations.delete(operationId);
+        reservation.releases.forEach((release) => release());
+    }
+
     async closeAll() {
+        this.shutdownController.abort(
+            new ApiError({ message: "El gestor SFTP se ha cerrado", apiError: ftpManagerClosed })
+        );
         for (const pending of this.transferQueue.splice(0)) {
             pending.reject(new ApiError({ message: "El gestor SFTP se ha cerrado", apiError: ftpManagerClosed }));
         }
@@ -260,6 +328,13 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
     }
 
     private async getSession(authUser: FtpSessionUser): Promise<FtpSession> {
+        ApiError.handle([
+            {
+                condition: this.shutdownController.signal.aborted,
+                message: "El gestor SFTP se ha cerrado",
+                apiError: ftpManagerClosed
+            }
+        ]);
         let session = this.sessions.get(authUser.id);
         if (session) {
             return session;
@@ -276,6 +351,8 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             lockedPaths: new Map<string, { exclusive: boolean; shared: number }>(),
             lockedTrees: new Set<string>(),
             sharedTrees: new Map<string, number>(),
+            reservations: new Map(),
+            pendingReservations: new Set(),
             transferLocks: 0,
             lockQueue: [],
             closing: false,
@@ -659,6 +736,18 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         treePaths: string[],
         sharedTreePaths: string[] = []
     ): Promise<Release> {
+        ApiError.handle([
+            {
+                condition: this.shutdownController.signal.aborted,
+                message: "El gestor SFTP se ha cerrado",
+                apiError: ftpManagerClosed
+            },
+            {
+                condition: session.closing,
+                message: "La sesión SFTP se ha cerrado",
+                apiError: ftpSessionClosed
+            }
+        ]);
         const request = this.normalizeLockRequest(paths, sharedPaths, treePaths, sharedTreePaths);
         const queuedRequest = {
             ...request,
@@ -848,6 +937,32 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             ["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT"].includes(code) ||
             /connection|socket|channel|not connected/i.test(error.message)
         );
+    }
+
+    private unreservedPaths(
+        session: FtpSession,
+        operationId: string | undefined,
+        request: FtpLockRequest
+    ): FtpLockRequest {
+        const reservation = operationId ? session.reservations.get(operationId) : undefined;
+        if (!reservation) {
+            return request;
+        }
+
+        const covered = (path: string) => {
+            return (
+                reservation.paths.includes(path) || reservation.treePaths.some((tree) => this.isWithinPath(path, tree))
+            );
+        };
+        const coveredTree = (path: string) => {
+            return reservation.treePaths.some((tree) => this.isWithinPath(path, tree));
+        };
+        return {
+            paths: request.paths.filter((path) => !covered(path)),
+            sharedPaths: request.sharedPaths.filter((path) => !covered(path)),
+            treePaths: request.treePaths.filter((path) => !coveredTree(path)),
+            sharedTreePaths: request.sharedTreePaths.filter((path) => !coveredTree(path))
+        };
     }
 
     private normalizeLockRequest(
