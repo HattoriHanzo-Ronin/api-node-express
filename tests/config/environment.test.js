@@ -13,6 +13,7 @@ const validEnvironment = {
     DB: "api",
     HOSTFTP: "ftp",
     PORTFTP: "22",
+    SFTP_MONITOR_SOCKET: "/run/sftp-monitor/monitor.unix",
     FTP_MAX_CONNECTIONS: "100",
     FTP_MAX_TRANSFERS: "16",
     FTP_IDLE_TIMEOUT: "900000",
@@ -57,6 +58,7 @@ describe("environment", () => {
             jwtAccessTokenExpiresIn: "30min",
             memoryCacheMaxSize: 2147483648,
             routerCpanelServiceUrl: "http://router-cpanel-service:3000",
+            sftpMonitorSocket: "/run/sftp-monitor/monitor.unix",
             socketMaxConnectionsPerUser: 3
         });
     });
@@ -71,6 +73,14 @@ describe("environment", () => {
     it.each(["LOG_LEVEL", "LOG_DIRECTORY", "LOG_RETENTION_WEEKS"])("should require %s", async (key) => {
         setEnvironment(validEnvironment);
         vi.stubEnv(key, undefined);
+        await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
+            code: "CONFIGURATION_INVALID"
+        });
+    });
+
+    it("requires a monitor socket path", async () => {
+        setEnvironment(validEnvironment);
+        vi.stubEnv("SFTP_MONITOR_SOCKET", "");
         await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
             code: "CONFIGURATION_INVALID"
         });

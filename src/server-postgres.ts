@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { createApp } from "./app.js";
 import Logger from "./utils/logger/logger.js";
 import { LOG_EVENT } from "./config/log-events.js";
@@ -54,9 +55,13 @@ import DefaultSocketSessionsService from "./services/impl/default-socket-session
 import SocketSessionsController from "./controllers/socket-sessions-controller.js";
 import DefaultSocketSessionsFacade from "./facades/impl/default-socket-sessions-facade.js";
 import WebSocketEventsGateway from "./utils/gateways/impl/socket-events-gateway.js";
+import SftpMonitorGateway from "./utils/gateways/impl/sftp-monitor-gateway.js";
+import SftpMonitorSocket from "./utils/connection/sftp-monitor-socket.js";
+import DefaultSftpMonitorService from "./services/impl/default-sftp-monitor-service.js";
 import type { AuthAccessTokenPayload, AuthRefreshTokenPayload, VerifiedAccessToken } from "./types/auth/auth-facade.js";
 
 const tx = PostgresClient.executeTx;
+const { sftpMonitorServerFailed } = LOG_EVENT;
 const { jwtAccessTokenExpiresIn, jwtRefreshTokenExpiresIn, routerCpanelServiceUrl } = ENV;
 const { jwtSecret, refreshJwtSecret } = SECRETS;
 const {
@@ -182,6 +187,31 @@ const app = createApp({
 const server = createServer(app);
 socketGateway.attach({ server });
 const logger = Logger.getLogger({ name: "server" });
+const sftpMonitorService = new DefaultSftpMonitorService();
+const sftpMonitorGateway = new SftpMonitorGateway({ sftpMonitorService });
+const sftpMonitorServer = createNetServer();
+const sftpMonitorSocket = new SftpMonitorSocket({ server: sftpMonitorServer, socketPath: ENV.sftpMonitorSocket });
+sftpMonitorGateway.attach({ server: sftpMonitorServer });
+try {
+    await sftpMonitorSocket.listen();
+} catch (error) {
+    logger.error({
+        event: sftpMonitorServerFailed,
+        message: "Failed to start SFTP monitor server",
+        context: `Socket: ${ENV.sftpMonitorSocket}`,
+        error
+    });
+    throw error;
+}
+
+sftpMonitorServer.on("error", (error) => {
+    logger.error({
+        event: sftpMonitorServerFailed,
+        message: "SFTP monitor server failed",
+        context: `Socket: ${ENV.sftpMonitorSocket}`,
+        error
+    });
+});
 server.listen(ENV.port, () => logger.info({ event: LOG_EVENT.serviceStarted, message: "API started" }));
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -189,6 +219,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
         await ftpConnectionManager.closeAll();
         socketSessionsService.closeAll();
         socketGateway.close();
+        sftpMonitorGateway.close();
+        await sftpMonitorSocket.close();
         process.exit(0);
     });
 }
