@@ -17,6 +17,7 @@ export type Environment = Readonly<{
     dbName: string;
     ftpHost: string;
     ftpPort: number;
+    sftpMonitorSocket: string;
     ftpMaxConnections: number;
     ftpMaxTransfers: number;
     ftpIdleTimeout: number;

@@ -20,6 +20,7 @@ const {
     DB,
     HOSTFTP,
     PORTFTP,
+    SFTP_MONITOR_SOCKET,
     FTP_MAX_CONNECTIONS,
     FTP_MAX_TRANSFERS,
     FTP_IDLE_TIMEOUT,
@@ -63,6 +64,7 @@ const ENV: Environment = Object.freeze(
         dbName: DB,
         ftpHost: HOSTFTP,
         ftpPort: Number(PORTFTP),
+        sftpMonitorSocket: SFTP_MONITOR_SOCKET,
         ftpMaxConnections: Number(FTP_MAX_CONNECTIONS),
         ftpMaxTransfers: Number(FTP_MAX_TRANSFERS),
         ftpIdleTimeout: Number(FTP_IDLE_TIMEOUT),
@@ -131,7 +133,9 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
                 break;
             }
             case "string": {
-                const validStrings = key === "logDirectory" ? value.trim().length > 0 : value.length > 0;
+                const validStrings = ["logDirectory", "sftpMonitorSocket"].includes(key)
+                    ? value.trim().length > 0
+                    : value.length > 0;
                 const validUrls =
                     !["thumbnailGeneratorUrl", "routerCpanelServiceUrl"].includes(key) || URL.canParse(value);
                 invalidConfig(!validStrings || !validUrls);
