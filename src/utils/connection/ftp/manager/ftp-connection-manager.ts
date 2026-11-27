@@ -1,6 +1,8 @@
 import type {
     ExecuteFtpOperationParams,
     ExecuteRequiredFtpOperationParams,
+    FtpLockReservationParams,
+    FtpLockReservationId,
     FtpLockTransferParams,
     FtpSessionUser,
     Release
@@ -15,15 +17,16 @@ export default interface FtpConnectionManager<Client> {
     /**
      * Executes an FTP operation
      *
-     * @param authUser Authenticated user
-     * @param pool Operation connection type
-     * @param paths Exclusively locked paths
-     * @param sharedPaths Shared locked paths
-     * @param treePaths Exclusively locked paths and their descendants
-     * @param skipLocked Whether to omit the operation when a path is locked
-     * @param readOnly Whether paths use shared locks
-     * @param transfer Whether the operation reserves a transfer position
-     * @param callback Operation
+     * @param params.authUser Authenticated user
+     * @param params.operationId Identifier of the operation holding a reservation
+     * @param params.pool Operation connection type
+     * @param params.paths Exclusively locked paths
+     * @param params.sharedPaths Shared locked paths
+     * @param params.treePaths Exclusively locked paths and their descendants
+     * @param params.skipLocked Whether to omit the operation when a path is locked
+     * @param params.readOnly Whether paths use shared locks
+     * @param params.transfer Whether the operation reserves a transfer position
+     * @param params.callback Operation
      * @returns Operation result, or undefined when the operation is omitted
      */
     execute<Result>(params: ExecuteRequiredFtpOperationParams<Client, Result>): Promise<Result>;
@@ -47,14 +50,33 @@ export default interface FtpConnectionManager<Client> {
     /**
      * Locks paths for the lifetime of a transfer session
      *
-     * @param authUser Authenticated user
-     * @param paths Exclusively locked paths
-     * @param sharedPaths Shared locked paths
-     * @param treePaths Exclusively locked paths and their descendants
-     * @param sharedTreePaths Shared locked paths and their descendants
+     * @param params.authUser Authenticated user
+     * @param params.operationId Identifier of the operation holding a reservation
+     * @param params.paths Exclusively locked paths
+     * @param params.sharedPaths Shared locked paths
+     * @param params.treePaths Exclusively locked paths and their descendants
+     * @param params.sharedTreePaths Shared locked paths and their descendants
      * @returns Lock release function
      */
     lockTransfer(params: FtpLockTransferParams): Promise<Release>;
+
+    /**
+     * Reserves paths for an operation and its steps
+     *
+     * @param params.operationId Operation identifier
+     * @param params.authUser Authenticated user
+     * @param params.paths Exclusively reserved paths
+     * @param params.treePaths Exclusively reserved paths and descendants
+     */
+    reserveTransfer(params: FtpLockReservationParams): Promise<void>;
+
+    /**
+     * Releases an operation's reserved paths
+     *
+     * @param params.authUser Authenticated user
+     * @param params.operationId Operation identifier
+     */
+    releaseReservation(params: FtpLockReservationId): void;
 
     /**
      * Closes every managed FTP connection

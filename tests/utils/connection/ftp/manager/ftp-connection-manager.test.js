@@ -228,6 +228,106 @@ describe("FtpPooledConnectionManager", () => {
         await writeOperation;
     });
 
+    it("keeps reserved paths locked for other operations until released by ID", async () => {
+        await manager.reserveTransfer({ authUser, operationId: "move", paths: ["source/a"], treePaths: ["source/a"] });
+        await manager.reserveTransfer({ authUser, operationId: "move", paths: ["target/a"], treePaths: [] });
+        const calls = [];
+        const waiting = manager.execute({
+            authUser,
+            pool: "interactive",
+            paths: ["source/a/child"],
+            callback: async () => calls.push("other")
+        });
+        await manager.execute({
+            authUser,
+            operationId: "move",
+            pool: "interactive",
+            paths: ["source/a/child", "target/a"],
+            callback: async () => calls.push("owner")
+        });
+        expect(calls).toEqual(["owner"]);
+        manager.releaseReservation({ authUser, operationId: "move" });
+        await waiting;
+        expect(calls).toEqual(["owner", "other"]);
+    });
+
+    it("does not bypass locks outside the operation reservation", async () => {
+        await manager.reserveTransfer({ authUser, operationId: "move", paths: ["source/a"], treePaths: [] });
+        const release = await manager.lockTransfer({ authUser, paths: ["source/b"], sharedPaths: [], treePaths: [] });
+        const calls = [];
+        const waiting = manager
+            .lockTransfer({
+                authUser,
+                operationId: "move",
+                paths: ["source/a", "source/b"],
+                sharedPaths: [],
+                treePaths: []
+            })
+            .then((unlock) => {
+                calls.push("owner");
+                unlock();
+            });
+        await Promise.resolve();
+        expect(calls).toEqual([]);
+        release();
+        await waiting;
+        expect(calls).toEqual(["owner"]);
+        manager.releaseReservation({ authUser, operationId: "move" });
+    });
+
+    it("keeps reservations isolated by user and requires the matching operation ID", async () => {
+        const otherUser = { id: "other-user" };
+        await manager.reserveTransfer({ authUser, operationId: "move", paths: ["files/a"], treePaths: [] });
+        await manager.reserveTransfer({ authUser: otherUser, operationId: "move", paths: ["files/a"], treePaths: [] });
+        const calls = [];
+        const waiting = manager.execute({
+            authUser,
+            pool: "interactive",
+            paths: ["files/a"],
+            callback: async () => calls.push("unreserved")
+        });
+        manager.releaseReservation({ authUser: otherUser, operationId: "move" });
+        await manager.execute({
+            authUser,
+            operationId: "move",
+            pool: "interactive",
+            paths: ["files/a"],
+            callback: async () => calls.push("owner")
+        });
+        expect(calls).toEqual(["owner"]);
+        manager.releaseReservation({ authUser, operationId: "move" });
+        manager.releaseReservation({ authUser, operationId: "move" });
+        await waiting;
+        expect(calls).toEqual(["owner", "unreserved"]);
+    });
+
+    it("rejects a queued reservation when the manager closes", async () => {
+        await manager.reserveTransfer({ authUser, operationId: "first", paths: ["files/a"], treePaths: [] });
+        const waiting = manager.reserveTransfer({ authUser, operationId: "second", paths: ["files/a"], treePaths: [] });
+        const result = expect(waiting).rejects.toMatchObject({ code: "FTP_MANAGER_CLOSED" });
+        await Promise.resolve();
+        await manager.closeAll();
+        await result;
+    });
+
+    it("does not release a reservation while an extension is waiting", async () => {
+        await manager.reserveTransfer({ authUser, operationId: "move", paths: ["files/a"], treePaths: [] });
+        const unlock = await manager.lockTransfer({ authUser, paths: ["files/b"], sharedPaths: [], treePaths: [] });
+        const extension = manager.reserveTransfer({
+            authUser,
+            operationId: "move",
+            paths: ["files/a", "files/b"],
+            treePaths: []
+        });
+        await Promise.resolve();
+        expect(() => manager.releaseReservation({ authUser, operationId: "move" })).toThrow(
+            "La operación tiene una reserva pendiente"
+        );
+        unlock();
+        await extension;
+        manager.releaseReservation({ authUser, operationId: "move" });
+    });
+
     it("should allow operations on different paths", async () => {
         await manager.touch({ authUser });
         const check = deferred();
