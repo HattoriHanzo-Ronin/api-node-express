@@ -42,7 +42,7 @@ export type FtpSession = {
     lockedPaths: Map<string, FtpPathLock>;
     lockedTrees: Set<string>;
     sharedTrees: Map<string, number>;
-    reservations: Map<string, Pick<FtpLockRequest, "paths" | "treePaths"> & { releases: Release[] }>;
+    reservations: Map<string, Pick<FtpLockRequest, "paths" | "sharedPaths" | "treePaths"> & { releases: Release[] }>;
     pendingReservations: Set<string>;
     transferLocks: number;
     lockQueue: FtpLockPending[];

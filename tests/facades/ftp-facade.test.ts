@@ -29,6 +29,7 @@ const createFtpServiceMock = () => ({
     copy: vi.fn(),
     rename: vi.fn(),
     createUpload: vi.fn(),
+    rollbackUpload: vi.fn(),
     upload: vi.fn(),
     completeUpload: vi.fn(),
     cancelTransfer: vi.fn(),
@@ -132,6 +133,41 @@ describe("FtpFacade", () => {
             ftpOperationsFacade.getById.mockResolvedValue({ ...operation, status: "COMPLETED" });
             await ftpFacade.recoverDeletes({ ownerId: "user-id" });
             expect(ftpService.delete).not.toHaveBeenCalled();
+        });
+        it("recovers interrupted uploads after the user connects", async () => {
+            const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+            const operation = {
+                id: "operation-id",
+                type: "UPLOAD",
+                status: "PENDING",
+                items: [{ id: "item-id", destination_path: "files/a.txt", status: "APPLYING" }]
+            };
+            ftpOperationsFacade.getAll.mockResolvedValue([operation]);
+            ftpOperationsFacade.getById.mockResolvedValue(operation);
+            ftpService.delete.mockImplementation(async ({ entries, onStart, onApplied }) => {
+                await onStart(entries[0]);
+                await onApplied(entries[0]);
+            });
+            await ftpFacade.dir({ dir: "files", authUser });
+            expect(ftpService.delete).not.toHaveBeenCalled();
+            await ftpFacade.recoverUploads({ ownerId: authUser.id });
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledWith({ id: "operation-id", status: "FAILED" });
+            expect(ftpService.delete).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    authUser: { id: authUser.id },
+                    dir: "files",
+                    entries: [{ name: "a.txt" }],
+                    recovery: true
+                })
+            );
+            expect(ftpOperationsFacade.updateItemStatus).toHaveBeenNthCalledWith(1, {
+                id: "item-id",
+                status: "RESTORING"
+            });
+            expect(ftpOperationsFacade.updateItemStatus).toHaveBeenNthCalledWith(2, {
+                id: "item-id",
+                status: "RESTORED"
+            });
         });
         it("reuses the existing watcher when a directory is removed and listed again before its timer fires", async () => {
             const data = {
@@ -543,6 +579,178 @@ describe("FtpFacade", () => {
                 entity: "ftp",
                 data: { dir: "files", version: expect.any(String) },
                 ownerId: authUser.id
+            });
+        });
+
+        it("persists upload roots and updates their state through service callbacks", async () => {
+            const authUser = { iat: 1, exp: 2, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries = [
+                { path: "photos/a.jpg", type: "FILE" as const },
+                { path: "photos/b.jpg", type: "FILE" as const }
+            ];
+            ftpOperationsFacade.create.mockResolvedValue({
+                id: "operation-id",
+                parent_id: null,
+                items: [{ id: "item-id", source_path: null, destination_path: "files/photos" }]
+            });
+            ftpService.createUpload.mockImplementation(async ({ onPrepared }) => {
+                const lifecycle = await onPrepared({ id: "upload-id", entries });
+                await lifecycle.start({ root: "photos", destination: "files/photos" });
+                await lifecycle.applied({ root: "photos" });
+                return { id: "upload-id", entries };
+            });
+            await ftpFacade.createUpload({ dir: "files", entries, authUser });
+            expect(ftpOperationsFacade.create).toHaveBeenCalledWith({
+                clientTx: {},
+                operation: { user_id: "user-id", type: "UPLOAD" },
+                items: [{ source_path: null, destination_path: "files/photos" }]
+            });
+            expect(ftpOperationsFacade.updateItemStatus).toHaveBeenNthCalledWith(1, {
+                id: "item-id",
+                status: "APPLYING"
+            });
+            expect(ftpOperationsFacade.updateItemStatus).toHaveBeenNthCalledWith(2, {
+                id: "item-id",
+                status: "APPLIED"
+            });
+            ftpService.completeUpload.mockImplementation(({ onComplete }) => onComplete({ dir: "files" }));
+            await ftpFacade.completeUpload({ id: "upload-id", authUser });
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledWith({ id: "operation-id", status: "COMPLETED" });
+        });
+
+        it("coordinates rollback in the facade and propagates the original upload error", async () => {
+            const authUser = { iat: 1, exp: 2, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries = [{ path: "a.txt", type: "FILE" as const }];
+            const failure = new Error("upload failed");
+            ftpOperationsFacade.create.mockResolvedValue({
+                id: "operation-id",
+                parent_id: null,
+                items: [{ id: "item-id", source_path: null, destination_path: "files/a.txt" }]
+            });
+            ftpService.createUpload.mockImplementation(async ({ onPrepared }) => {
+                await onPrepared({ id: "upload-id", entries });
+                return { id: "upload-id", entries };
+            });
+            ftpService.upload.mockRejectedValue(failure);
+            ftpService.rollbackUpload.mockResolvedValue({ failed: false, connectionLost: false });
+            await ftpFacade.createUpload({ dir: "files", entries, authUser });
+            await expect(ftpFacade.uploadEntry({ id: "upload-id", entryPath: "a.txt", authUser })).rejects.toBe(
+                failure
+            );
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenNthCalledWith(1, {
+                id: "operation-id",
+                status: "ROLLING_BACK"
+            });
+            expect(ftpService.rollbackUpload).toHaveBeenCalledWith({ id: "upload-id", authUser });
+            expect(ftpOperationsFacade.updateStatus.mock.invocationCallOrder[0]).toBeLessThan(
+                ftpService.rollbackUpload.mock.invocationCallOrder[0]
+            );
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenNthCalledWith(2, {
+                id: "operation-id",
+                status: "FAILED"
+            });
+        });
+
+        it("does not roll back an upload while its completion is being recorded", async () => {
+            const authUser = { iat: 1, exp: 2, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries = [{ path: "a.txt", type: "FILE" as const }];
+            const recording = Promise.withResolvers<void>();
+            ftpService.createUpload.mockImplementation(async ({ onPrepared }) => {
+                await onPrepared({ id: "upload-id", entries });
+                return { id: "upload-id", entries };
+            });
+            ftpService.completeUpload.mockImplementation(({ onComplete }) => onComplete({ dir: "files" }));
+            ftpOperationsFacade.updateStatus.mockReturnValue(recording.promise);
+            await ftpFacade.createUpload({ dir: "files", entries, authUser });
+            const completion = ftpFacade.completeUpload({ id: "upload-id", authUser });
+            await vi.waitFor(() => expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledOnce());
+
+            await expect(ftpFacade.cancelTransfer({ id: "upload-id", authUser })).rejects.toMatchObject({
+                status: 409
+            });
+            recording.resolve();
+            await completion;
+            expect(ftpService.rollbackUpload).not.toHaveBeenCalled();
+        });
+
+        it("keeps the upload in rollback when cleanup loses the connection", async () => {
+            const authUser = { iat: 1, exp: 2, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries = [{ path: "a.txt", type: "FILE" as const }];
+            ftpOperationsFacade.create.mockResolvedValue({
+                id: "operation-id",
+                parent_id: null,
+                items: [{ id: "item-id", source_path: null, destination_path: "files/a.txt" }]
+            });
+            ftpService.createUpload.mockImplementation(async ({ onPrepared }) => {
+                await onPrepared({ id: "upload-id", entries });
+                return { id: "upload-id", entries };
+            });
+            ftpService.upload.mockRejectedValue(new Error("connection closed"));
+            ftpService.rollbackUpload.mockResolvedValue({ failed: false, connectionLost: true });
+            await ftpFacade.createUpload({ dir: "files", entries, authUser });
+            await expect(ftpFacade.uploadEntry({ id: "upload-id", entryPath: "a.txt", authUser })).rejects.toThrow(
+                "connection closed"
+            );
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledOnce();
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledWith({
+                id: "operation-id",
+                status: "ROLLING_BACK"
+            });
+        });
+
+        it("resumes cleanup when the pools reopen during the live rollback", async () => {
+            const authUser = { iat: 1, exp: 2, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries = [{ path: "a.txt", type: "FILE" as const }];
+            const operation = {
+                id: "operation-id",
+                type: "UPLOAD",
+                status: "ROLLING_BACK",
+                items: [{ id: "item-0", destination_path: "files/a.txt", status: "APPLYING" }]
+            };
+            const cleanup = Promise.withResolvers<{ failed: boolean; connectionLost: boolean }>();
+            ftpOperationsFacade.getAll.mockResolvedValue([operation]);
+            ftpOperationsFacade.getById.mockResolvedValue(operation);
+            ftpService.createUpload.mockImplementation(async ({ onPrepared }) => {
+                await onPrepared({ id: "upload-id", entries });
+                return { id: "upload-id", entries };
+            });
+            ftpService.rollbackUpload.mockReturnValue(cleanup.promise);
+            await ftpFacade.createUpload({ dir: "files", entries, authUser });
+            const cancellation = ftpFacade.cancelTransfer({ id: "upload-id", authUser });
+            await vi.waitFor(() => expect(ftpService.rollbackUpload).toHaveBeenCalledOnce());
+
+            const recovery = ftpFacade.recoverUploads({ ownerId: authUser.id });
+            await vi.waitFor(() => expect(ftpOperationsFacade.getAll).toHaveBeenCalledOnce());
+            expect(ftpService.delete).not.toHaveBeenCalled();
+            cleanup.resolve({ failed: false, connectionLost: true });
+            await Promise.all([cancellation, recovery]);
+            expect(ftpService.delete).toHaveBeenCalledOnce();
+        });
+
+        it("coordinates an expired upload as a cancellation", async () => {
+            const authUser = { iat: 1, exp: 2, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries = [{ path: "a.txt", type: "FILE" as const }];
+            let expire: (() => Promise<void>) | undefined;
+            ftpOperationsFacade.create.mockResolvedValue({
+                id: "operation-id",
+                parent_id: null,
+                items: [{ id: "item-id", source_path: null, destination_path: "files/a.txt" }]
+            });
+            ftpService.createUpload.mockImplementation(async ({ onPrepared, onExpired }) => {
+                await onPrepared({ id: "upload-id", entries });
+                expire = () => onExpired({ id: "upload-id" });
+                return { id: "upload-id", entries };
+            });
+            ftpService.rollbackUpload.mockResolvedValue({ failed: false, connectionLost: false });
+            await ftpFacade.createUpload({ dir: "files", entries, authUser });
+            await expire?.();
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenNthCalledWith(1, {
+                id: "operation-id",
+                status: "ROLLING_BACK"
+            });
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenNthCalledWith(2, {
+                id: "operation-id",
+                status: "CANCELLED"
             });
         });
 

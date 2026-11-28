@@ -18,7 +18,8 @@ import type {
     FtpThumbnailsParams,
     FtpTransferParams,
     FtpUploadParams,
-    FtpUploadSession
+    FtpUploadSession,
+    FtpUploadRollbackResult
 } from "../types/ftp/ftp-service.js";
 
 export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thumbnail, SourceEntry> {
@@ -125,9 +126,20 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.dir Directory path
      * @param params.entries Upload entries
      * @param params.authUser Authenticated user
+     * @param [params.onPrepared] Callback receiving resolved upload entries
+     * @param [params.onExpired] Callback when the upload expires
      * @returns Upload session
      */
     createUpload(params: FtpCreateUploadParams): Promise<FtpUploadSession>;
+
+    /**
+     * Cleans up a failed or cancelled upload
+     *
+     * @param params.id Session identifier
+     * @param params.authUser Authenticated user
+     * @returns Cleanup outcome
+     */
+    rollbackUpload(params: FtpTransferParams): Promise<FtpUploadRollbackResult>;
 
     /**
      * Uploads a session entry
@@ -188,11 +200,12 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.entries Entries to delete
      * @param params.authUser Authenticated user
      * @param [params.operationId] Identifier of the operation holding a reservation
-     * @param params.onEntry Entry callback
+     * @param [params.onEntry] Entry callback
      * @param [params.onStart] Callback before deleting an entry
      * @param [params.onApplied] Callback after deleting an entry
      * @param [params.onConnectionFailure] Callback when the connection closes
      * @param [params.recovery] Whether to resume an interrupted deletion
+     * @param [params.recursive] Whether to delete directory contents
      * @param [params.onComplete] Completion callback
      */
     delete(params: FtpDeleteParams): Promise<void>;

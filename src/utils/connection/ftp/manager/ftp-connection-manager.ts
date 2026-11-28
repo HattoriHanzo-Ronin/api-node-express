@@ -78,6 +78,7 @@ export default interface FtpConnectionManager<Client> {
      * @param params.authUser Authenticated user
      * @param params.operationId Operation identifier
      * @param params.paths Locked paths
+     * @param [params.sharedPaths] Paths held with shared locks
      * @param params.treePaths Locked paths and descendants
      * @param params.release Lock release function
      */

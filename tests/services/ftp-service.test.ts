@@ -1167,6 +1167,136 @@ describe("FtpService", () => {
     });
 
     describe("upload", () => {
+        it("cleans uploaded files before a queued rename can take their parent lock", async () => {
+            mockClient.list.mockReset().mockResolvedValue([]);
+            mockClient.put.mockReset().mockResolvedValue(undefined);
+            const { id } = await ftpService.createUpload({
+                dir: "files",
+                entries: [{ path: "a.txt", type: "FILE" }],
+                authUser
+            });
+            await ftpService.upload({
+                id,
+                entryPath: "a.txt",
+                authUser,
+                file: { originalname: "a.txt", mimetype: "application/octet-stream", stream: Readable.from("data") }
+            });
+            const rename = ftpService.rename({
+                dir: ".",
+                entry: { name: "files", type: "DIR" },
+                newName: "renamed",
+                authUser
+            });
+            await ftpService.dir({ dir: ".", authUser });
+            expect(mockClient.rename).not.toHaveBeenCalled();
+
+            await expect(ftpService.rollbackUpload({ id, authUser })).resolves.toEqual({
+                failed: false,
+                connectionLost: false
+            });
+            await rename;
+            const [, uploadedPath] = mockClient.put.mock.calls[0];
+            expect(mockClient.delete).toHaveBeenCalledWith(uploadedPath);
+            expect(mockClient.delete.mock.invocationCallOrder[0]).toBeLessThan(
+                mockClient.rename.mock.invocationCallOrder[0]
+            );
+        });
+
+        it("allows directory listings while an interrupted upload is cleaned up", async () => {
+            mockClient.list.mockReset().mockResolvedValue([]);
+            mockClient.exists.mockReset().mockResolvedValue("d");
+            mockClient.rmdir.mockReset();
+            let finish = () => {};
+            const removing = new Promise<void>((resolve) => {
+                finish = resolve;
+            });
+            mockClient.rmdir.mockImplementationOnce(() => removing);
+            const recovery = ftpService.delete({
+                authUser,
+                dir: "upload",
+                entries: [{ name: "folder" }],
+                recovery: true
+            });
+            await vi.waitFor(() => expect(mockClient.rmdir).toHaveBeenCalled());
+            await expect(ftpService.dir({ dir: "upload/folder", authUser })).resolves.toEqual([]);
+            finish();
+            await recovery;
+        });
+
+        it("persists each root before writing and records cancellation after cleanup", async () => {
+            mockClient.list.mockReset().mockResolvedValue([]);
+            mockClient.put.mockReset().mockResolvedValue(undefined);
+            const lifecycle = {
+                start: vi.fn(),
+                applied: vi.fn(),
+                rollback: vi.fn(),
+                restoring: vi.fn(),
+                restored: vi.fn(),
+                finish: vi.fn(),
+                detach: vi.fn()
+            };
+            const session = await ftpService.createUpload({
+                dir: "upload",
+                entries: [{ path: "file.txt", type: "FILE" }],
+                authUser,
+                onPrepared: async () => lifecycle
+            });
+            await ftpService.upload({
+                id: session.id,
+                entryPath: "file.txt",
+                authUser,
+                file: { originalname: "file.txt", mimetype: "application/octet-stream", stream: Readable.from("data") }
+            });
+            expect(lifecycle.start).toHaveBeenCalledWith({ root: "file.txt", destination: expect.any(String) });
+            expect(mockClient.put.mock.calls[0][1]).toBe(lifecycle.start.mock.calls[0][0].destination);
+            expect(lifecycle.start.mock.invocationCallOrder[0]).toBeLessThan(
+                mockClient.put.mock.invocationCallOrder[0]
+            );
+            expect(lifecycle.applied).toHaveBeenCalledWith({ root: "file.txt" });
+            await ftpService.cancelTransfer({ id: session.id, authUser });
+            expect(lifecycle.restoring).toHaveBeenCalledWith({ root: "file.txt" });
+            expect(lifecycle.restored).toHaveBeenCalledWith({ root: "file.txt" });
+        });
+
+        it("leaves cleanup pending when the SFTP connection closes during an upload", async () => {
+            const lifecycle = {
+                start: vi.fn(),
+                applied: vi.fn(),
+                rollback: vi.fn(),
+                restoring: vi.fn(),
+                restored: vi.fn(),
+                finish: vi.fn(),
+                detach: vi.fn()
+            };
+            const session = await ftpService.createUpload({
+                dir: "upload",
+                entries: [{ path: "file.txt", type: "FILE" }],
+                authUser,
+                onPrepared: async () => lifecycle
+            });
+            const stream = new PassThrough();
+            const destination = new PassThrough();
+            mockClient.createWriteStream.mockReturnValueOnce(destination);
+            const upload = ftpService.upload({
+                id: session.id,
+                entryPath: "file.txt",
+                authUser,
+                file: { originalname: "file.txt", mimetype: "application/octet-stream", stream }
+            });
+            await vi.waitFor(() => expect(mockClient.createWriteStream).toHaveBeenCalled());
+            const close = mockClient.on.mock.calls.filter(([event]) => event === "close").at(-1)?.[1];
+            expect(close).toBeDefined();
+            close();
+            await expect(upload).rejects.toThrow("Error al subir los datos");
+            await expect(ftpService.rollbackUpload({ id: session.id, authUser })).resolves.toEqual({
+                failed: false,
+                connectionLost: true
+            });
+            expect(stream.destroyed).toBe(true);
+            expect(destination.destroyed).toBe(true);
+            expect(lifecycle.restored).not.toHaveBeenCalled();
+        });
+
         it("should protect the directory until completion processing finishes", async () => {
             const session = await ftpService.createUpload({ dir: "files/sub", entries: [], authUser });
             let resume!: (value: string) => void;
@@ -1201,6 +1331,7 @@ describe("FtpService", () => {
                     }
                 })
             ).rejects.toThrow("list failed");
+            await ftpService.rollbackUpload({ id: session.id, authUser });
             await ftpService.rename({
                 dir: ".",
                 entry: { name: "files", type: "DIR" },
@@ -1509,9 +1640,8 @@ describe("FtpService", () => {
             await ftpService.upload({ id: session.id, entryPath: "images/photo.jpg", file: photo, authUser });
             await ftpService.upload({ id: session.id, entryPath: "document.txt", file: document, authUser });
             await ftpService.cancelTransfer({ id: session.id, authUser });
-            expect(mockClient.delete).toHaveBeenCalledWith("upload/new/images/photo.jpg");
-            expect(mockClient.delete).toHaveBeenCalledWith("upload/new/document.txt");
-            expect(mockClient.rmdir).toHaveBeenCalledWith("upload/new/images", false);
+            expect(mockClient.delete).toHaveBeenCalledExactlyOnceWith("upload/new/document.txt");
+            expect(mockClient.rmdir).toHaveBeenCalledWith("upload/new/images", true);
             expect(mockClient.rmdir).toHaveBeenCalledWith("upload/new", false);
             expect(mockClient.rmdir).not.toHaveBeenCalledWith("upload", false);
         });
@@ -1553,6 +1683,7 @@ describe("FtpService", () => {
                     authUser
                 })
             ).rejects.toThrow("Error al subir los datos");
+            await ftpService.rollbackUpload({ id: session.id, authUser });
             expect(mockClient.delete).toHaveBeenCalledWith("upload/first.txt");
             expect(mockClient.delete).toHaveBeenCalledWith("upload/second.txt");
             await expect(

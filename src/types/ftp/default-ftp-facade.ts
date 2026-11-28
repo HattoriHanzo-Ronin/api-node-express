@@ -11,6 +11,7 @@ import type { ServerResponse } from "node:http";
 import type { FtpDownloadStream, FtpSourceEntry } from "./default-ftp-service.js";
 import type { UploadedFile } from "../middlewares/middlewares.js";
 import type FtpOperationsFacade from "../../facades/ftp-operations-facade.js";
+import type { FtpFacadeTransferParams } from "./ftp-facade.js";
 import type { FtpOperationDetails } from "../ftp-operations/ftp-operations-mapper.js";
 
 export type FtpFacadeDependencies<Transaction = unknown> = {
@@ -40,5 +41,6 @@ export type FtpWatchDirectoryParams = { dir: string; authUser: FtpSessionUser } 
 
 export type FtpNotificationParams = { authUser: FtpSessionUser; dir: string; version: string };
 
+export type FtpRollbackUploadParams = FtpFacadeTransferParams & { cancelled: boolean };
 
 export type FtpRecoverDeleteParams = { operation: FtpOperationDetails; authUser: FtpSessionUser };

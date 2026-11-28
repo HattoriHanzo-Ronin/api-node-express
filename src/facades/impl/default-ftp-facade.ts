@@ -7,6 +7,7 @@ import type { FtpEntrySource } from "../../types/ftp/ftp-mapper.js";
 import type {
     FtpMediaParams,
     FtpDirectoryParams,
+    FtpDirectoryListParams,
     FtpDeleteParams,
     FtpEntry,
     FtpMovePending,
@@ -29,6 +30,7 @@ import type {
 } from "../../types/ftp/ftp-facade.js";
 import type {
     FtpFacadeDependencies,
+    FtpRollbackUploadParams,
     FtpRecoverDeleteParams,
     FtpNotificationParams,
     FtpThumbnailFetchParams,
@@ -72,17 +74,18 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     private static readonly HASH_ALGORITHM = "sha256";
     private readonly thumbnailJobs = new Map<string, Set<string>>();
     private readonly watchedDirectories = new Set<string>();
+    private readonly activeUploads = new Map<string, string>();
     private readonly activeDeletes = new Map<string, Promise<void>>();
     private readonly deleteRecoveries = new Map<string, Promise<void>>();
+    private readonly uploadOperations = new Map<string, { id: string; ownerId: string }>();
+    private readonly uploadRollbacks = new Map<string, Promise<void>>();
+    private readonly uploadRecoveries = new Map<string, Promise<void>>();
+    private readonly completingUploads = new Set<string>();
 
     constructor(private readonly dependencies: FtpFacadeDependencies<Transaction>) {}
 
     async dir({ dir, authUser, thumbnail }: FtpFacadeDirectoryParams) {
-        const source = await this.dependencies.ftpService.dir({ dir, authUser, thumbnail });
-        const result = this.dependencies.ftpMapper.entriesFromSource(source);
-        this.syncThumbnails({ dir, entries: result, authUser });
-        const hash = await this.watchDirectory({ dir, authUser, entries: result });
-        return { hash, data: this.dependencies.ftpMapper.entriesToDomain(result) };
+        return this.listDirectory({ dir, authUser, thumbnail });
     }
 
     async streamMedia({ id, range, method, stream }: FtpMediaParams<ServerResponse>) {
@@ -278,27 +281,176 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     }
 
     async createUpload({ dir, entries, authUser }: FtpFacadeCreateUploadParams) {
-        return this.dependencies.ftpService.createUpload({ dir, entries, authUser });
+        let uploadId: string | undefined;
+        try {
+            const upload = await this.dependencies.ftpService.createUpload({
+                dir,
+                entries,
+                authUser,
+                onExpired: async ({ id }) => {
+                    await this.rollbackUpload({ id, authUser, cancelled: true });
+                },
+                onPrepared: async ({ id, entries: resolved }) => {
+                    uploadId = id;
+                    const roots = [...new Set(resolved.map(({ path: entryPath }) => entryPath.split("/")[0]))];
+                    const [first, ...rest] = roots;
+                    ApiError.handle([
+                        {
+                            condition: !first,
+                            message: "La subida no contiene elementos",
+                            apiError: API_ERROR.ftpUploadFailed
+                        }
+                    ]);
+                    const toItem = (name: string) => ({
+                        source_path: null,
+                        destination_path: path.posix.join(dir, name)
+                    });
+                    const operation = await this.dependencies.tx((clientTx) => {
+                        return this.dependencies.ftpOperationsFacade.create({
+                            clientTx,
+                            operation: { user_id: authUser.id, type: FTP_OPERATION_TYPE.upload },
+                            items: [toItem(first!), ...rest.map(toItem)]
+                        });
+                    });
+                    this.activeUploads.set(operation.id, id);
+                    this.uploadOperations.set(id, { id: operation.id, ownerId: authUser.id });
+                    const items = new Map(
+                        operation.items.map((item) => [path.posix.basename(item.destination_path!), item.id])
+                    );
+                    const getItemId = (root: string): string => {
+                        const id = items.get(root);
+                        ApiError.handle([
+                            {
+                                condition: !id,
+                                message: "No se encontró el elemento de la subida",
+                                apiError: API_ERROR.ftpUploadFailed
+                            }
+                        ]);
+                        return id!;
+                    };
+                    return {
+                        start: async ({ root, destination }) => {
+                            const id = getItemId(root);
+                            await this.dependencies.ftpOperationsFacade.updateItemDestination({
+                                id,
+                                destination_path: destination
+                            });
+                            await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                                id,
+                                status: FTP_OPERATION_ITEM_STATUS.applying
+                            });
+                        },
+                        applied: async ({ root }) => {
+                            await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                                id: getItemId(root),
+                                status: FTP_OPERATION_ITEM_STATUS.applied
+                            });
+                        },
+                        restoring: async ({ root }) => {
+                            await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                                id: getItemId(root),
+                                status: FTP_OPERATION_ITEM_STATUS.restoring
+                            });
+                        },
+                        restored: async ({ root }) => {
+                            await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                                id: getItemId(root),
+                                status: FTP_OPERATION_ITEM_STATUS.restored
+                            });
+                        }
+                    };
+                }
+            });
+
+            return upload;
+        } catch (error) {
+            if (uploadId) {
+                await this.rollbackUpload({ id: uploadId, authUser, cancelled: false });
+            }
+
+            throw error;
+        }
     }
 
     async uploadEntry({ id, entryPath, offset, file, authUser }: FtpFacadeUploadParams<UploadedFile>) {
-        return this.dependencies.ftpService.upload({ id, entryPath, offset, file, authUser });
+        try {
+            return await this.dependencies.ftpService.upload({ id, entryPath, offset, file, authUser });
+        } catch (error) {
+            if (!(error instanceof ApiError) || error.status >= 500) {
+                await this.rollbackUpload({ id, authUser, cancelled: false });
+            }
+
+            throw error;
+        }
     }
 
     async completeUpload({ id, authUser }: FtpFacadeTransferParams) {
-        const result = await this.dependencies.ftpService.completeUpload({
-            id,
-            authUser,
-            onComplete: async ({ dir }: Pick<FtpDirectoryParams, "dir">) => {
-                const result = await this.dir({ dir, authUser });
-                this.notify({ authUser, dir, version: result.hash });
-                return result;
+        let completing = false;
+        try {
+            return await this.dependencies.ftpService.completeUpload({
+                id,
+                authUser,
+                onComplete: async ({
+                    dir,
+                    onConnectionFailure
+                }: Pick<FtpDirectoryListParams, "dir" | "onConnectionFailure">) => {
+                    ApiError.handle([
+                        {
+                            condition: this.completingUploads.has(id) || this.uploadRollbacks.has(id),
+                            message: "La subida ya está finalizando",
+                            status: 409,
+                            apiError: API_ERROR.ftpUploadFailed
+                        }
+                    ]);
+                    completing = true;
+                    this.completingUploads.add(id);
+                    const result = await this.listDirectory({ dir, authUser, onConnectionFailure });
+                    const operation = this.uploadOperations.get(id);
+                    if (operation && operation.ownerId === authUser.id) {
+                        await this.dependencies.ftpOperationsFacade.updateStatus({
+                            id: operation.id,
+                            status: FTP_OPERATION_STATUS.completed
+                        });
+                    }
+
+                    this.notify({ authUser, dir, version: result.hash });
+                    return result;
+                }
+            });
+        } catch (error) {
+            if (completing) {
+                await this.rollbackUpload({ id, authUser, cancelled: false });
             }
-        });
-        return result;
+            throw error;
+        } finally {
+            if (completing) {
+                this.completingUploads.delete(id);
+            }
+
+            if (completing && !this.uploadRollbacks.has(id)) {
+                const operation = this.uploadOperations.get(id);
+                if (operation?.ownerId === authUser.id) {
+                    this.activeUploads.delete(operation.id);
+                    this.uploadOperations.delete(id);
+                }
+            }
+        }
     }
 
     async cancelTransfer({ id, authUser }: FtpFacadeTransferParams) {
+        const operation = this.uploadOperations.get(id);
+        if (operation?.ownerId === authUser.id) {
+            ApiError.handle([
+                {
+                    condition: this.completingUploads.has(id),
+                    message: "La subida ya está finalizando",
+                    status: 409,
+                    apiError: API_ERROR.ftpUploadFailed
+                }
+            ]);
+            await this.rollbackUpload({ id, authUser, cancelled: true });
+            return;
+        }
         await this.dependencies.ftpService.cancelTransfer({ id, authUser });
     }
 
@@ -414,6 +566,207 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             if (this.deleteRecoveries.get(ownerId) === recovery) {
                 this.deleteRecoveries.delete(ownerId);
             }
+        }
+    }
+
+    /**
+     * Cleans up interrupted uploads after the user's pools become available
+     *
+     * @param params.ownerId User identifier
+     */
+    async recoverUploads({ ownerId }: FtpOwnerParams): Promise<void> {
+        const previous = this.uploadRecoveries.get(ownerId) ?? Promise.resolve();
+        const recovery = previous.then(() => this.resumeUploads({ ownerId }));
+        this.uploadRecoveries.set(ownerId, recovery);
+        try {
+            await recovery;
+        } finally {
+            if (this.uploadRecoveries.get(ownerId) === recovery) {
+                this.uploadRecoveries.delete(ownerId);
+            }
+        }
+    }
+
+    private async listDirectory({
+        dir,
+        authUser,
+        thumbnail,
+        onConnectionFailure
+    }: FtpDirectoryListParams): Promise<FtpDirectoryResponse> {
+        const source = await this.dependencies.ftpService.dir({
+            dir,
+            authUser,
+            thumbnail,
+            ...(onConnectionFailure ? { onConnectionFailure } : {})
+        });
+
+        const result = this.dependencies.ftpMapper.entriesFromSource(source);
+        this.syncThumbnails({ dir, entries: result, authUser });
+        const hash = await this.watchDirectory({ dir, authUser, entries: result });
+        return { hash, data: this.dependencies.ftpMapper.entriesToDomain(result) };
+    }
+
+    private async rollbackUpload({ id, authUser, cancelled }: FtpRollbackUploadParams): Promise<void> {
+        const operation = this.uploadOperations.get(id);
+        if (!operation || operation.ownerId !== authUser.id) {
+            return;
+        }
+
+        const existing = this.uploadRollbacks.get(id);
+        if (existing) {
+            await existing;
+            return;
+        }
+
+        const rollback = (async () => {
+            let recorded = true;
+            try {
+                try {
+                    await this.dependencies.ftpOperationsFacade.updateStatus({
+                        id: operation.id,
+                        status: FTP_OPERATION_STATUS.rollingBack
+                    });
+                } catch (error) {
+                    recorded = false;
+                    DefaultFtpFacade.LOGGER.warn({
+                        event: backgroundFailed,
+                        message: "Failed to record upload rollback",
+                        context: `User: ${authUser.id}\nOperation: ${operation.id}`,
+                        error
+                    });
+                }
+                const result = await this.dependencies.ftpService.rollbackUpload({ id, authUser });
+                if (recorded && !result.connectionLost) {
+                    await this.dependencies.ftpOperationsFacade.updateStatus({
+                        id: operation.id,
+                        status:
+                            cancelled && !result.failed ? FTP_OPERATION_STATUS.cancelled : FTP_OPERATION_STATUS.failed
+                    });
+                }
+                if (cancelled && !result.failed && !result.connectionLost) {
+                    DefaultFtpFacade.LOGGER.info({
+                        event: LOG_EVENT.sftpOperationCancelled,
+                        message: "SFTP upload cancelled",
+                        context: `User: ${authUser.id}\nTransfer: ${id}`
+                    });
+                }
+            } catch (error) {
+                DefaultFtpFacade.LOGGER.warn({
+                    event: backgroundFailed,
+                    message: "SFTP upload rollback failed",
+                    context: `User: ${authUser.id}\nOperation: ${operation.id}`,
+                    error
+                });
+            } finally {
+                this.activeUploads.delete(operation.id);
+                this.uploadOperations.delete(id);
+            }
+        })();
+        this.uploadRollbacks.set(id, rollback);
+        try {
+            await rollback;
+        } finally {
+            this.uploadRollbacks.delete(id);
+        }
+    }
+
+    private async resumeUploads({ ownerId }: FtpOwnerParams): Promise<void> {
+        const authUser = { id: ownerId };
+        try {
+            const operations = await this.dependencies.ftpOperationsFacade.getAll({
+                userId: authUser.id,
+                statuses: [FTP_OPERATION_STATUS.pending, FTP_OPERATION_STATUS.rollingBack]
+            });
+            for (const { id, type } of operations) {
+                if (type !== FTP_OPERATION_TYPE.upload) {
+                    continue;
+                }
+
+                const sessionId = this.activeUploads.get(id);
+                if (sessionId) {
+                    const rollback = this.uploadRollbacks.get(sessionId);
+                    if (!rollback) {
+                        continue;
+                    }
+
+                    await rollback;
+                }
+
+                const operation = await this.dependencies.ftpOperationsFacade.getById({ id });
+                if (
+                    !operation ||
+                    this.activeUploads.has(id) ||
+                    (operation.status !== FTP_OPERATION_STATUS.pending &&
+                        operation.status !== FTP_OPERATION_STATUS.rollingBack)
+                ) {
+                    continue;
+                }
+
+                const started = performance.now();
+                try {
+                    await this.dependencies.ftpOperationsFacade.updateStatus({
+                        id: operation.id,
+                        status: FTP_OPERATION_STATUS.rollingBack
+                    });
+                    const items = operation.items.filter(
+                        ({ status }) =>
+                            status !== FTP_OPERATION_ITEM_STATUS.pending &&
+                            status !== FTP_OPERATION_ITEM_STATUS.restored
+                    );
+                    for (const { id, destination_path } of items) {
+                        ApiError.handle([
+                            {
+                                condition: !PATH_SCHEMA.safeParse(destination_path).success,
+                                message: "La subida contiene un destino no válido",
+                                apiError: API_ERROR.ftpUploadFailed
+                            }
+                        ]);
+                        const destination = destination_path!;
+                        await this.dependencies.ftpService.delete({
+                            dir: path.posix.dirname(destination),
+                            entries: [{ name: path.posix.basename(destination) }],
+                            authUser,
+                            recovery: true,
+                            onStart: async () => {
+                                await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                                    id,
+                                    status: FTP_OPERATION_ITEM_STATUS.restoring
+                                });
+                            },
+                            onApplied: async () => {
+                                await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                                    id,
+                                    status: FTP_OPERATION_ITEM_STATUS.restored
+                                });
+                            }
+                        });
+                    }
+
+                    await this.dependencies.ftpOperationsFacade.updateStatus({
+                        id: operation.id,
+                        status: FTP_OPERATION_STATUS.failed
+                    });
+                    DefaultFtpFacade.LOGGER.info({
+                        event: LOG_EVENT.sftpRecoveryCompleted,
+                        message: "SFTP upload cleanup recovered",
+                        context: `User: ${authUser.id}\nOperation: ${operation.id}\nDuration: ${performance.now() - started} ms`
+                    });
+                } catch (error) {
+                    DefaultFtpFacade.LOGGER.warn({
+                        event: backgroundFailed,
+                        message: "SFTP upload recovery failed",
+                        context: `User: ${authUser.id}\nOperation: ${operation.id}`,
+                        error
+                    });
+                }
+            }
+        } catch (error) {
+            DefaultFtpFacade.LOGGER.warn({
+                event: backgroundFailed,
+                message: "SFTP operation recovery could not be started",
+                context: `User: ${authUser.id}`,
+                error
+            });
         }
     }
 

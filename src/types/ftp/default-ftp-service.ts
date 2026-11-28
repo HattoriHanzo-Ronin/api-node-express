@@ -9,6 +9,7 @@ import type {
     FtpDownloadManifestEntry,
     FtpEntry,
     FtpMoveRollbackItem,
+    FtpUploadLifecycle,
     FtpTransferEntry
 } from "./ftp-service.js";
 
@@ -36,13 +37,20 @@ export type FtpUploadEntry = FtpUploadDirectoryEntry | FtpUploadFileEntry;
 export type FtpUploadState = {
     type: (typeof FTP_TRANSFER_TYPE)["upload"];
     dir: string;
+    id: string;
     ownerId: string;
     startedAt: number;
     entries: Map<string, FtpUploadEntry>;
     createdDirs: Set<string>;
-    fileLocks: Release[];
+    fileLocks: Map<string, Release>;
     activeStreams: Set<Readable | Writable>;
+    activeUploads: Set<Promise<void>>;
+    lifecycle?: FtpUploadLifecycle;
+    onExpired?: (params: { id: string }) => Promise<void>;
+    startedRoots: Set<string>;
+    appliedRoots: Set<string>;
     cancelled?: boolean;
+    connectionLost?: boolean;
     protectedDirs: string[];
     timeout?: NodeJS.Timeout;
     releaseLocks?: Release;
@@ -92,7 +100,10 @@ export type FtpCopyCleanupParams = Pick<FtpCopyEntryParams, "client" | "createdF
     ownerId: string;
 };
 
-export type FtpDeleteEntryParams = Pick<FtpCopyEntryParams, "client" | "type"> & { remotePath: string };
+export type FtpDeleteEntryParams = Pick<FtpCopyEntryParams, "client" | "type"> & {
+    remotePath: string;
+    recursive?: boolean;
+};
 
 export type FtpPendingMove = { ownerId: string; moved: FtpMoveRollbackItem[] };
 
@@ -127,6 +138,7 @@ export type FtpAvailablePathParams = {
     reservedNames?: string[];
     protectedPath?: boolean;
     authUser: FtpSessionUser;
+    onConnectionFailure?: () => void;
 };
 
 export type FtpRenameAvailableParams = {

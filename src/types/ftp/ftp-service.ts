@@ -51,12 +51,25 @@ export type FtpRenameParams = FtpDirectoryParams & { entry: FtpEntry; newName: s
 
 export type FtpTransferEntry = { path: string; type: FtpEntryType; size?: number };
 
-export type FtpCreateUploadParams = FtpDirectoryParams & { entries: FtpTransferEntry[] };
+export type FtpUploadLifecycle = {
+    start: (params: { root: string; destination: string }) => Promise<void>;
+    applied: (params: { root: string }) => Promise<void>;
+    restoring: (params: { root: string }) => Promise<void>;
+    restored: (params: { root: string }) => Promise<void>;
+};
+
+export type FtpCreateUploadParams = FtpDirectoryParams & {
+    entries: FtpTransferEntry[];
+    onPrepared?: (params: { id: string; entries: FtpTransferEntry[] }) => Promise<FtpUploadLifecycle>;
+    onExpired?: (params: { id: string }) => Promise<void>;
+};
 
 export type FtpTransferParams = FtpAuthParams & { id: string };
 
+export type FtpUploadRollbackResult = { failed: boolean; connectionLost: boolean };
+
 export type FtpCompleteUploadParams<Result> = FtpTransferParams & {
-    onComplete: (params: Pick<FtpDirectoryParams, "dir">) => Promise<Result>;
+    onComplete: (params: Pick<FtpDirectoryListParams, "dir" | "onConnectionFailure">) => Promise<Result>;
 };
 
 export type FtpTransferFileParams = FtpTransferParams & { entryPath: string; offset?: number };
@@ -68,11 +81,12 @@ export type FtpDownloadParams<Stream> = FtpTransferFileParams & { stream: Stream
 export type FtpDeleteParams = FtpDirectoryParams &
     ({ entries: FtpEntry[]; recovery?: false } | { entries: Pick<FtpEntry, "name">[]; recovery: true }) & {
         operationId?: string;
-        onEntry: (entry: FtpEntry) => Promise<void>;
+        onEntry?: (entry: FtpEntry) => Promise<void>;
         onStart?: (entry: Pick<FtpEntry, "name">) => Promise<void>;
         onApplied?: (entry: Pick<FtpEntry, "name">) => Promise<void>;
         onConnectionFailure?: () => void;
         onComplete?: () => Promise<void>;
+        recursive?: boolean;
     };
 
 export type FtpUploadSession = { id: string; entries: FtpTransferEntry[] };
