@@ -4,6 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PassThrough, Readable, Writable } from "node:stream";
 
 const authUser = { id: "user-id", roles: ["FTP"] as Role[] };
+const sftpMonitorService = {
+    setReady: vi.fn(),
+    receive: vi.fn(),
+    waitUntilReady: vi.fn(async () => {}),
+    consume: vi.fn()
+};
 const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
 const { mockClient, mockCloseClient } = vi.hoisted(() => ({
@@ -53,6 +59,7 @@ vi.mock("../../src/config/environment.js", () => ({
 import FtpClient from "../../src/utils/connection/ftp/ftp-client.js";
 import FtpPooledConnectionManager from "../../src/utils/connection/ftp/manager/impl/ftp-pooled-connection-manager.js";
 import FtpService from "../../src/services/impl/default-ftp-service.js";
+import DefaultSftpMonitorService from "../../src/services/impl/default-sftp-monitor-service.js";
 
 describe("FtpService", () => {
     let ftpConnectionManager: FtpPooledConnectionManager;
@@ -60,8 +67,9 @@ describe("FtpService", () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
-        ftpConnectionManager = new FtpPooledConnectionManager();
-        ftpService = new FtpService({ ftpConnectionManager });
+        sftpMonitorService.consume.mockReset();
+        ftpConnectionManager = new FtpPooledConnectionManager({ sftpMonitorService });
+        ftpService = new FtpService({ ftpConnectionManager, sftpMonitorService });
         mockClient.list.mockResolvedValue([]);
         mockClient.exists.mockResolvedValue("d");
         mockClient.createWriteStream.mockImplementation(
@@ -519,7 +527,530 @@ describe("FtpService", () => {
         });
     });
 
+    describe("copy", () => {
+        it("copies without an entry callback", async () => {
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.createReadStream.mockReturnValue(Readable.from([Buffer.from("data")]));
+            await expect(
+                ftpService.copy({
+                    dir: "source",
+                    destination: "target",
+                    entries: [{ name: "file.txt", type: "FILE" }],
+                    authUser
+                })
+            ).resolves.toBeUndefined();
+            expect(mockClient.createReadStream).toHaveBeenCalledWith("source/file.txt");
+        });
+
+        it("copies directory contents and empty subdirectories", async () => {
+            mockClient.mkdir.mockImplementation(async (remotePath) => `${remotePath} directory created`);
+            mockClient.list.mockImplementation(async (remotePath) => {
+                if (remotePath === "source/photos") {
+                    return [
+                        { name: "empty", type: "d" },
+                        { name: "photo.jpg", type: "-" }
+                    ];
+                }
+
+                return [];
+            });
+            mockClient.createReadStream.mockReturnValue(Readable.from([Buffer.from("photo")]));
+            const onEntry = vi.fn();
+            await ftpService.copy({
+                dir: "source",
+                destination: "target",
+                entries: [{ name: "photos", type: "DIR" }],
+                authUser,
+                onEntry
+            });
+            expect(mockClient.mkdir).toHaveBeenCalledWith("target/photos", false);
+            expect(mockClient.mkdir).toHaveBeenCalledWith("target/photos/empty", false);
+            expect(mockClient.createReadStream).toHaveBeenCalledWith("source/photos/photo.jpg");
+            expect(onEntry).toHaveBeenCalledWith({ name: "photos", type: "DIR" }, "photos");
+            expect(mockClient.delete).not.toHaveBeenCalled();
+        });
+
+        it("copies a file within its directory without modifying the original", async () => {
+            mockClient.list.mockResolvedValue([{ name: "file.txt" }]);
+            mockClient.createReadStream.mockReturnValue(Readable.from([Buffer.from("data")]));
+            const chunks: Buffer[] = [];
+            mockClient.createWriteStream.mockReturnValue(
+                new Writable({
+                    write(chunk, _encoding, callback) {
+                        chunks.push(Buffer.from(chunk));
+                        callback();
+                    }
+                })
+            );
+            const onEntry = vi.fn();
+            await ftpService.copy({
+                dir: "files",
+                destination: "files",
+                entries: [{ name: "file.txt", type: "FILE" }],
+                authUser,
+                onEntry
+            });
+            expect(mockClient.createReadStream).toHaveBeenCalledWith("files/file.txt");
+            expect(Buffer.concat(chunks).toString()).toBe("data");
+            expect(onEntry).toHaveBeenCalledWith({ name: "file.txt", type: "FILE" }, "file (1).txt");
+            expect(mockClient.delete).not.toHaveBeenCalled();
+        });
+
+        it("cleans every created file and directory if a nested copy fails", async () => {
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.mkdir.mockImplementation(async (remotePath) => `${remotePath} directory created`);
+            mockClient.list.mockImplementation(async (remotePath) => {
+                if (remotePath === "source/photos") {
+                    return [
+                        { name: "first.jpg", type: "-" },
+                        { name: "second.jpg", type: "-" }
+                    ];
+                }
+                return [];
+            });
+            mockClient.createReadStream.mockImplementation((remotePath) => {
+                if (remotePath.endsWith("second.jpg")) {
+                    return Readable.from(
+                        (async function* () {
+                            throw new Error("Read failed");
+                        })()
+                    );
+                }
+                return Readable.from([Buffer.from("data")]);
+            });
+            await expect(
+                ftpService.copy({
+                    dir: "source",
+                    destination: "target",
+                    entries: [{ name: "photos", type: "DIR" }],
+                    authUser,
+                    onEntry: vi.fn()
+                })
+            ).rejects.toMatchObject({ code: "FTP_COPY_FAILED" });
+            expect(mockClient.delete).toHaveBeenCalledWith("target/photos/first.jpg");
+            expect(mockClient.delete).toHaveBeenCalledWith("target/photos/second.jpg");
+            expect(mockClient.rmdir).toHaveBeenCalledWith("target/photos", false);
+            expect(mockClient.delete).not.toHaveBeenCalledWith("source/photos/first.jpg");
+            expect(logger.error).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    event: "sftp.operation.failed",
+                    context: "Error code: FTP_COPY_FAILED\nUser: user-id\nSource: source\nDestination: target"
+                })
+            );
+        });
+    });
+
     describe("move", () => {
+        beforeEach(() => {
+            sftpMonitorService.consume.mockImplementation(async (params) => ({ type: "error", ...params }));
+        });
+
+        it("does not copy when the monitor has no matching EXDEV", async () => {
+            const error = new Error("Rename failed");
+            sftpMonitorService.consume.mockResolvedValueOnce(undefined);
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename.mockRejectedValueOnce(error);
+            await expect(
+                ftpService.move({
+                    dir: "source",
+                    destination: "target",
+                    entries: [{ name: "file.txt", type: "FILE" }],
+                    authUser,
+                    onEntry: vi.fn()
+                })
+            ).rejects.toMatchObject({ code: "FTP_MOVE_FAILED", cause: error });
+            expect(sftpMonitorService.consume).toHaveBeenCalledWith({
+                userId: authUser.id,
+                timestamp: expect.any(Number),
+                error: "EXDEV",
+                origin: "source/file.txt",
+                destination: "target/file.txt"
+            });
+            expect(mockClient.createReadStream).not.toHaveBeenCalled();
+            expect(mockClient.delete).not.toHaveBeenCalled();
+        });
+
+        it("returns EXDEV when the monitor event arrives after the rename fails", async () => {
+            const monitor = new DefaultSftpMonitorService();
+            const service = new FtpService({ ftpConnectionManager, sftpMonitorService: monitor });
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename.mockImplementationOnce(async (origin, destination) => {
+                setTimeout(() => {
+                    monitor.receive({
+                        message: JSON.stringify({
+                            type: "error",
+                            userId: authUser.id,
+                            timestamp: Date.now(),
+                            error: "EXDEV",
+                            origin,
+                            destination
+                        })
+                    });
+                }, 10);
+                throw new Error("Failure");
+            });
+            const pending = await service.move({
+                dir: "source",
+                destination: "target",
+                entries: [{ name: "file.txt", type: "FILE" }],
+                authUser,
+                onEntry: vi.fn()
+            });
+            expect(pending).toEqual({ id: expect.any(String), entries: [{ name: "file.txt", type: "FILE" }] });
+            expect(mockClient.createReadStream).not.toHaveBeenCalled();
+            await service.finishMove({ id: pending!.id, authUser, rollback: false });
+        });
+
+        it("does not consult the monitor when checking a collision fails", async () => {
+            const error = new Error("Connection lost");
+            mockClient.exists.mockRejectedValueOnce(error);
+            mockClient.rename.mockRejectedValueOnce(new Error("Rename failed"));
+            await expect(
+                ftpService.move({
+                    dir: "source",
+                    destination: "target",
+                    entries: [{ name: "file.txt", type: "FILE" }],
+                    authUser,
+                    onEntry: vi.fn()
+                })
+            ).rejects.toMatchObject({ code: "FTP_MOVE_FAILED", cause: error });
+            expect(sftpMonitorService.consume).not.toHaveBeenCalled();
+            expect(mockClient.createReadStream).not.toHaveBeenCalled();
+        });
+
+        it("returns only EXDEV entries and keeps their paths reserved until the move finishes", async () => {
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename
+                .mockResolvedValueOnce(undefined)
+                .mockRejectedValueOnce(new Error("Failure"))
+                .mockResolvedValueOnce(undefined);
+            const onEntry = vi.fn();
+            const entries: FtpEntry[] = [
+                { name: "first.txt", type: "FILE" },
+                { name: "second.txt", type: "FILE" },
+                { name: "third.txt", type: "FILE" }
+            ];
+            const pending = await ftpService.move({ dir: "source", destination: "target", entries, authUser, onEntry });
+            expect(pending).toEqual({ id: expect.any(String), entries: [entries[1]] });
+            expect(onEntry).toHaveBeenCalledTimes(2);
+            let otherStarted = false;
+            const waiting = ftpConnectionManager.execute({
+                authUser,
+                pool: "transfer",
+                paths: ["source/second.txt"],
+                callback: async () => {
+                    otherStarted = true;
+                }
+            });
+            await ftpConnectionManager.execute({
+                authUser,
+                operationId: pending!.id,
+                pool: "transfer",
+                paths: ["source/second.txt"],
+                callback: async () => {}
+            });
+            expect(otherStarted).toBe(false);
+            await ftpService.finishMove({ id: pending!.id, authUser, rollback: false });
+            await waiting;
+            expect(otherStarted).toBe(true);
+        });
+
+        it("shares the move reservation with copy and delete until completion", async () => {
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename.mockRejectedValueOnce(new Error("Failure"));
+            mockClient.createReadStream.mockReturnValue(Readable.from([Buffer.from("data")]));
+            const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
+            const pending = await ftpService.move({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                onEntry: vi.fn()
+            });
+            let started = false;
+            const competing = ftpConnectionManager.execute({
+                authUser,
+                pool: "interactive",
+                paths: ["target/file.txt"],
+                callback: async () => {
+                    started = true;
+                }
+            });
+            await ftpService.copy({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                operationId: pending!.id,
+                onEntry: vi.fn()
+            });
+            await ftpService.delete({ dir: "source", entries, authUser, operationId: pending!.id, onEntry: vi.fn() });
+            expect(started).toBe(false);
+            expect(mockClient.delete).toHaveBeenCalledWith("source/file.txt");
+            await ftpService.finishMove({ id: pending!.id, authUser, rollback: false });
+            await competing;
+            expect(started).toBe(true);
+        });
+
+        it("removes the copied destination when the source still exists after deletion fails", async () => {
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename.mockRejectedValueOnce(new Error("Failure"));
+            mockClient.createReadStream.mockReturnValue(Readable.from([Buffer.from("data")]));
+            const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
+            const pending = await ftpService.move({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                onEntry: vi.fn()
+            });
+            await ftpService.copy({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                operationId: pending!.id,
+                onEntry: vi.fn()
+            });
+            mockClient.delete.mockRejectedValueOnce(new Error("delete failed"));
+            await expect(
+                ftpService.delete({ dir: "source", entries, authUser, operationId: pending!.id, onEntry: vi.fn() })
+            ).rejects.toMatchObject({ code: "FTP_DELETE_FAILED" });
+            mockClient.exists.mockResolvedValue("-");
+            await ftpService.finishMove({
+                id: pending!.id,
+                authUser,
+                rollback: true,
+                copied: [
+                    { sourcePath: "source/file.txt", destinationPath: "target/file.txt", type: "FILE", copied: true }
+                ]
+            });
+            expect(mockClient.delete).toHaveBeenCalledWith("target/file.txt");
+            expect(mockClient.createReadStream).not.toHaveBeenCalledWith("target/file.txt");
+        });
+
+        it("restores atomic moves when the compound phase fails", async () => {
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Failure"));
+            const entries: FtpEntry[] = [
+                { name: "first.txt", type: "FILE" },
+                { name: "second.txt", type: "FILE" }
+            ];
+            const pending = await ftpService.move({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                onEntry: vi.fn()
+            });
+            await ftpService.finishMove({ id: pending!.id, authUser, rollback: true });
+            expect(mockClient.rename).toHaveBeenCalledWith("target/first.txt", "source/first.txt");
+        });
+
+        it("restores copied entries when rollback follows a completed deletion", async () => {
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename.mockRejectedValueOnce(new Error("Failure"));
+            mockClient.createReadStream.mockImplementation(() => Readable.from([Buffer.from("data")]));
+            const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
+            const pending = await ftpService.move({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                onEntry: vi.fn()
+            });
+            await ftpService.copy({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                operationId: pending!.id,
+                onEntry: vi.fn()
+            });
+            await ftpService.delete({ dir: "source", entries, authUser, operationId: pending!.id, onEntry: vi.fn() });
+            await ftpService.finishMove({
+                id: pending!.id,
+                authUser,
+                rollback: true,
+                copied: [
+                    { sourcePath: "source/file.txt", destinationPath: "target/file.txt", type: "FILE", copied: true }
+                ]
+            });
+            expect(mockClient.createReadStream).toHaveBeenCalledWith("target/file.txt");
+            expect(mockClient.delete).toHaveBeenCalledWith("target/file.txt");
+        });
+
+        it("restores missing files after a partial directory deletion", async () => {
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename.mockRejectedValueOnce(new Error("Failure"));
+            mockClient.mkdir.mockImplementation(async (remotePath) => `${remotePath} directory created`);
+            mockClient.list.mockImplementation(async (remotePath) => {
+                return remotePath.endsWith("/photos")
+                    ? [
+                          { name: "first.jpg", type: "-" },
+                          { name: "second.jpg", type: "-" }
+                      ]
+                    : [];
+            });
+            mockClient.createReadStream.mockImplementation(() => Readable.from([Buffer.from("data")]));
+            const entries: FtpEntry[] = [{ name: "photos", type: "DIR" }];
+            const pending = await ftpService.move({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                onEntry: vi.fn()
+            });
+            await ftpService.copy({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                operationId: pending!.id,
+                onEntry: vi.fn()
+            });
+            mockClient.exists.mockImplementation(async (remotePath) => {
+                if (remotePath === "source/photos") {
+                    return "d";
+                }
+
+                if (remotePath === "source/photos/first.jpg") {
+                    return "-";
+                }
+
+                return false;
+            });
+            mockClient.createReadStream.mockClear();
+            await ftpService.finishMove({
+                id: pending!.id,
+                authUser,
+                rollback: true,
+                copied: [{ sourcePath: "source/photos", destinationPath: "target/photos", type: "DIR", copied: true }]
+            });
+            expect(mockClient.createReadStream).toHaveBeenCalledWith("target/photos/second.jpg");
+            expect(mockClient.createReadStream).not.toHaveBeenCalledWith("target/photos/first.jpg");
+            expect(mockClient.rmdir).toHaveBeenCalledWith("target/photos", true);
+        });
+
+        it("preserves the destination when restoring the source fails", async () => {
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename.mockRejectedValueOnce(new Error("Failure"));
+            mockClient.createReadStream.mockImplementation(() => Readable.from([Buffer.from("data")]));
+            const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
+            const pending = await ftpService.move({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                onEntry: vi.fn()
+            });
+            await ftpService.copy({
+                dir: "source",
+                destination: "target",
+                entries,
+                authUser,
+                operationId: pending!.id,
+                onEntry: vi.fn()
+            });
+            mockClient.createReadStream.mockImplementation(() =>
+                Readable.from(
+                    (async function* () {
+                        throw new Error("restore failed");
+                    })()
+                )
+            );
+            await ftpService.finishMove({
+                id: pending!.id,
+                authUser,
+                rollback: true,
+                copied: [
+                    { sourcePath: "source/file.txt", destinationPath: "target/file.txt", type: "FILE", copied: true }
+                ]
+            });
+            expect(mockClient.delete).not.toHaveBeenCalledWith("target/file.txt");
+            expect(logger.warn).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    message: "SFTP move rollback failed",
+                    context: expect.stringContaining("Destination: target/file.txt")
+                })
+            );
+        });
+
+        it("does not attempt a rollback when the first move fails", async () => {
+            const error = new Error("Move failed");
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename.mockRejectedValueOnce(error);
+            sftpMonitorService.consume.mockResolvedValueOnce(undefined);
+            await expect(
+                ftpService.move({
+                    dir: "source",
+                    destination: "target",
+                    entries: [{ name: "first.txt", type: "FILE" }],
+                    authUser,
+                    onEntry: vi.fn()
+                })
+            ).rejects.toMatchObject({ code: "FTP_MOVE_FAILED", cause: error });
+            expect(mockClient.rename).toHaveBeenCalledOnce();
+        });
+
+        it("restores previously moved entries in reverse order when a later move fails", async () => {
+            const error = new Error("Move failed");
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename
+                .mockResolvedValueOnce(undefined)
+                .mockResolvedValueOnce(undefined)
+                .mockRejectedValueOnce(error);
+            sftpMonitorService.consume.mockResolvedValueOnce(undefined);
+            const entries: FtpEntry[] = [
+                { name: "first.txt", type: "FILE" },
+                { name: "second.txt", type: "FILE" },
+                { name: "third.txt", type: "FILE" }
+            ];
+            await expect(
+                ftpService.move({ dir: "source", destination: "target", entries, authUser, onEntry: vi.fn() })
+            ).rejects.toMatchObject({ code: "FTP_MOVE_FAILED", cause: error });
+            expect(mockClient.rename).toHaveBeenNthCalledWith(4, "target/second.txt", "source/second.txt");
+            expect(mockClient.rename).toHaveBeenNthCalledWith(5, "target/first.txt", "source/first.txt");
+        });
+
+        it("does not overwrite an occupied source and continues restoring the other entries", async () => {
+            const error = new Error("Move failed");
+            mockClient.rename
+                .mockResolvedValueOnce(undefined)
+                .mockResolvedValueOnce(undefined)
+                .mockRejectedValueOnce(error);
+            sftpMonitorService.consume.mockResolvedValueOnce(undefined);
+            mockClient.exists.mockImplementation(async (remotePath) => {
+                return remotePath === "source/second.txt" ? "-" : false;
+            });
+            const entries: FtpEntry[] = [
+                { name: "first.txt", type: "FILE" },
+                { name: "second.txt", type: "FILE" },
+                { name: "third.txt", type: "FILE" }
+            ];
+            await expect(
+                ftpService.move({ dir: "source", destination: "target", entries, authUser, onEntry: vi.fn() })
+            ).rejects.toMatchObject({ code: "FTP_MOVE_FAILED", cause: error });
+            expect(mockClient.rename).not.toHaveBeenCalledWith("target/second.txt", "source/second.txt");
+            expect(mockClient.rename).toHaveBeenCalledWith("target/first.txt", "source/first.txt");
+            expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ message: "SFTP move rollback failed" }));
+        });
+
+        it("restores the first entry when reporting its progress fails", async () => {
+            const error = new Error("Progress failed");
+            mockClient.exists.mockResolvedValue(false);
+            await expect(
+                ftpService.move({
+                    dir: "source",
+                    destination: "target",
+                    entries: [{ name: "first.txt", type: "FILE" }],
+                    authUser,
+                    onEntry: vi.fn().mockRejectedValue(error)
+                })
+            ).rejects.toMatchObject({ code: "FTP_MOVE_FAILED", cause: error });
+            expect(mockClient.rename).toHaveBeenCalledWith("target/first.txt", "source/first.txt");
+        });
+
         it("should protect the destination path until completion processing finishes", async () => {
             let resume!: () => void;
             const pending = new Promise<void>((resolve) => {

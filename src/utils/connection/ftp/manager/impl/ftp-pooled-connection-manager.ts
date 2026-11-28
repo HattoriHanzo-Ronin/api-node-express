@@ -11,6 +11,7 @@ import type {
     FtpLockRequest,
     FtpLockReservationParams,
     FtpLockReservationId,
+    FtpHeldReservation,
     FtpLockTransferParams,
     FtpPoolType,
     Release
@@ -103,8 +104,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         }
     }
 
-    private createClient: NonNullable<FtpConnectionManagerDependencies["createClient"]>;
-    private closeClient: NonNullable<FtpConnectionManagerDependencies["closeClient"]>;
+    private readonly dependencies: FtpConnectionManagerDependencies;
     private readonly shutdownController = new AbortController();
     private sessions = new Map<string, FtpSession>();
     private totalConnections = 0;
@@ -113,9 +113,8 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
     private capacityQueue: FtpCapacityPending[] = [];
     private allocationTail: Promise<void> = Promise.resolve();
 
-    constructor({ createClient = getClient, closeClient = ftpCloseClient }: FtpConnectionManagerDependencies = {}) {
-        this.createClient = createClient;
-        this.closeClient = closeClient;
+    constructor(dependencies: FtpConnectionManagerDependencies) {
+        this.dependencies = dependencies;
     }
 
     async execute<Result>(params: ExecuteRequiredFtpOperationParams<SftpClient, Result>): Promise<Result>;
@@ -178,7 +177,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             if (connection && this.isConnectionError(error)) {
                 await this.removeConnection(session, pool, connection);
                 connection = undefined;
-                await this.restorePool(session, pool);
+                void this.restorePool(session, pool).catch(FtpPooledConnectionManager.logBackgroundFailure);
             }
 
             throw error;
@@ -269,6 +268,23 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         } finally {
             session.pendingReservations.delete(operationId);
         }
+    }
+
+    holdTransfer({ authUser, operationId, paths, treePaths, release }: FtpHeldReservation) {
+        const session = this.sessions.get(authUser.id);
+        ApiError.handle([
+            {
+                condition: !session || session.closing,
+                message: "La sesión SFTP se ha cerrado",
+                apiError: ftpSessionClosed
+            }
+        ]);
+        const reservations = session!.reservations;
+        const reservation = reservations.get(operationId) ?? { paths: [], treePaths: [], releases: [] };
+        reservation.paths.push(...paths);
+        reservation.treePaths.push(...treePaths);
+        reservation.releases.push(release);
+        reservations.set(operationId, reservation);
     }
 
     releaseReservation({ authUser, operationId }: FtpLockReservationId) {
@@ -397,7 +413,11 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         }
 
         if (pool.connections.length < FtpPooledConnectionManager.POOL_CONFIG[type].min) {
-            const newConnection = await this.addConnection(session, type);
+            const newConnection = await this.addConnection(
+                session,
+                type,
+                () => pool.connections.length < FtpPooledConnectionManager.POOL_CONFIG[type].min
+            );
             if (newConnection) {
                 newConnection.busy = true;
                 return newConnection;
@@ -498,6 +518,18 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         type: FtpPoolType,
         isNeeded: () => boolean = () => true
     ): Promise<FtpConnection | null> {
+        await this.dependencies.sftpMonitorService.waitUntilReady({ signal: this.shutdownController.signal });
+        ApiError.handle([
+            {
+                condition: session.closing || Boolean(session.expired),
+                message: "La sesión SFTP se ha cerrado",
+                apiError: ftpSessionClosed
+            }
+        ]);
+        if (!isNeeded()) {
+            return null;
+        }
+
         let releaseAllocation: Release = () => {};
         const previousAllocation = this.allocationTail;
         this.allocationTail = new Promise((resolve) => {
@@ -513,7 +545,9 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                 type,
                 busy: true,
                 lastUsed: Date.now(),
-                clientPromise: Promise.resolve().then(() => this.createClient({ ownerId: session.ownerId }))
+                clientPromise: Promise.resolve().then(() => {
+                    return (this.dependencies.createClient ?? getClient)({ ownerId: session.ownerId });
+                })
             };
             session.pools[type].connections.push(connection);
             this.totalConnections += 1;
@@ -613,7 +647,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             return;
         }
         try {
-            await this.closeClient({ client: result[0].value });
+            await (this.dependencies.closeClient ?? ftpCloseClient)({ client: result[0].value });
             FtpPooledConnectionManager.LOGGER.info({
                 event: sftpConnectionClosed,
                 message: "SFTP connection closed",
@@ -645,7 +679,15 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             return;
         }
         try {
-            const connection = await this.addConnection(session, type);
+            const connection = await this.addConnection(session, type, () => {
+                return (
+                    !session.closing &&
+                    !session.expired &&
+                    pool.connections.length < FtpPooledConnectionManager.POOL_CONFIG[type].max &&
+                    (pool.connections.length < FtpPooledConnectionManager.POOL_CONFIG[type].min ||
+                        pool.queue.length > 0)
+                );
+            });
             if (connection && !this.dispatch(pool, connection)) {
                 connection.busy = false;
             }

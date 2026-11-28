@@ -7,9 +7,12 @@ import type {
     FtpDownloadSession,
     FtpEntriesParams,
     FtpEntry,
+    FtpCopyParams,
     FtpMakeDirParams,
     FtpMediaParams,
     FtpMoveParams,
+    FtpMovePending,
+    FtpFinishMoveParams,
     FtpOwnerParams,
     FtpRenameParams,
     FtpThumbnailsParams,
@@ -77,8 +80,32 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.authUser Authenticated user
      * @param params.onEntry Entry callback
      * @param params.onComplete Completion callback
+     * @returns Entries requiring a cross-volume move and their operation identifier
      */
-    move(params: FtpMoveParams): Promise<void>;
+    move(params: FtpMoveParams): Promise<FtpMovePending | undefined>;
+
+    /**
+     * Finishes a move and releases its reserved paths
+     *
+     * @param params.id Move identifier
+     * @param params.authUser Authenticated user
+     * @param params.rollback Whether to restore previously moved entries
+     * @param params.copied Copied entries to restore when needed
+     */
+    finishMove(params: FtpFinishMoveParams): Promise<void>;
+
+    /**
+     * Copies entries between directories
+     *
+     * @param params.dir Source directory
+     * @param params.entries Entries to copy
+     * @param params.destination Destination directory
+     * @param params.authUser Authenticated user
+     * @param [params.operationId] Identifier of the operation holding a reservation
+     * @param [params.onEntry] Entry callback
+     * @param [params.onComplete] Completion callback
+     */
+    copy(params: FtpCopyParams): Promise<void>;
 
     /**
      * Renames an entry
@@ -159,6 +186,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.dir Directory path
      * @param params.entries Entries to delete
      * @param params.authUser Authenticated user
+     * @param [params.operationId] Identifier of the operation holding a reservation
      * @param params.onEntry Entry callback
      * @param params.onComplete Completion callback
      */

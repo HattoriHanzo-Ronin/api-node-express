@@ -84,8 +84,9 @@ const socketSessionsController = new SocketSessionsController({ socketSessionsFa
 
 const memoryCache = new MemoryCache();
 const directoryCache = new DirectoryCache();
-const ftpConnectionManager = new FtpPooledConnectionManager();
-const ftpService = new DefaultFtpService({ ftpConnectionManager });
+const sftpMonitorService = new DefaultSftpMonitorService();
+const ftpConnectionManager = new FtpPooledConnectionManager({ sftpMonitorService });
+const ftpService = new DefaultFtpService({ ftpConnectionManager, sftpMonitorService });
 const ftpFacade = new DefaultFtpFacade({
     ftpService,
     ftpMapper: DefaultFtpMapper,
@@ -187,7 +188,6 @@ const app = createApp({
 const server = createServer(app);
 socketGateway.attach({ server });
 const logger = Logger.getLogger({ name: "server" });
-const sftpMonitorService = new DefaultSftpMonitorService();
 const sftpMonitorGateway = new SftpMonitorGateway({ sftpMonitorService });
 const sftpMonitorServer = createNetServer();
 const sftpMonitorSocket = new SftpMonitorSocket({ server: sftpMonitorServer, socketPath: ENV.sftpMonitorSocket });

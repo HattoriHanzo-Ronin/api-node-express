@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import FtpPooledConnectionManager from "../../../../../src/utils/connection/ftp/manager/impl/ftp-pooled-connection-manager.js";
 
+const LOGGER = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
+vi.mock("../../../../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => LOGGER } }));
+
 const testEnvironment = vi.hoisted(() => ({
     ftpMaxConnections: 100,
     ftpMaxTransfers: 16,
@@ -18,6 +21,7 @@ const testEnvironment = vi.hoisted(() => ({
 vi.mock("../../../../../src/config/environment.js", () => ({ ENV: testEnvironment }));
 
 const authUser = { id: "user-id", username: "ronin" };
+const sftpMonitorService = { waitUntilReady: vi.fn(async () => {}) };
 
 describe("FtpPooledConnectionManager", () => {
     let clients;
@@ -26,6 +30,8 @@ describe("FtpPooledConnectionManager", () => {
     let manager;
 
     beforeEach(() => {
+        sftpMonitorService.waitUntilReady.mockClear();
+        sftpMonitorService.waitUntilReady.mockImplementation(async () => {});
         Object.assign(testEnvironment, {
             ftpMaxConnections: 100,
             ftpMaxTransfers: 16,
@@ -47,7 +53,7 @@ describe("FtpPooledConnectionManager", () => {
             return client;
         });
         closeClient = vi.fn(async ({ client }) => client.end());
-        manager = new FtpPooledConnectionManager({ createClient, closeClient });
+        manager = new FtpPooledConnectionManager({ createClient, closeClient, sftpMonitorService });
     });
 
     afterEach(async () => {
@@ -59,6 +65,50 @@ describe("FtpPooledConnectionManager", () => {
         await manager.execute({ authUser, pool: "transfer", readOnly: true, callback: async () => undefined });
         expect(createClient).toHaveBeenCalledTimes(3);
         expect(createClient).toHaveBeenCalledWith({ ownerId: authUser.id });
+    });
+
+    it("waits for the monitor before opening SFTP connections", async () => {
+        const ready = deferred();
+        sftpMonitorService.waitUntilReady.mockReturnValue(ready.promise);
+        const operation = manager.execute({ authUser, pool: "interactive", callback: async () => undefined });
+        await vi.waitFor(() => expect(sftpMonitorService.waitUntilReady).toHaveBeenCalled());
+        expect(createClient).not.toHaveBeenCalled();
+        ready.resolve();
+        await operation;
+        expect(createClient).toHaveBeenCalledTimes(3);
+    });
+
+    it("rejects pending monitor waits when the manager closes", async () => {
+        sftpMonitorService.waitUntilReady.mockImplementation(({ signal }) => {
+            return new Promise((resolve, reject) => {
+                signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+        });
+        const operation = manager.execute({ authUser, pool: "interactive", callback: async () => undefined });
+        const result = expect(operation).rejects.toMatchObject({ code: "FTP_MANAGER_CLOSED" });
+        await vi.waitFor(() => expect(sftpMonitorService.waitUntilReady).toHaveBeenCalled());
+        await manager.closeAll();
+        await result;
+        expect(createClient).not.toHaveBeenCalled();
+    });
+
+    it("propagates a connection failure while pool restoration waits for the monitor", async () => {
+        await manager.execute({ authUser, pool: "interactive", callback: async () => undefined });
+        const ready = deferred();
+        sftpMonitorService.waitUntilReady.mockReturnValue(ready.promise);
+        const error = Object.assign(new Error("Connection closed"), { code: "ECONNRESET" });
+        await expect(
+            manager.execute({
+                authUser,
+                pool: "interactive",
+                callback: async () => {
+                    throw error;
+                }
+            })
+        ).rejects.toBe(error);
+        expect(createClient).toHaveBeenCalledTimes(3);
+        ready.resolve();
+        await vi.waitFor(() => expect(createClient).toHaveBeenCalledTimes(4));
     });
 
     it("should preserve the user session after a username change", async () => {
@@ -647,9 +697,10 @@ describe("FtpPooledConnectionManager", () => {
         ).resolves.toBe(3);
     });
 
-    it("should identify failures while restoring a pool", async () => {
+    it("propagates the original error and logs a failed pool restoration", async () => {
         await manager.touch({ authUser });
-        createClient.mockRejectedValueOnce(new Error("connection failed"));
+        const restoreError = new Error("connection failed");
+        createClient.mockRejectedValueOnce(restoreError);
         await expect(
             manager.execute({
                 authUser,
@@ -660,7 +711,12 @@ describe("FtpPooledConnectionManager", () => {
                     throw error;
                 }
             })
-        ).rejects.toMatchObject({ code: "FTP_POOL_RESTORE_FAILED" });
+        ).rejects.toMatchObject({ code: "ECONNRESET" });
+        await vi.waitFor(() => {
+            expect(LOGGER.error).toHaveBeenCalledWith(
+                expect.objectContaining({ message: "SFTP pool restoration failed", error: restoreError })
+            );
+        });
     });
 
     it("should identify failures while closing a connection", async () => {
@@ -713,7 +769,7 @@ async function createConfiguredManager({ createClient, closeClient, environment 
     vi.resetModules();
     const { default: ConfiguredFtpPooledConnectionManager } =
         await import("../../../../../src/utils/connection/ftp/manager/impl/ftp-pooled-connection-manager.js");
-    return new ConfiguredFtpPooledConnectionManager({ createClient, closeClient });
+    return new ConfiguredFtpPooledConnectionManager({ createClient, closeClient, sftpMonitorService });
 }
 
 function deferred() {

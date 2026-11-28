@@ -25,6 +25,8 @@ const createFtpServiceMock = () => ({
     streamMedia: vi.fn(),
     makeDir: vi.fn(),
     move: vi.fn(),
+    finishMove: vi.fn(),
+    copy: vi.fn(),
     rename: vi.fn(),
     createUpload: vi.fn(),
     upload: vi.fn(),
@@ -426,6 +428,36 @@ describe("FtpFacade", () => {
             });
         });
 
+        it("returns the destination listing after copying", async () => {
+            const authUser = { iat: 1_800_000_000, exp: 1_900_000_000, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
+            ftpService.copy.mockImplementation(async ({ onComplete }) => {
+                await onComplete();
+                expect(ftpService.dir).toHaveBeenCalledOnce();
+            });
+            await expect(ftpFacade.copy({ dir: "source", destination: "target", entries, authUser })).resolves.toEqual({
+                hash: expect.any(String),
+                data: []
+            });
+            expect(socketSessionsFacade.notify).toHaveBeenCalledWith({
+                entity: "ftp",
+                data: { dir: "target", version: expect.any(String) },
+                ownerId: authUser.id
+            });
+        });
+
+        it("invalidates the destination cache when copying fails", async () => {
+            const authUser = { iat: 1_800_000_000, exp: 1_900_000_000, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
+            directoryCache.set(authUser.id, "target", { hash: "old-hash" });
+            ftpService.copy.mockRejectedValue(new Error("FTP error"));
+            await expect(ftpFacade.copy({ dir: "source", destination: "target", entries, authUser })).rejects.toThrow(
+                "FTP error"
+            );
+            expect(directoryCache.has(authUser.id, "target")).toBe(false);
+            expect(ftpService.dir).not.toHaveBeenCalled();
+        });
+
         it("should return both directories and relocate folder caches", async () => {
             const authUser = { iat: 1_800_000_000, exp: 1_900_000_000, id: "user-id", roles: ["FTP"] as Role[] };
             const thumbnail = new Map([["photo.jpg", Buffer.from("thumbnail")]]);
@@ -465,6 +497,95 @@ describe("FtpFacade", () => {
             expect(memoryCache.get("user-id", "destination/moved-photos")).toBe(thumbnail);
             expect(directoryCache.has("user-id", "source/photos")).toBe(false);
             expect(directoryCache.get("user-id", "destination/moved-photos")).toEqual(directory);
+        });
+
+        it("coordinates a cross-volume move with one operation ID", async () => {
+            const authUser = { iat: 1_800_000_000, exp: 1_900_000_000, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
+            ftpService.move.mockResolvedValue({ id: "move-id", entries });
+            ftpService.copy.mockImplementation(async ({ onEntry }) => onEntry(entries[0], "file (1).txt"));
+            ftpService.delete.mockImplementation(async ({ onEntry, onComplete }) => {
+                await onEntry(entries[0]);
+                await onComplete();
+            });
+            await expect(ftpFacade.move({ dir: "source", destination: "target", entries, authUser })).resolves.toEqual({
+                origin: { hash: expect.any(String), data: [] },
+                destination: { hash: expect.any(String), data: [] }
+            });
+            expect(ftpService.copy).toHaveBeenCalledWith(expect.objectContaining({ operationId: "move-id", entries }));
+            expect(ftpService.delete).toHaveBeenCalledWith(
+                expect.objectContaining({ operationId: "move-id", entries })
+            );
+            expect(ftpService.finishMove).toHaveBeenCalledWith({ id: "move-id", authUser, rollback: false });
+            expect(ftpService.copy.mock.invocationCallOrder[0]).toBeLessThan(
+                ftpService.delete.mock.invocationCallOrder[0]
+            );
+        });
+
+        it("rolls back the move when source deletion fails", async () => {
+            const authUser = { iat: 1_800_000_000, exp: 1_900_000_000, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
+            ftpService.move.mockResolvedValue({ id: "move-id", entries });
+            ftpService.copy.mockImplementation(async ({ onEntry }) => onEntry(entries[0], "file.txt"));
+            ftpService.delete.mockRejectedValue(new Error("delete failed"));
+            await expect(
+                ftpFacade.move({ dir: "source", destination: "target", entries, authUser })
+            ).rejects.toMatchObject({
+                code: "FTP_MOVE_FAILED",
+                message: "Error al mover los archivos"
+            });
+            expect(ftpService.finishMove).toHaveBeenCalledWith({
+                id: "move-id",
+                authUser,
+                rollback: true,
+                copied: [
+                    { sourcePath: "source/file.txt", destinationPath: "target/file.txt", type: "FILE", copied: true }
+                ]
+            });
+        });
+
+        it("does not delete the source if the compound copy fails", async () => {
+            const authUser = { iat: 1_800_000_000, exp: 1_900_000_000, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
+            ftpService.move.mockResolvedValue({ id: "move-id", entries });
+            ftpService.copy.mockRejectedValue(new Error("copy failed"));
+            await expect(
+                ftpFacade.move({ dir: "source", destination: "target", entries, authUser })
+            ).rejects.toMatchObject({
+                code: "FTP_MOVE_FAILED"
+            });
+            expect(ftpService.delete).not.toHaveBeenCalled();
+            expect(ftpService.finishMove).toHaveBeenCalledWith({ id: "move-id", authUser, rollback: true, copied: [] });
+        });
+
+        it("restores copied entries if the final refresh fails after deletion", async () => {
+            const authUser = { iat: 1_800_000_000, exp: 1_900_000_000, id: "user-id", roles: ["FTP"] as Role[] };
+            const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
+            ftpService.move.mockResolvedValue({ id: "move-id", entries });
+            ftpService.copy.mockImplementation(async ({ onEntry }) => onEntry(entries[0], "file (1).txt"));
+            ftpService.delete.mockImplementation(async ({ onEntry, onComplete }) => {
+                await onEntry(entries[0]);
+                await onComplete();
+            });
+            ftpService.dir.mockRejectedValue(new Error("listing failed"));
+            await expect(
+                ftpFacade.move({ dir: "source", destination: "target", entries, authUser })
+            ).rejects.toMatchObject({
+                code: "FTP_MOVE_FAILED"
+            });
+            expect(ftpService.finishMove).toHaveBeenCalledWith({
+                id: "move-id",
+                authUser,
+                rollback: true,
+                copied: [
+                    {
+                        sourcePath: "source/file.txt",
+                        destinationPath: "target/file (1).txt",
+                        type: "FILE",
+                        copied: true
+                    }
+                ]
+            });
         });
 
         it("should delete renamed folder caches", async () => {

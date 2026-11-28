@@ -46,3 +46,5 @@ export type FtpLockReservationParams = Pick<FtpLockTransferParams, "authUser" | 
 };
 
 export type FtpLockReservationId = Pick<FtpLockReservationParams, "authUser" | "operationId">;
+
+export type FtpHeldReservation = FtpLockReservationParams & { release: Release };

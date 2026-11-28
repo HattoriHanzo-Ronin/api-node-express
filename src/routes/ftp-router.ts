@@ -19,6 +19,7 @@ export default function createFtpRouter({ ftpController, requireAuth }: FtpRoute
     );
 
     router.post("/mkdir", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.makeDir));
+    router.post("/copy", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.copy));
     router.post("/move", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.move));
     router.post("/rename", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.rename));
     router.post("/uploads", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.createUpload));

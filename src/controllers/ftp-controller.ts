@@ -5,6 +5,7 @@ import type {
     FtpThumbnailHandler,
     FtpMakeDirHandler,
     FtpMoveHandler,
+    FtpCopyHandler,
     FtpRenameHandler,
     FtpCreateUploadHandler,
     FtpUploadEntryHandler,
@@ -24,6 +25,7 @@ const {
     getThumbnailSchema,
     getDirSchema,
     getMoveSchema,
+    getCopySchema,
     getRenameSchema,
     getCreateDownloadSchema,
     getCreateUploadSchema,
@@ -86,6 +88,13 @@ export default class FtpController {
             origin: origin.data,
             destination: target.data
         });
+    };
+
+    copy: FtpCopyHandler = async (req, res) => {
+        const { body, user: authUser } = req;
+        const { dir, entries, destination } = validateData(body, getCopySchema());
+        const { hash, data } = await this.ftpFacade.copy({ dir, entries, destination, authUser });
+        res.set("Data-Version", hash).json(data);
     };
 
     rename: FtpRenameHandler = async (req, res) => {
