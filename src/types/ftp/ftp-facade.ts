@@ -29,7 +29,8 @@ export type FtpFacadeMoveParams = Omit<FtpMoveParams, "authUser" | "onEntry" | "
 
 export type FtpFacadeRenameParams = Omit<FtpRenameParams, "authUser"> & AuthUserParams;
 
-export type FtpFacadeCreateUploadParams = Omit<FtpCreateUploadParams, "authUser"> & AuthUserParams;
+export type FtpFacadeCreateUploadParams = Omit<FtpCreateUploadParams, "authUser" | "onPrepared" | "onExpired"> &
+    AuthUserParams;
 
 export type FtpFacadeUploadParams<File> = Omit<FtpUploadParams<File>, "authUser"> & AuthUserParams;
 

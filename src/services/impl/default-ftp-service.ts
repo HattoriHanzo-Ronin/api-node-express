@@ -56,7 +56,8 @@ import type {
     FtpRenameParams,
     FtpThumbnailsParams,
     FtpTransferParams,
-    FtpUploadParams
+    FtpUploadParams,
+    FtpUploadRollbackResult
 } from "../../types/ftp/ftp-service.js";
 import { randomUUID } from "node:crypto";
 import { Transform } from "node:stream";
@@ -709,19 +710,26 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    async createUpload({ dir, entries, authUser }: FtpCreateUploadParams) {
+    async createUpload({ dir, entries, authUser, onPrepared, onExpired }: FtpCreateUploadParams) {
         const id = randomUUID();
         const session: FtpUploadState = {
             type: FTP_TRANSFER_TYPE.upload,
             dir,
+            id,
             ownerId: authUser.id,
             startedAt: performance.now(),
             entries: new Map(),
             createdDirs: new Set(),
             protectedDirs: [],
-            fileLocks: [],
-            activeStreams: new Set()
+            fileLocks: new Map(),
+            activeStreams: new Set(),
+            activeUploads: new Set(),
+            startedRoots: new Set(),
+            appliedRoots: new Set(),
+            onExpired
         };
+        let preparation: Promise<FtpUploadState["lifecycle"]> | undefined;
+        let checkpoint: Promise<void> | undefined;
         try {
             session.releaseLocks = await this.dependencies.ftpConnectionManager.lockTransfer({
                 authUser,
@@ -732,15 +740,13 @@ export default class DefaultFtpService implements FtpService<
             const uploadSession = await this.dependencies.ftpConnectionManager.execute({
                 authUser,
                 pool: "transfer",
+                onConnectionFailure: () => {
+                    session.connectionLost = true;
+                },
                 paths: [`\0upload:${dir}`],
                 callback: async ({ client }) => {
-                    await DefaultFtpService.trackMissingDirectories({
-                        client,
-                        remoteDir: dir,
-                        directories: session.createdDirs
-                    });
-                    await client.mkdir(dir, true);
-                    const list: Array<{ name: string }> = await client.list(dir);
+                    const list: Array<{ name: string }> = (await client.exists(dir)) ? await client.list(dir) : [];
+                    DefaultFtpService.ensureUploadActive(session);
                     const roots = new Map<string, string>();
                     const resolvedEntries = entries.map((entry) => {
                         const [root, ...rest] = entry.path.split("/");
@@ -753,6 +759,17 @@ export default class DefaultFtpService implements FtpService<
 
                         return { ...entry, path: path.posix.join(name, ...rest) };
                     });
+                    this.transferSessions.set(id, session);
+                    preparation = onPrepared?.({ id, entries: resolvedEntries });
+                    session.lifecycle = await preparation;
+                    DefaultFtpService.ensureUploadActive(session);
+                    await DefaultFtpService.trackMissingDirectories({
+                        client,
+                        remoteDir: dir,
+                        directories: session.createdDirs
+                    });
+                    DefaultFtpService.ensureUploadActive(session);
+                    await client.mkdir(dir, true);
                     session.protectedDirs = [
                         ...new Set(
                             resolvedEntries
@@ -766,13 +783,27 @@ export default class DefaultFtpService implements FtpService<
                         sharedPaths: [],
                         treePaths: session.protectedDirs
                     });
+                    if (session.connectionLost) {
+                        session.releaseEntryLocks();
+                        DefaultFtpService.ensureUploadActive(session);
+                    }
+
+                    for (const remoteDir of session.protectedDirs) {
+                        const root = path.posix.basename(remoteDir);
+                        checkpoint = session.lifecycle?.start({ root, destination: remoteDir });
+                        await checkpoint;
+                        DefaultFtpService.ensureUploadActive(session);
+                        session.startedRoots.add(root);
+                    }
                     for (const entry of resolvedEntries.filter(({ type }) => type === dirType)) {
+                        DefaultFtpService.ensureUploadActive(session);
                         const remoteDir = path.posix.join(dir, entry.path);
                         await DefaultFtpService.trackMissingDirectories({
                             client,
                             remoteDir,
                             directories: session.createdDirs
                         });
+                        DefaultFtpService.ensureUploadActive(session);
                         await client.mkdir(remoteDir, true);
                     }
 
@@ -786,20 +817,45 @@ export default class DefaultFtpService implements FtpService<
                             { ...entry, type: fileType, receivedBytes: 0, uploaded: false, uploading: false }
                         ];
                     });
+                    session.entries = new Map(sessionEntries);
+                    for (const root of session.startedRoots) {
+                        if (
+                            [...session.entries.values()]
+                                .filter((entry) => entry.path.split("/")[0] === root)
+                                .every((entry) => entry.uploaded)
+                        ) {
+                            session.appliedRoots.add(root);
+                            checkpoint = session.lifecycle?.applied({ root });
+                            await checkpoint;
+                            DefaultFtpService.ensureUploadActive(session);
+                        }
+                    }
+
+                    DefaultFtpService.ensureUploadActive(session);
                     const timeout = setTimeout(
                         () => void this.expireTransfer({ id }).catch(DefaultFtpService.logBackgroundFailure),
                         ftpTransferSessionTimeout
                     );
                     timeout.unref();
                     session.timeout = timeout;
-                    session.entries = new Map(sessionEntries);
                     this.transferSessions.set(id, session);
                     return { id, entries: resolvedEntries };
                 }
             });
             return uploadSession;
         } catch (err) {
-            await this.cleanupTransfer({ session });
+            if (checkpoint) {
+                await Promise.allSettled([checkpoint]);
+            }
+
+            if (preparation) {
+                await Promise.allSettled([preparation]);
+            }
+
+            if (!session.lifecycle) {
+                this.transferSessions.delete(id);
+                await this.cleanupTransfer({ session });
+            }
             throw DefaultFtpService.ftpError({
                 message: "Error al preparar la subida",
                 apiError: ftpUploadFailed,
@@ -839,7 +895,15 @@ export default class DefaultFtpService implements FtpService<
         ]);
         const entry = sourceEntry as FtpUploadFileEntry;
         const uploadedFile = file!;
-        let destination;
+        let destination: ReturnType<SftpClient["createWriteStream"]> | undefined;
+        let checkpoint: Promise<void> | undefined;
+        const onConnectionFailure = () => {
+            session.connectionLost = true;
+            uploadedFile.stream.destroy();
+            destination?.destroy();
+        };
+        const upload = Promise.withResolvers<void>();
+        session.activeUploads.add(upload.promise);
         entry.uploading = true;
         session.activeStreams.add(uploadedFile.stream);
         try {
@@ -849,7 +913,8 @@ export default class DefaultFtpService implements FtpService<
                     dir: path.posix.join(session.dir, path.posix.dirname(entryPath)),
                     name: path.posix.basename(entryPath),
                     protectedPath: true,
-                    authUser
+                    authUser,
+                    onConnectionFailure
                 }));
             while (true) {
                 const protectedByDirectory = session.protectedDirs.some(
@@ -865,15 +930,23 @@ export default class DefaultFtpService implements FtpService<
                           })
                         : undefined;
                 if (releaseFile) {
-                    session.fileLocks.push(releaseFile);
+                    session.fileLocks.set(remotePath, releaseFile);
                 }
 
                 const result = await this.dependencies.ftpConnectionManager.execute({
                     authUser,
                     pool: "transfer",
                     transfer: true,
+                    onConnectionFailure,
                     callback: async ({ client }) => {
                         if (!entry.remotePath) {
+                            const root = entryPath.split("/")[0];
+                            if (!entryPath.includes("/")) {
+                                checkpoint = session.lifecycle?.start({ root, destination: remotePath });
+                                await checkpoint;
+                                session.startedRoots.add(root);
+                            }
+                            DefaultFtpService.ensureUploadActive(session);
                             try {
                                 // The SFTP implementation supports "wx", but its published types omit it
                                 await client.put(Buffer.alloc(0), remotePath, {
@@ -890,6 +963,7 @@ export default class DefaultFtpService implements FtpService<
                             entry.remotePath = remotePath;
                         }
 
+                        DefaultFtpService.ensureUploadActive(session);
                         destination = client.createWriteStream(entry.remotePath, { flags: "r+", start: offset });
                         session.activeStreams.add(destination);
                         const counter = DefaultFtpService.createChunkCounter({
@@ -898,8 +972,21 @@ export default class DefaultFtpService implements FtpService<
                             maxSize: ftpMaxUploadChunkSize
                         });
                         await pipeline(uploadedFile.stream, counter, destination);
+                        DefaultFtpService.ensureUploadActive(session);
                         entry.receivedBytes = counter.size;
                         entry.uploaded = entry.size === undefined || entry.receivedBytes === entry.size;
+                        const root = entryPath.split("/")[0];
+                        if (
+                            entry.uploaded &&
+                            !session.appliedRoots.has(root) &&
+                            [...session.entries.values()]
+                                .filter((item) => item.path.split("/")[0] === root)
+                                .every((item) => item.uploaded)
+                        ) {
+                            session.appliedRoots.add(root);
+                            checkpoint = session.lifecycle?.applied({ root });
+                            await checkpoint;
+                        }
                         return { nextOffset: entry.receivedBytes };
                     }
                 });
@@ -907,21 +994,29 @@ export default class DefaultFtpService implements FtpService<
                     return { nextOffset: result.nextOffset };
                 }
 
-                releaseFile?.();
+                if (releaseFile) {
+                    releaseFile();
+                    session.fileLocks.delete(remotePath);
+                }
 
                 remotePath = await this.getAvailableRemotePath({
                     dir: path.posix.join(session.dir, path.posix.dirname(entryPath)),
                     name: path.posix.basename(entryPath),
                     protectedPath: true,
-                    authUser
+                    authUser,
+                    onConnectionFailure
                 });
             }
         } catch (err) {
+            if (session.connectionLost && checkpoint) {
+                await Promise.allSettled([checkpoint]);
+            }
+
+            session.activeUploads.delete(upload.promise);
+            upload.resolve();
             const alreadyCancelled = session.cancelled;
             session.cancelled = true;
             clearTimeout(session.timeout);
-            this.transferSessions.delete(id);
-            await this.cleanupTransfer({ session });
             throw DefaultFtpService.ftpError({
                 message: "Error al subir los datos",
                 apiError: ftpUploadFailed,
@@ -930,6 +1025,8 @@ export default class DefaultFtpService implements FtpService<
                 cancelled: alreadyCancelled
             });
         } finally {
+            session.activeUploads.delete(upload.promise);
+            upload.resolve();
             entry.uploading = false;
             session.activeStreams.delete(uploadedFile.stream);
             if (destination) {
@@ -957,9 +1054,14 @@ export default class DefaultFtpService implements FtpService<
             }
         ]);
         clearTimeout(session.timeout);
-        this.transferSessions.delete(id);
         try {
-            const result = await onComplete({ dir: session.dir });
+            const result = await onComplete({
+                dir: session.dir,
+                onConnectionFailure: () => {
+                    session.connectionLost = true;
+                }
+            });
+            this.transferSessions.delete(id);
             const size = [...session.entries.values()].reduce((total, entry) => {
                 return total + (entry.type === fileType ? entry.receivedBytes : 0);
             }, 0);
@@ -969,11 +1071,30 @@ export default class DefaultFtpService implements FtpService<
                 context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: upload\nSize: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
             });
             return result;
+        } catch (error) {
+            if (!session.connectionLost) {
+                throw error;
+            }
+
+            throw DefaultFtpService.ftpError({
+                message: "Error al completar la subida",
+                apiError: ftpUploadFailed,
+                cause: error,
+                context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: upload`
+            });
         } finally {
-            session.fileLocks.forEach((release) => release());
-            session.releaseEntryLocks?.();
-            session.releaseLocks?.();
+            if (!this.transferSessions.has(id)) {
+                this.releaseUploadLocks(session);
+            }
         }
+    }
+
+    async rollbackUpload({ id, authUser }: FtpTransferParams) {
+        const session = this.getTransferSession({ id, type: FTP_TRANSFER_TYPE.upload, ownerId: authUser.id });
+        session.cancelled = true;
+        clearTimeout(session.timeout);
+        this.transferSessions.delete(id);
+        return this.cleanupTransfer({ session });
     }
 
     async cancelTransfer({ id, authUser }: FtpTransferParams) {
@@ -1231,6 +1352,7 @@ export default class DefaultFtpService implements FtpService<
         onApplied,
         onConnectionFailure,
         recovery,
+        recursive = true,
         onComplete
     }: FtpDeleteParams) {
         let connectionLost = false;
@@ -1240,15 +1362,16 @@ export default class DefaultFtpService implements FtpService<
                 operationId,
                 pool: "transfer",
                 onConnectionFailure:
-                    onConnectionFailure &&
-                    (() => {
-                        connectionLost = true;
-                        onConnectionFailure();
-                    }),
+                    onConnectionFailure || recovery
+                        ? () => {
+                              connectionLost = true;
+                              onConnectionFailure?.();
+                          }
+                        : undefined,
                 paths: entries.map((entry) => path.posix.join(dir, entry.name)),
                 sharedPaths: DefaultFtpService.getParentPaths({ dir }),
                 treePaths: entries
-                    .filter((entry) => recovery || ("type" in entry && entry.type === dirType))
+                    .filter((entry) => recursive && (recovery || ("type" in entry && entry.type === dirType)))
                     .map((entry) => path.posix.join(dir, entry.name)),
                 callback: async ({ client }) => {
                     for (const entry of entries) {
@@ -1280,12 +1403,12 @@ export default class DefaultFtpService implements FtpService<
                         }
 
                         if (target) {
-                            await DefaultFtpService.deleteEntry({ client, remotePath, type: target.type });
+                            await DefaultFtpService.deleteEntry({ client, remotePath, type: target.type, recursive });
                             if (connectionLost) {
                                 return;
                             }
 
-                            await onEntry(target);
+                            await onEntry?.(target);
                         }
 
                         if (connectionLost) {
@@ -1634,10 +1757,14 @@ export default class DefaultFtpService implements FtpService<
 
     private async expireTransfer({ id }: Pick<FtpTransferParams, "id">): Promise<void> {
         const session = this.transferSessions.get(id);
+        if (session?.type === FTP_TRANSFER_TYPE.upload && session.onExpired) {
+            await session.onExpired({ id });
+            return;
+        }
+
         if (session) {
             session.cancelled = true;
         }
-
         this.transferSessions.delete(id);
         await this.cleanupTransfer({ session });
         if (session && (session.type === FTP_TRANSFER_TYPE.upload || !session.completionLogged)) {
@@ -1662,11 +1789,13 @@ export default class DefaultFtpService implements FtpService<
         name,
         reservedNames = [],
         protectedPath = false,
-        authUser
+        authUser,
+        onConnectionFailure
     }: FtpAvailablePathParams): Promise<string> {
         const result = await this.dependencies.ftpConnectionManager.execute({
             authUser,
             pool: "interactive",
+            onConnectionFailure,
             readOnly: true,
             sharedPaths: protectedPath ? [] : [dir],
             callback: async ({ client }) => {
@@ -1734,9 +1863,14 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    private static async deleteEntry({ client, remotePath, type }: FtpDeleteEntryParams): Promise<void> {
+    private static async deleteEntry({
+        client,
+        remotePath,
+        type,
+        recursive = true
+    }: FtpDeleteEntryParams): Promise<void> {
         if (type === dirType) {
-            await client.rmdir(remotePath, true);
+            await client.rmdir(remotePath, recursive);
             return;
         }
 
@@ -1796,9 +1930,9 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    private async cleanupTransfer({ session }: FtpTransferCleanupParams): Promise<void> {
+    private async cleanupTransfer({ session }: FtpTransferCleanupParams): Promise<FtpUploadRollbackResult> {
         if (!session) {
-            return;
+            return { failed: false, connectionLost: false };
         }
 
         for (const stream of session.activeStreams) {
@@ -1807,63 +1941,153 @@ export default class DefaultFtpService implements FtpService<
 
         if (session.type !== FTP_TRANSFER_TYPE.upload) {
             session.releaseLocks?.();
-            return;
+            return { failed: false, connectionLost: false };
         }
 
-        try {
-            await this.dependencies.ftpConnectionManager.execute({
-                authUser: { id: session.ownerId },
-                pool: "transfer",
-                callback: async ({ client }) => {
-                    for (const entry of session.entries.values()) {
-                        if (entry.type !== fileType || !entry.remotePath) {
-                            continue;
-                        }
-
-                        try {
-                            await client.delete(entry.remotePath);
-                        } catch (error) {
-                            DefaultFtpService.LOGGER.warn({
-                                event: backgroundFailed,
-                                message: "SFTP upload cleanup failed",
-                                context: `User: ${session.ownerId}`,
-                                error
-                            });
-                            continue;
-                        }
-                    }
-
-                    const directories = [...session.createdDirs].sort(
-                        (a, b) => b.split("/").length - a.split("/").length
-                    );
-                    for (const remoteDir of directories) {
-                        try {
-                            await client.rmdir(remoteDir, false);
-                        } catch (error) {
-                            DefaultFtpService.LOGGER.warn({
-                                event: backgroundFailed,
-                                message: "SFTP directory cleanup failed",
-                                context: `User: ${session.ownerId}`,
-                                error
-                            });
-                            continue;
-                        }
-                    }
-                }
-            });
-        } catch (error) {
-            DefaultFtpService.LOGGER.warn({
-                event: backgroundFailed,
-                message: "SFTP transfer cleanup failed",
-                context: `User: ${session.ownerId}`,
-                error: error instanceof ApiError ? undefined : error
-            });
-            return;
-        } finally {
-            session.fileLocks.forEach((release) => release());
+        await Promise.all(session.activeUploads);
+        if (!session.lifecycle && !session.createdDirs.size && !session.entries.size) {
             session.releaseEntryLocks?.();
             session.releaseLocks?.();
+            return { failed: false, connectionLost: Boolean(session.connectionLost) };
         }
+
+        let failed = false;
+        try {
+            if (session.connectionLost) {
+                return { failed: false, connectionLost: true };
+            }
+
+            for (const root of session.startedRoots) {
+                try {
+                    await session.lifecycle?.restoring({ root });
+                } catch (error) {
+                    failed = true;
+                    DefaultFtpService.LOGGER.warn({
+                        event: backgroundFailed,
+                        message: "Failed to record SFTP upload cleanup",
+                        context: `User: ${session.ownerId}\nItem: ${root}`,
+                        error
+                    });
+                }
+            }
+
+            const authUser = { id: session.ownerId };
+            const parents = DefaultFtpService.getParentPaths({ dir: session.dir });
+            const createdParents = parents.filter((directory) => session.createdDirs.has(directory));
+            const createdDirs = new Set([...session.createdDirs].filter((directory) => !parents.includes(directory)));
+            const targets = new Map<string, FtpEntry[]>();
+            const addTarget = (remotePath: string, type: FtpEntry["type"]): void => {
+                const dir = path.posix.dirname(remotePath);
+                if (DefaultFtpService.getParentPaths({ dir }).some((parent) => createdDirs.has(parent))) {
+                    return;
+                }
+
+                const entries = targets.get(dir) ?? [];
+                entries.push({ name: path.posix.basename(remotePath), type });
+                targets.set(dir, entries);
+            };
+            for (const entry of session.entries.values()) {
+                if (entry.type === fileType && entry.remotePath) {
+                    addTarget(entry.remotePath, entry.type);
+                }
+            }
+
+            for (const directory of createdDirs) {
+                addTarget(directory, dirType);
+            }
+
+            if (session.releaseLocks) {
+                this.dependencies.ftpConnectionManager.holdTransfer({
+                    authUser,
+                    operationId: session.id,
+                    paths: [...session.fileLocks.keys()],
+                    treePaths: session.releaseEntryLocks ? session.protectedDirs : [],
+                    sharedPaths: parents,
+                    release: () => this.releaseUploadLocks(session)
+                });
+            }
+
+            const remove: (params: FtpDeleteParams) => Promise<void> = async (params) => {
+                if (session.connectionLost) {
+                    return;
+                }
+
+                try {
+                    await this.delete({
+                        ...params,
+                        onConnectionFailure: () => {
+                            session.connectionLost = true;
+                        }
+                    });
+                } catch (error) {
+                    failed = true;
+                    if (session.connectionLost) {
+                        DefaultFtpService.LOGGER.warn({
+                            event: backgroundFailed,
+                            message: "SFTP upload cleanup connection closed",
+                            context: `User: ${session.ownerId}\nDirectory: ${params.dir}`,
+                            error
+                        });
+                    }
+                }
+            };
+            for (const [dir, entries] of targets) {
+                await remove({ dir, entries, authUser, operationId: session.id });
+            }
+
+            if (!failed && !session.connectionLost) {
+                for (const root of session.startedRoots) {
+                    await session.lifecycle?.restored({ root });
+                }
+            }
+
+            if (createdParents.length) {
+                this.dependencies.ftpConnectionManager.releaseReservation({ authUser, operationId: session.id });
+                for (const remotePath of createdParents) {
+                    await remove({
+                        dir: path.posix.dirname(remotePath),
+                        entries: [{ name: path.posix.basename(remotePath), type: dirType }],
+                        authUser,
+                        recursive: false
+                    });
+                }
+            }
+        } catch (error) {
+            failed = true;
+            DefaultFtpService.LOGGER.warn({
+                event: backgroundFailed,
+                message: "SFTP upload cleanup failed",
+                context: `User: ${session.ownerId}`,
+                error
+            });
+        } finally {
+            this.dependencies.ftpConnectionManager.releaseReservation({
+                authUser: { id: session.ownerId },
+                operationId: session.id
+            });
+            this.releaseUploadLocks(session);
+        }
+
+        return { failed, connectionLost: Boolean(session.connectionLost) };
+    }
+
+    private static ensureUploadActive({ cancelled, connectionLost }: FtpUploadState): void {
+        ApiError.handle([
+            {
+                condition: Boolean(cancelled || connectionLost),
+                message: "La subida se ha interrumpido",
+                apiError: ftpUploadFailed
+            }
+        ]);
+    }
+
+    private releaseUploadLocks(session: FtpUploadState): void {
+        session.fileLocks.forEach((release) => release());
+        session.fileLocks.clear();
+        session.releaseEntryLocks?.();
+        session.releaseEntryLocks = undefined;
+        session.releaseLocks?.();
+        session.releaseLocks = undefined;
     }
 
     private static async trackMissingDirectories({

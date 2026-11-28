@@ -312,7 +312,12 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         session.pendingReservations.add(operationId);
         try {
             const release = await this.lockTransfer({ authUser, operationId, paths, treePaths, sharedPaths: [] });
-            const reservation = session.reservations.get(operationId) ?? { paths: [], treePaths: [], releases: [] };
+            const reservation = session.reservations.get(operationId) ?? {
+                paths: [],
+                sharedPaths: [],
+                treePaths: [],
+                releases: []
+            };
             reservation.paths.push(...paths);
             reservation.treePaths.push(...treePaths);
             reservation.releases.push(release);
@@ -322,7 +327,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         }
     }
 
-    holdTransfer({ authUser, operationId, paths, treePaths, release }: FtpHeldReservation) {
+    holdTransfer({ authUser, operationId, paths, treePaths, release, sharedPaths = [] }: FtpHeldReservation) {
         const session = this.sessions.get(authUser.id);
         ApiError.handle([
             {
@@ -332,8 +337,14 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             }
         ]);
         const reservations = session!.reservations;
-        const reservation = reservations.get(operationId) ?? { paths: [], treePaths: [], releases: [] };
+        const reservation = reservations.get(operationId) ?? {
+            paths: [],
+            sharedPaths: [],
+            treePaths: [],
+            releases: []
+        };
         reservation.paths.push(...paths);
+        reservation.sharedPaths.push(...sharedPaths);
         reservation.treePaths.push(...treePaths);
         reservation.releases.push(release);
         reservations.set(operationId, reservation);
@@ -1145,7 +1156,9 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         };
         return {
             paths: request.paths.filter((path) => !covered(path)),
-            sharedPaths: request.sharedPaths.filter((path) => !covered(path)),
+            sharedPaths: request.sharedPaths.filter(
+                (path) => !covered(path) && !reservation.sharedPaths.includes(path)
+            ),
             treePaths: request.treePaths.filter((path) => !coveredTree(path)),
             sharedTreePaths: request.sharedTreePaths.filter((path) => !coveredTree(path))
         };
