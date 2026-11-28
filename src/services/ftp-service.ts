@@ -106,6 +106,11 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param [params.operationId] Identifier of the operation holding a reservation
      * @param [params.onEntry] Entry callback
      * @param [params.onComplete] Completion callback
+     * @param [params.recoveryTargets] Exact destinations to resume in entry order
+     * @param [params.onPrepared] Callback before the first destination is modified
+     * @param [params.onStart] Callback before writing an entry
+     * @param [params.onApplied] Callback after writing an entry
+     * @param [params.onFailure] Callback before releasing locks on failure
      */
     copy(params: FtpCopyParams): Promise<void>;
 

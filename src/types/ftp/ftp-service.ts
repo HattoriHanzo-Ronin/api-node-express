@@ -42,9 +42,20 @@ export type FtpMoveRollbackItem = { sourcePath: string; destinationPath: string;
 
 export type FtpFinishMoveParams = FtpAuthParams & { id: string; rollback: boolean; copied?: FtpMoveRollbackItem[] };
 
+export type FtpCopyPlan = { sourcePath: string; destinationPath: string };
+
+export type FtpCopyRecoveryTarget = Pick<FtpCopyPlan, "destinationPath"> & { partial: boolean };
+
+export type FtpCopyFailure = { error: unknown; connectionLost: boolean; cleanup: () => Promise<boolean> };
+
 export type FtpCopyParams = Omit<FtpMoveParams, "onEntry"> & {
     operationId?: string;
     onEntry?: FtpMoveParams["onEntry"];
+    recoveryTargets?: FtpCopyRecoveryTarget[];
+    onPrepared?: (params: { plans: FtpCopyPlan[] }) => Promise<void>;
+    onStart?: (params: { index: number; destinationPath: string }) => Promise<void>;
+    onApplied?: (params: { index: number }) => Promise<void>;
+    onFailure?: (params: FtpCopyFailure) => Promise<void>;
 };
 
 export type FtpRenameParams = FtpDirectoryParams & { entry: FtpEntry; newName: string };
