@@ -27,6 +27,7 @@ export default interface FtpConnectionManager<Client> {
      * @param params.skipLocked Whether to omit the operation when a path is locked
      * @param params.readOnly Whether paths use shared locks
      * @param params.transfer Whether the operation reserves a transfer position
+     * @param [params.onConnectionFailure] Callback when the connection closes
      * @param params.callback Operation
      * @returns Operation result, or undefined when the operation is omitted
      */

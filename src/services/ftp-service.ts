@@ -37,6 +37,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.authUser Authenticated user
      * @param params.watcher Whether the request is a background watch
      * @param [params.thumbnail] Whether the listing prepares thumbnail generation
+     * @param [params.onConnectionFailure] Callback when the connection closes
      * @returns Directory entries or undefined if skipped
      */
     dir(params: FtpDirectoryListParams & { watcher?: false }): Promise<SourceEntry[]>;
@@ -188,7 +189,11 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.authUser Authenticated user
      * @param [params.operationId] Identifier of the operation holding a reservation
      * @param params.onEntry Entry callback
-     * @param params.onComplete Completion callback
+     * @param [params.onStart] Callback before deleting an entry
+     * @param [params.onApplied] Callback after deleting an entry
+     * @param [params.onConnectionFailure] Callback when the connection closes
+     * @param [params.recovery] Whether to resume an interrupted deletion
+     * @param [params.onComplete] Completion callback
      */
     delete(params: FtpDeleteParams): Promise<void>;
 }

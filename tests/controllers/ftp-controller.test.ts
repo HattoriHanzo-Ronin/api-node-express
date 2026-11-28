@@ -351,5 +351,11 @@ describe("FtpController", () => {
         it("should fail when entries are missing", async () => {
             await expect(controller.delete(req, res, NEXT)).rejects.toThrow("Error al validar los datos");
         });
+
+        it.each([".", ".."])("rejects %s as a deletion entry", async (name) => {
+            req.body = { dir: "files", entries: [{ name, type: "DIR" }] };
+            await expect(controller.delete(req, res, NEXT)).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+            expect(ftpFacade.delete).not.toHaveBeenCalled();
+        });
     });
 });

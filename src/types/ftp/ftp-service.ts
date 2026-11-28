@@ -9,7 +9,11 @@ export type FtpAuthParams = { authUser: FtpSessionUser };
 
 export type FtpDirectoryParams = FtpAuthParams & { dir: string };
 
-export type FtpDirectoryListParams = FtpDirectoryParams & { watcher?: boolean; thumbnail?: boolean };
+export type FtpDirectoryListParams = FtpDirectoryParams & {
+    watcher?: boolean;
+    thumbnail?: boolean;
+    onConnectionFailure?: () => void;
+};
 
 export type FtpOwnerParams = { ownerId: string };
 
@@ -61,11 +65,15 @@ export type FtpUploadParams<File> = FtpTransferFileParams & { file?: File };
 
 export type FtpDownloadParams<Stream> = FtpTransferFileParams & { stream: Stream };
 
-export type FtpDeleteParams = FtpEntriesParams & {
-    operationId?: string;
-    onEntry: (entry: FtpEntry) => Promise<void>;
-    onComplete?: () => Promise<void>;
-};
+export type FtpDeleteParams = FtpDirectoryParams &
+    ({ entries: FtpEntry[]; recovery?: false } | { entries: Pick<FtpEntry, "name">[]; recovery: true }) & {
+        operationId?: string;
+        onEntry: (entry: FtpEntry) => Promise<void>;
+        onStart?: (entry: Pick<FtpEntry, "name">) => Promise<void>;
+        onApplied?: (entry: Pick<FtpEntry, "name">) => Promise<void>;
+        onConnectionFailure?: () => void;
+        onComplete?: () => Promise<void>;
+    };
 
 export type FtpUploadSession = { id: string; entries: FtpTransferEntry[] };
 

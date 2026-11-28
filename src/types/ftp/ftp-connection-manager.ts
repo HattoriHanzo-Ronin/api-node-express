@@ -24,6 +24,7 @@ export type ExecuteFtpOperationParams<Client, Result> = {
     skipLocked?: boolean;
     readOnly?: boolean;
     transfer?: boolean;
+    onConnectionFailure?: () => void;
     callback: (params: { client: Client }) => Promise<Result>;
 };
 

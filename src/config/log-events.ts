@@ -22,6 +22,7 @@ const LOG_EVENT = Object.freeze({
     sftpOperationCompleted: "sftp.operation.completed",
     sftpOperationFailed: "sftp.operation.failed",
     sftpOperationCancelled: "sftp.operation.cancelled",
+    sftpRecoveryCompleted: "sftp.recovery.completed",
     routerAutomationError: "router.automation.error",
     routerRollbackFailed: "router.rollback.failed",
     routerOperationFailed: "router.operation.failed",
