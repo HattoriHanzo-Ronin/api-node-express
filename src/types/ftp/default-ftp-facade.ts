@@ -13,6 +13,8 @@ import type { UploadedFile } from "../middlewares/middlewares.js";
 import type FtpOperationsFacade from "../../facades/ftp-operations-facade.js";
 import type { FtpFacadeTransferParams } from "./ftp-facade.js";
 import type { FtpOperationDetails } from "../ftp-operations/ftp-operations-mapper.js";
+import type { FtpOperationCreated } from "../ftp-operations/ftp-operations-facade.js";
+import type { FtpCopyFailure, FtpCopyParams } from "./ftp-service.js";
 
 export type FtpFacadeDependencies<Transaction = unknown> = {
     ftpService: FtpService<ServerResponse, FtpDownloadStream, UploadedFile, Buffer, FtpSourceEntry>;
@@ -43,4 +45,14 @@ export type FtpNotificationParams = { authUser: FtpSessionUser; dir: string; ver
 
 export type FtpRollbackUploadParams = FtpFacadeTransferParams & { cancelled: boolean };
 
-export type FtpRecoverDeleteParams = { operation: FtpOperationDetails; authUser: FtpSessionUser };
+export type FtpRecoverOperationParams = { operation: FtpOperationDetails; authUser: FtpSessionUser };
+
+export type FtpCopyCleanupParams = Pick<FtpOperationDetails, "id" | "items"> &
+    Pick<FtpRecoverOperationParams, "authUser">;
+
+export type FtpCopyTrackingParams = Pick<FtpOperationCreated, "id" | "items"> &
+    Pick<FtpRecoverOperationParams, "authUser"> & { recovering?: boolean };
+
+export type FtpCopyTrackingCallbacks = Required<Pick<FtpCopyParams, "onStart" | "onApplied" | "onFailure">>;
+
+export type FtpCopyFailureContext = Pick<FtpCopyFailure, "error" | "connectionLost"> & { ownerId: string; id?: string };

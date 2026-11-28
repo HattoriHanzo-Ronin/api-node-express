@@ -530,6 +530,55 @@ describe("FtpService", () => {
     });
 
     describe("copy", () => {
+        it("stops the copy streams when SFTP disconnects", async () => {
+            mockClient.exists.mockResolvedValue(false);
+            const source = new PassThrough();
+            mockClient.createReadStream.mockReturnValue(source);
+            const onFailure = vi.fn();
+            const onApplied = vi.fn();
+            const copying = ftpService.copy({
+                dir: "source",
+                destination: "target",
+                entries: [{ name: "file.txt", type: "FILE" }],
+                authUser,
+                onStart: vi.fn(),
+                onApplied,
+                onFailure
+            });
+            const rejection = expect(copying).rejects.toThrow();
+            await vi.waitFor(() => expect(mockClient.createWriteStream).toHaveBeenCalledOnce());
+            const close = mockClient.on.mock.calls.filter(([event]) => event === "close").at(-1)?.[1];
+            close();
+            await rejection;
+
+            expect(source.destroyed).toBe(true);
+            expect(onApplied).not.toHaveBeenCalled();
+            expect(onFailure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ connectionLost: true }));
+        });
+
+        it("replaces a partial copy at its saved destination under the existing copy flow", async () => {
+            mockClient.exists.mockImplementation(async (remotePath) =>
+                remotePath === "target/file (2).txt" ? "-" : false
+            );
+            mockClient.createReadStream.mockReturnValue(Readable.from("contents"));
+            const onStart = vi.fn();
+            const onApplied = vi.fn();
+            await ftpService.copy({
+                dir: "source",
+                destination: "target",
+                entries: [{ name: "file.txt", type: "FILE" }],
+                recoveryTargets: [{ destinationPath: "target/file (2).txt", partial: true }],
+                authUser,
+                onStart,
+                onApplied
+            });
+            expect(mockClient.delete).toHaveBeenCalledExactlyOnceWith("target/file (2).txt");
+            expect(mockClient.createReadStream).toHaveBeenCalledExactlyOnceWith("source/file.txt");
+            expect(mockClient.put).toHaveBeenCalledWith(expect.any(Buffer), "target/file (2).txt", expect.any(Object));
+            expect(onStart.mock.invocationCallOrder[0]).toBeLessThan(mockClient.put.mock.invocationCallOrder[0]);
+            expect(onApplied).toHaveBeenCalledExactlyOnceWith({ index: 0 });
+        });
+
         it("copies without an entry callback", async () => {
             mockClient.exists.mockResolvedValue(false);
             mockClient.createReadStream.mockReturnValue(Readable.from([Buffer.from("data")]));
@@ -598,7 +647,7 @@ describe("FtpService", () => {
             expect(mockClient.delete).not.toHaveBeenCalled();
         });
 
-        it("cleans every created file and directory if a nested copy fails", async () => {
+        it("cleans copied roots recursively if a nested copy fails", async () => {
             mockClient.exists.mockResolvedValue(false);
             mockClient.mkdir.mockImplementation(async (remotePath) => `${remotePath} directory created`);
             mockClient.list.mockImplementation(async (remotePath) => {
@@ -624,15 +673,16 @@ describe("FtpService", () => {
                 ftpService.copy({
                     dir: "source",
                     destination: "target",
-                    entries: [{ name: "photos", type: "DIR" }],
+                    entries: [
+                        { name: "document.txt", type: "FILE" },
+                        { name: "photos", type: "DIR" }
+                    ],
                     authUser,
                     onEntry: vi.fn()
                 })
             ).rejects.toMatchObject({ code: "FTP_COPY_FAILED" });
-            expect(mockClient.delete).toHaveBeenCalledWith("target/photos/first.jpg");
-            expect(mockClient.delete).toHaveBeenCalledWith("target/photos/second.jpg");
-            expect(mockClient.rmdir).toHaveBeenCalledWith("target/photos", false);
-            expect(mockClient.delete).not.toHaveBeenCalledWith("source/photos/first.jpg");
+            expect(mockClient.delete).toHaveBeenCalledExactlyOnceWith("target/document.txt");
+            expect(mockClient.rmdir).toHaveBeenCalledExactlyOnceWith("target/photos", true);
             expect(logger.error).toHaveBeenCalledWith(
                 expect.objectContaining({
                     event: "sftp.operation.failed",

@@ -2,13 +2,14 @@ import type { ServerResponse } from "node:http";
 import type { UploadedFile } from "../../types/middlewares/middlewares.js";
 import type { FtpDownloadStream } from "../../types/ftp/default-ftp-service.js";
 import type FtpFacade from "../ftp-facade.js";
-import type { FtpOperationCreated } from "../../types/ftp-operations/ftp-operations-facade.js";
+import type { FtpOperationCreate, FtpOperationCreated } from "../../types/ftp-operations/ftp-operations-facade.js";
 import type { FtpEntrySource } from "../../types/ftp/ftp-mapper.js";
 import type {
     FtpMediaParams,
     FtpDirectoryParams,
     FtpDirectoryListParams,
     FtpDeleteParams,
+    FtpCopyPlan,
     FtpEntry,
     FtpMovePending,
     FtpMoveRollbackItem,
@@ -31,7 +32,11 @@ import type {
 import type {
     FtpFacadeDependencies,
     FtpRollbackUploadParams,
-    FtpRecoverDeleteParams,
+    FtpRecoverOperationParams,
+    FtpCopyTrackingParams,
+    FtpCopyTrackingCallbacks,
+    FtpCopyCleanupParams,
+    FtpCopyFailureContext,
     FtpNotificationParams,
     FtpThumbnailFetchParams,
     FtpThumbnailQueueParams,
@@ -75,6 +80,8 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     private readonly thumbnailJobs = new Map<string, Set<string>>();
     private readonly watchedDirectories = new Set<string>();
     private readonly activeUploads = new Map<string, string>();
+    private readonly activeCopies = new Map<string, Promise<void>>();
+    private readonly copyRecoveries = new Map<string, Promise<void>>();
     private readonly activeDeletes = new Map<string, Promise<void>>();
     private readonly deleteRecoveries = new Map<string, Promise<void>>();
     private readonly uploadOperations = new Map<string, { id: string; ownerId: string }>();
@@ -121,6 +128,10 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 
     async copy({ dir, entries, destination, authUser }: FtpFacadeMoveParams) {
         const started = performance.now();
+        const finished = Promise.withResolvers<void>();
+        let activeId: string | undefined;
+        let operation: FtpOperationCreated | undefined;
+        let tracking: FtpCopyTrackingCallbacks | undefined;
         let result!: FtpDirectoryResponse;
         try {
             await this.dependencies.ftpService.copy({
@@ -128,21 +139,79 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 entries,
                 destination,
                 authUser,
+                onPrepared: async ({ plans: [first, ...rest] }) => {
+                    ApiError.handle([
+                        {
+                            condition: !first,
+                            message: "No hay elementos para copiar",
+                            apiError: API_ERROR.ftpCopyFailed
+                        }
+                    ]);
+                    const toItem = ({ sourcePath, destinationPath }: FtpCopyPlan) => ({
+                        source_path: sourcePath,
+                        destination_path: destinationPath
+                    });
+                    const requested: FtpOperationCreate<Transaction>["items"] = [toItem(first!), ...rest.map(toItem)];
+                    operation = await this.dependencies.tx(async (clientTx) => {
+                        const created = await this.dependencies.ftpOperationsFacade.create({
+                            clientTx,
+                            operation: { user_id: authUser.id, type: FTP_OPERATION_TYPE.copy },
+                            items: requested
+                        });
+                        const items = new Map(created.items.map((item) => [item.destination_path, item]));
+                        const ordered = requested.map(({ destination_path }) => {
+                            const item = items.get(destination_path);
+                            ApiError.handle([
+                                {
+                                    condition: !item,
+                                    message: "No se encontró el elemento de la copia",
+                                    apiError: API_ERROR.ftpCopyFailed
+                                }
+                            ]);
+                            return item!;
+                        });
+                        tracking = this.trackCopy({ id: created.id, items: ordered, authUser });
+                        activeId = created.id;
+                        this.activeCopies.set(activeId, finished.promise);
+                        return created;
+                    });
+                },
+                onStart: async (entry) => tracking?.onStart(entry),
+                onApplied: async (entry) => tracking?.onApplied(entry),
+                onFailure: async (failure) => {
+                    if (operation && tracking) {
+                        await tracking.onFailure(failure);
+                    }
+
+                    this.throwCopyFailure({ ...failure, ownerId: authUser.id });
+                },
                 onComplete: async () => {
                     this.clearDirectoryCache(authUser.id, destination);
                     result = await this.dir({ dir: destination, authUser });
                     this.notify({ authUser, dir: destination, version: result.hash });
+                    if (operation) {
+                        await this.dependencies.ftpOperationsFacade.updateStatus({
+                            id: operation.id,
+                            status: FTP_OPERATION_STATUS.completed
+                        });
+                    }
                 }
             });
             DefaultFtpFacade.LOGGER.info({
                 event: sftpOperationCompleted,
                 message: "SFTP operation completed",
-                context: `User: ${authUser.id}\nOperation: copy\nDuration: ${performance.now() - started} ms`
+                context: `User: ${authUser.id}\nOperation: copy${activeId ? `\nOperation ID: ${activeId}` : ""}\nDuration: ${performance.now() - started} ms`
             });
             return result;
         } catch (error) {
             this.clearDirectoryCache(authUser.id, destination);
             throw error;
+        } finally {
+            if (activeId) {
+                this.activeCopies.delete(activeId);
+            }
+
+            finished.resolve();
         }
     }
 
@@ -587,6 +656,24 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         }
     }
 
+    /**
+     * Resumes pending copies after the user's pools become available
+     *
+     * @param params.ownerId User identifier
+     */
+    async recoverCopies({ ownerId }: FtpOwnerParams): Promise<void> {
+        const previous = this.copyRecoveries.get(ownerId) ?? Promise.resolve();
+        const recovery = previous.then(() => this.resumeCopies({ ownerId }));
+        this.copyRecoveries.set(ownerId, recovery);
+        try {
+            await recovery;
+        } finally {
+            if (this.copyRecoveries.get(ownerId) === recovery) {
+                this.copyRecoveries.delete(ownerId);
+            }
+        }
+    }
+
     private async listDirectory({
         dir,
         authUser,
@@ -604,6 +691,299 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         this.syncThumbnails({ dir, entries: result, authUser });
         const hash = await this.watchDirectory({ dir, authUser, entries: result });
         return { hash, data: this.dependencies.ftpMapper.entriesToDomain(result) };
+    }
+
+    private async resumeCopies({ ownerId }: FtpOwnerParams): Promise<void> {
+        try {
+            const operations = await this.dependencies.ftpOperationsFacade.getAll({
+                userId: ownerId,
+                statuses: [FTP_OPERATION_STATUS.pending, FTP_OPERATION_STATUS.rollingBack]
+            });
+            for (const { id, type, parent_id } of operations) {
+                if (type !== FTP_OPERATION_TYPE.copy || parent_id !== null) {
+                    continue;
+                }
+
+                await this.activeCopies.get(id);
+                const operation = await this.dependencies.ftpOperationsFacade.getById({ id });
+                if (
+                    operation &&
+                    (operation.status === FTP_OPERATION_STATUS.pending ||
+                        operation.status === FTP_OPERATION_STATUS.rollingBack)
+                ) {
+                    await this.recoverCopy({ operation, authUser: { id: ownerId } });
+                }
+            }
+        } catch (error) {
+            DefaultFtpFacade.LOGGER.warn({
+                event: backgroundFailed,
+                message: "SFTP copy recovery could not be started",
+                context: `User: ${ownerId}`,
+                error
+            });
+        }
+    }
+
+    private async recoverCopy({ operation, authUser }: FtpRecoverOperationParams): Promise<void> {
+        const started = performance.now();
+        const { id, items, status } = operation;
+        let connectionLost = false;
+        try {
+            if (status === FTP_OPERATION_STATUS.rollingBack) {
+                await this.cleanupCopy({ id, items, authUser });
+            } else {
+                const remaining = items.filter(({ status }) => status !== FTP_OPERATION_ITEM_STATUS.applied);
+                const [first] = remaining;
+                if (first) {
+                    ApiError.handle([
+                        {
+                            condition: remaining.some(
+                                ({ source_path, destination_path }) =>
+                                    !PATH_SCHEMA.safeParse(source_path).success ||
+                                    !PATH_SCHEMA.safeParse(destination_path).success
+                            ),
+                            message: "La copia contiene una ruta no válida",
+                            apiError: API_ERROR.ftpCopyFailed
+                        }
+                    ]);
+                    const dir = path.posix.dirname(first.source_path!);
+                    const destination = path.posix.dirname(first.destination_path!);
+                    ApiError.handle([
+                        {
+                            condition: remaining.some(
+                                ({ source_path, destination_path }) =>
+                                    path.posix.dirname(source_path!) !== dir ||
+                                    path.posix.dirname(destination_path!) !== destination
+                            ),
+                            message: "Los elementos de la copia no comparten origen y destino",
+                            apiError: API_ERROR.ftpCopyFailed
+                        }
+                    ]);
+                    const source = await this.dependencies.ftpService.dir({
+                        dir,
+                        authUser,
+                        onConnectionFailure: () => {
+                            connectionLost = true;
+                        }
+                    });
+                    const available = new Map(
+                        this.dependencies.ftpMapper
+                            .entriesFromSource(source.filter(({ type }) => type === "d" || type === "-"))
+                            .map(({ name, type }) => [name, type])
+                    );
+                    const entries = remaining.map(({ source_path }) => {
+                        const name = path.posix.basename(source_path!);
+                        const type = available.get(name);
+                        ApiError.handle([
+                            {
+                                condition: !type,
+                                message: "No se encontró el origen de la copia",
+                                apiError: API_ERROR.ftpCopyFailed
+                            }
+                        ]);
+                        return { name, type: type! };
+                    });
+                    await this.dependencies.ftpService.copy({
+                        dir,
+                        entries,
+                        destination,
+                        authUser,
+                        recoveryTargets: remaining.map(({ destination_path, status }) => ({
+                            destinationPath: destination_path!,
+                            partial: status === FTP_OPERATION_ITEM_STATUS.applying
+                        })),
+                        ...this.trackCopy({ id, items: remaining, authUser, recovering: true }),
+                        onComplete: async () => {
+                            this.clearDirectoryCache(authUser.id, destination);
+                            const result = await this.listDirectory({ dir: destination, authUser });
+                            this.notify({ authUser, dir: destination, version: result.hash });
+                        }
+                    });
+                }
+
+                await this.dependencies.ftpOperationsFacade.updateStatus({
+                    id,
+                    status: FTP_OPERATION_STATUS.completed
+                });
+            }
+
+            DefaultFtpFacade.LOGGER.info({
+                event: LOG_EVENT.sftpRecoveryCompleted,
+                message: "SFTP copy recovery completed",
+                context: `User: ${authUser.id}\nOperation: ${id}\nDuration: ${performance.now() - started} ms`
+            });
+        } catch (error) {
+            if (error instanceof ApiError && error.code === API_ERROR.ftpCopyInterrupted) {
+                return;
+            }
+
+            if (
+                !connectionLost &&
+                status === FTP_OPERATION_STATUS.pending &&
+                error instanceof ApiError &&
+                error.code === API_ERROR.ftpCopyFailed
+            ) {
+                try {
+                    const current = await this.dependencies.ftpOperationsFacade.getById({ id });
+                    if (current?.status === FTP_OPERATION_STATUS.failed) {
+                        return;
+                    }
+
+                    if (current) {
+                        await this.dependencies.ftpOperationsFacade.updateStatus({
+                            id,
+                            status: FTP_OPERATION_STATUS.rollingBack
+                        });
+                        await this.cleanupCopy({ id, items: current.items, authUser });
+                        return;
+                    }
+                } catch (cleanupError) {
+                    DefaultFtpFacade.LOGGER.warn({
+                        event: backgroundFailed,
+                        message: "SFTP copy recovery cleanup failed",
+                        context: `User: ${authUser.id}\nOperation: ${id}`,
+                        error: cleanupError
+                    });
+                    return;
+                }
+            }
+
+            DefaultFtpFacade.LOGGER.warn({
+                event: backgroundFailed,
+                message: "SFTP copy recovery failed",
+                context: `User: ${authUser.id}\nOperation: ${id}`,
+                error
+            });
+        }
+    }
+
+    private trackCopy({ id, items, authUser, recovering }: FtpCopyTrackingParams): FtpCopyTrackingCallbacks {
+        const started = new Set<number>();
+        return {
+            onStart: async ({ index, destinationPath }) => {
+                const { id } = items[index];
+                await this.dependencies.ftpOperationsFacade.updateItemDestination({
+                    id,
+                    destination_path: destinationPath
+                });
+                await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                    id,
+                    status: FTP_OPERATION_ITEM_STATUS.applying
+                });
+                started.add(index);
+            },
+            onApplied: async ({ index }) => {
+                await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                    id: items[index].id,
+                    status: FTP_OPERATION_ITEM_STATUS.applied
+                });
+            },
+            onFailure: async (failure) => {
+                if (!failure.connectionLost) {
+                    let recorded = true;
+                    try {
+                        await this.dependencies.ftpOperationsFacade.updateStatus({
+                            id,
+                            status: FTP_OPERATION_STATUS.rollingBack
+                        });
+                        for (const index of started) {
+                            await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                                id: items[index].id,
+                                status: FTP_OPERATION_ITEM_STATUS.restoring
+                            });
+                        }
+                    } catch (error) {
+                        recorded = false;
+                        DefaultFtpFacade.LOGGER.warn({
+                            event: backgroundFailed,
+                            message: "Failed to record SFTP copy rollback",
+                            context: `User: ${authUser.id}\nOperation: ${id}`,
+                            error
+                        });
+                    }
+
+                    try {
+                        const cleaned = await failure.cleanup();
+                        if (recorded && cleaned) {
+                            for (const index of started) {
+                                await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                                    id: items[index].id,
+                                    status: FTP_OPERATION_ITEM_STATUS.restored
+                                });
+                            }
+                        }
+
+                        if (recorded && !failure.connectionLost && (!recovering || !cleaned)) {
+                            await this.dependencies.ftpOperationsFacade.updateStatus({
+                                id,
+                                status: FTP_OPERATION_STATUS.failed
+                            });
+                        }
+                    } catch (error) {
+                        DefaultFtpFacade.LOGGER.warn({
+                            event: backgroundFailed,
+                            message: "SFTP copy rollback failed",
+                            context: `User: ${authUser.id}\nOperation: ${id}`,
+                            error
+                        });
+                    }
+                }
+
+                this.throwCopyFailure({ ...failure, ownerId: authUser.id, id });
+            }
+        };
+    }
+
+    private async cleanupCopy({ id, items, authUser }: FtpCopyCleanupParams): Promise<void> {
+        const targets = new Map<string, Map<string, string>>();
+        for (const { id, destination_path, status } of items) {
+            if (status === FTP_OPERATION_ITEM_STATUS.pending || status === FTP_OPERATION_ITEM_STATUS.restored) {
+                continue;
+            }
+
+            const destination = PATH_SCHEMA.parse(destination_path);
+            const dir = path.posix.dirname(destination);
+            const ids = targets.get(dir) ?? new Map<string, string>();
+            ids.set(path.posix.basename(destination), id);
+            targets.set(dir, ids);
+        }
+
+        for (const [dir, ids] of targets) {
+            await this.dependencies.ftpService.delete({
+                dir,
+                entries: [...ids.keys()].map((name) => ({ name })),
+                authUser,
+                recovery: true,
+                onStart: async ({ name }) => {
+                    await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                        id: ids.get(name)!,
+                        status: FTP_OPERATION_ITEM_STATUS.restoring
+                    });
+                },
+                onApplied: async ({ name }) => {
+                    await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                        id: ids.get(name)!,
+                        status: FTP_OPERATION_ITEM_STATUS.restored
+                    });
+                }
+            });
+        }
+
+        await this.dependencies.ftpOperationsFacade.updateStatus({ id, status: FTP_OPERATION_STATUS.failed });
+    }
+
+    private throwCopyFailure({ error, connectionLost, ownerId, id }: FtpCopyFailureContext): never {
+        DefaultFtpFacade.LOGGER.error({
+            event: LOG_EVENT.sftpOperationFailed,
+            message: connectionLost ? "SFTP copy connection closed" : "SFTP copy failed",
+            context: `User: ${ownerId}${id ? `\nOperation: ${id}` : ""}`,
+            error
+        });
+        throw new ApiError({
+            message: connectionLost && id ? "Servidor desconectado" : "Error al copiar los archivos",
+            apiError: connectionLost && id ? API_ERROR.ftpCopyInterrupted : API_ERROR.ftpCopyFailed,
+            cause: error
+        });
     }
 
     private async rollbackUpload({ id, authUser, cancelled }: FtpRollbackUploadParams): Promise<void> {
@@ -799,7 +1179,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         }
     }
 
-    private async recoverDelete({ operation, authUser }: FtpRecoverDeleteParams): Promise<void> {
+    private async recoverDelete({ operation, authUser }: FtpRecoverOperationParams): Promise<void> {
         const started = performance.now();
         const remaining = operation.items.filter(({ status }) => status !== FTP_OPERATION_ITEM_STATUS.applied);
         const paths = remaining.map(({ source_path }) => source_path);

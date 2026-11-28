@@ -92,13 +92,16 @@ export type FtpCopyEntryParams = {
     sourcePath: string;
     destinationPath: string;
     type: FtpEntry["type"];
-    createdFiles: string[];
-    createdDirs: string[];
+    createdFiles?: string[];
+    createdDirs?: string[];
+    onCreated?: () => void;
+    signal?: AbortSignal;
 };
 
-export type FtpCopyCleanupParams = Pick<FtpCopyEntryParams, "client" | "createdFiles" | "createdDirs"> & {
-    ownerId: string;
-};
+export type FtpCopyCleanupParams = Pick<FtpCopyEntryParams, "client"> &
+    Required<Pick<FtpCopyEntryParams, "createdFiles" | "createdDirs">> & {
+        ownerId: string;
+    };
 
 export type FtpDeleteEntryParams = Pick<FtpCopyEntryParams, "client" | "type"> & {
     remotePath: string;

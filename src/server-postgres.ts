@@ -94,7 +94,11 @@ const sftpMonitorService = new DefaultSftpMonitorService();
 const ftpConnectionManager = new FtpPooledConnectionManager({
     sftpMonitorService,
     onPoolsReady: async ({ ownerId }): Promise<void> => {
-        await Promise.all([ftpFacade.recoverDeletes({ ownerId }), ftpFacade.recoverUploads({ ownerId })]);
+        await Promise.all([
+            ftpFacade.recoverDeletes({ ownerId }),
+            ftpFacade.recoverUploads({ ownerId }),
+            ftpFacade.recoverCopies({ ownerId })
+        ]);
     }
 });
 const ftpService = new DefaultFtpService({ ftpConnectionManager, sftpMonitorService });
