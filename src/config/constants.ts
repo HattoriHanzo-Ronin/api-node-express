@@ -3,6 +3,22 @@ const CONNECTION_TYPE = Object.freeze({ wan: "WAN", lan: "LAN", wifi: "WIFI" } a
 const USER_ROLE = Object.freeze({ admin: "ADMIN", ftp: "FTP", net: "NET" } as const);
 const FILE_TYPE = Object.freeze({ dir: "DIR", file: "FILE" } as const);
 const FTP_TRANSFER_TYPE = Object.freeze({ upload: "UPLOAD", download: "DOWNLOAD" } as const);
+const FTP_OPERATION_TYPE = Object.freeze({ upload: "UPLOAD", copy: "COPY", move: "MOVE", delete: "DELETE" } as const);
+const FTP_OPERATION_STATUS = Object.freeze({
+    queued: "QUEUED",
+    pending: "PENDING",
+    rollingBack: "ROLLING_BACK",
+    completed: "COMPLETED",
+    failed: "FAILED",
+    cancelled: "CANCELLED"
+} as const);
+const FTP_OPERATION_ITEM_STATUS = Object.freeze({
+    pending: "PENDING",
+    applying: "APPLYING",
+    applied: "APPLIED",
+    restoring: "RESTORING",
+    restored: "RESTORED"
+} as const);
 const SOCKET_ENTITY = Object.freeze({
     devices: "devices",
     whitelist: "whitelist",
@@ -16,6 +32,9 @@ const ROUTER_CPANEL_THEME = Object.freeze({ dark: "dark", light: "light" } as co
 export {
     FILE_TYPE,
     FTP_TRANSFER_TYPE,
+    FTP_OPERATION_TYPE,
+    FTP_OPERATION_STATUS,
+    FTP_OPERATION_ITEM_STATUS,
     CONNECTION_TYPE,
     DEVICE_TYPE,
     SOCKET_ENTITY,

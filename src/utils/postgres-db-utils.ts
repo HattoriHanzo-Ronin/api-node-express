@@ -1,3 +1,4 @@
+import pgPromise from "pg-promise";
 import type { ColumnSet, IColumnConfig, IColumnDescriptor } from "pg-promise";
 import PostgresClient from "./connection/postgres/postgres-client.js";
 
@@ -26,6 +27,30 @@ export default class PostgresDbUtils {
      */
     static columnsWithAlias<T>(columnSet: ColumnSet<T>, alias: string): string {
         return columnSet.columns.map((column) => `${alias}.${column.name}`).join(", ");
+    }
+
+    /**
+     * Builds a parameterized WHERE clause from present filters
+     *
+     * @param filters Filters keyed by column name
+     * @returns WHERE clause and parameter values
+     */
+    static buildWhere(filters: Record<string, unknown>): { where: string; values: unknown[] } {
+        const values: unknown[] = [];
+        const conditions: string[] = [];
+        for (const [name, value] of Object.entries(filters)) {
+            const isArray = Array.isArray(value);
+            if (value == null || (isArray && value.length === 0)) {
+                continue;
+            }
+
+            values.push(value);
+            const column = pgPromise.as.name(name);
+            const parameter = `$${values.length}`;
+            conditions.push(isArray ? `${column} in (${parameter}:csv)` : `${column} = ${parameter}`);
+        }
+
+        return { where: conditions.length ? `where ${conditions.join(" and ")}` : "", values };
     }
 
     /**
