@@ -281,6 +281,30 @@ Authorization: Bearer {{token}}
 ###
 
 ############################################################
+# Copy entries
+#
+# Expected:
+# Status: 200
+# Content-Type: application/json
+# Data-Version: <SHA-256 destination hash>
+# Body: updated destination directory listing
+############################################################
+
+POST {{baseUrl}}/copy
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "dir": ".",
+    "destination": "{{destination}}",
+    "entries": [
+        { "name": "{{fileName}}", "type": "FILE" }
+    ]
+}
+
+###
+
+############################################################
 # Move entries
 #
 # Expected:

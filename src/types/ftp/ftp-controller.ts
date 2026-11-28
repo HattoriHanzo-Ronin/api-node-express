@@ -24,6 +24,8 @@ export type FtpMoveHandler = RequestHandler<
     unknown
 >;
 
+export type FtpCopyHandler = RequestHandler<Record<string, never>, FtpDomainEntry[], unknown>;
+
 export type FtpRenameHandler = RequestHandler<Record<string, never>, FtpDomainEntry[], unknown>;
 
 export type FtpCreateUploadHandler = RequestHandler<Record<string, never>, FtpUploadSession, unknown>;

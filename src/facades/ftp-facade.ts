@@ -67,6 +67,17 @@ export default interface FtpFacade<MediaStream, DownloadStream, UploadFile, Thum
     move(params: FtpFacadeMoveParams): Promise<FtpMoveResponse>;
 
     /**
+     * Copies FTP entries
+     *
+     * @param params.dir Source directory
+     * @param params.entries Entries to copy
+     * @param params.destination Destination directory
+     * @param params.authUser Authenticated user
+     * @returns Updated destination directory
+     */
+    copy(params: FtpFacadeMoveParams): Promise<FtpDirectoryResponse>;
+
+    /**
      * Renames an FTP entry
      *
      * @param params.dir Directory path

@@ -1,4 +1,5 @@
 import z, { type RefinementCtx } from "zod";
+import path from "node:path";
 import type { FtpMoveSchemaData, FtpRenameSchemaData } from "../types/ftp/ftp-schema.js";
 import ZodUtils from "../utils/zod-utils.js";
 import { FILE_TYPE } from "../config/constants.js";
@@ -83,6 +84,18 @@ export default class FtpSchema {
     }
 
     /**
+     * Returns the copy schema
+     *
+     * @returns Validation schema
+     */
+    static getCopySchema(): z.ZodObject<{ dir: typeof dir; entries: typeof ENTRIES_SCHEMA; destination: typeof dir }> {
+        return withSuperRefine(
+            z.object({ dir, entries: ENTRIES_SCHEMA, destination: dir }),
+            FtpSchema.destinationCases
+        );
+    }
+
+    /**
      * Returns the rename schema
      *
      * @returns Validation schema
@@ -164,13 +177,32 @@ export default class FtpSchema {
         );
     }
 
-    private static moveCases({ dir, destination }: FtpMoveSchemaData, ctx: RefinementCtx): void {
-        return handleValidationIssues(
+    private static moveCases(data: FtpMoveSchemaData, ctx: RefinementCtx): void {
+        const { dir, destination } = data;
+        handleValidationIssues(
             [
                 {
                     condition: dir === destination,
                     path: ["destination"],
                     message: "El destino debe ser diferente al origen"
+                }
+            ],
+            ctx
+        );
+        FtpSchema.destinationCases(data, ctx);
+    }
+
+    private static destinationCases({ dir, entries, destination }: FtpMoveSchemaData, ctx: RefinementCtx): void {
+        const target = path.posix.normalize(destination);
+        return handleValidationIssues(
+            [
+                {
+                    condition: entries.some(({ name, type }) => {
+                        const source = path.posix.join(dir, name);
+                        return type === FILE_TYPE.dir && (target === source || target.startsWith(`${source}/`));
+                    }),
+                    path: ["destination"],
+                    message: "El destino no puede estar dentro de una carpeta seleccionada"
                 }
             ],
             ctx

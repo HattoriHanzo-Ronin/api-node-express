@@ -47,6 +47,7 @@ const API_ERROR = Object.freeze({
     ftpDownloadStale: "FTP_DOWNLOAD_STALE",
     ftpDirFailed: "FTP_DIR_FAILED",
     ftpMkdirFailed: "FTP_MKDIR_FAILED",
+    ftpCopyFailed: "FTP_COPY_FAILED",
     ftpMoveFailed: "FTP_MOVE_FAILED",
     ftpRenameFailed: "FTP_RENAME_FAILED",
     ftpDeleteFailed: "FTP_DELETE_FAILED",

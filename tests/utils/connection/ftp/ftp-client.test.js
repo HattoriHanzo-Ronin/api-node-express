@@ -36,9 +36,11 @@ describe("FtpClient", () => {
 
     it("should preserve an already normalized owner identifier", async () => {
         await FtpClient.getClient({ ownerId: "550e8400e29b41d4a716446655440000" });
-        expect(connect).toHaveBeenCalledWith(expect.objectContaining({
-            username: "550e8400e29b41d4a716446655440000"
-        }));
+        expect(connect).toHaveBeenCalledWith(
+            expect.objectContaining({
+                username: "550e8400e29b41d4a716446655440000"
+            })
+        );
     });
 
     it("should close a connected SFTP client", async () => {

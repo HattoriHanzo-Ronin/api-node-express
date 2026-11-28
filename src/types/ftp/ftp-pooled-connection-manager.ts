@@ -1,5 +1,6 @@
 import type SftpClient from "ssh2-sftp-client";
 import type { FtpLockRequest, FtpPoolType, Release } from "./ftp-connection-manager.js";
+import type SftpMonitorService from "../../services/sftp-monitor-service.js";
 
 export type FtpConnection = { type: FtpPoolType; busy: boolean; lastUsed: number; clientPromise: Promise<SftpClient> };
 
@@ -49,6 +50,7 @@ export type FtpSession = {
  * @author HattoriHanzo-Ronin
  */
 export type FtpConnectionManagerDependencies = {
+    sftpMonitorService: SftpMonitorService;
     createClient?: (params: { ownerId: string }) => Promise<SftpClient>;
     closeClient?: (params: { client: SftpClient }) => Promise<void>;
 };

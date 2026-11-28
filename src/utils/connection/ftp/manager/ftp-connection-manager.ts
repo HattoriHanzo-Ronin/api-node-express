@@ -3,6 +3,7 @@ import type {
     ExecuteRequiredFtpOperationParams,
     FtpLockReservationParams,
     FtpLockReservationId,
+    FtpHeldReservation,
     FtpLockTransferParams,
     FtpSessionUser,
     Release
@@ -69,6 +70,17 @@ export default interface FtpConnectionManager<Client> {
      * @param params.treePaths Exclusively reserved paths and descendants
      */
     reserveTransfer(params: FtpLockReservationParams): Promise<void>;
+
+    /**
+     * Associates acquired locks with an operation
+     *
+     * @param params.authUser Authenticated user
+     * @param params.operationId Operation identifier
+     * @param params.paths Locked paths
+     * @param params.treePaths Locked paths and descendants
+     * @param params.release Lock release function
+     */
+    holdTransfer(params: FtpHeldReservation): void;
 
     /**
      * Releases an operation's reserved paths

@@ -9,6 +9,7 @@ const createFtpFacadeMock = () => ({
     streamMedia: vi.fn(),
     makeDir: vi.fn(),
     move: vi.fn(),
+    copy: vi.fn(),
     rename: vi.fn(),
     createUpload: vi.fn(),
     uploadEntry: vi.fn(),
@@ -166,6 +167,28 @@ describe("FtpController", () => {
         });
     });
 
+    describe("copy", () => {
+        it("allows a copy in the same directory", async () => {
+            req.body = { dir: "files", destination: "files", entries: [{ name: "file.txt", type: "file" }] };
+            ftpFacade.copy.mockResolvedValue({ hash: "directory-hash", data: [] });
+            await controller.copy(req, res, NEXT);
+            expect(ftpFacade.copy).toHaveBeenCalledWith({
+                dir: "files",
+                destination: "files",
+                entries: [{ name: "file.txt", type: "FILE" }],
+                authUser: req.user
+            });
+            expect(res.set).toHaveBeenCalledWith("Data-Version", "directory-hash");
+            expect(res.json).toHaveBeenCalledWith([]);
+        });
+
+        it("rejects a destination within a selected directory", async () => {
+            req.body = { dir: "files", destination: "files/photos/inside", entries: [{ name: "photos", type: "DIR" }] };
+            await expect(controller.copy(req, res, NEXT)).rejects.toThrow("Error al validar los datos");
+            expect(ftpFacade.copy).not.toHaveBeenCalled();
+        });
+    });
+
     describe("move", () => {
         it("should move ftp entries", async () => {
             const entries = [{ name: "file.txt", type: "file" }];
@@ -198,6 +221,12 @@ describe("FtpController", () => {
             await expect(controller.move(req, res, NEXT)).rejects.toThrow("Error al validar los datos");
             expect(ftpFacade.move).not.toHaveBeenCalled();
             expect(res.set).not.toHaveBeenCalled();
+        });
+
+        it.each(["files/photos", "files/photos/inside"])("rejects moving a directory into %s", async (destination) => {
+            req.body = { dir: "files", destination, entries: [{ name: "photos", type: "DIR" }] };
+            await expect(controller.move(req, res, NEXT)).rejects.toThrow("Error al validar los datos");
+            expect(ftpFacade.move).not.toHaveBeenCalled();
         });
 
         it("should reject the root as the implicit source and destination", async () => {

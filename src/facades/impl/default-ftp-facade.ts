@@ -3,7 +3,13 @@ import type { UploadedFile } from "../../types/middlewares/middlewares.js";
 import type { FtpDownloadStream } from "../../types/ftp/default-ftp-service.js";
 import type FtpFacade from "../ftp-facade.js";
 import type { FtpEntrySource } from "../../types/ftp/ftp-mapper.js";
-import type { FtpMediaParams, FtpDirectoryParams } from "../../types/ftp/ftp-service.js";
+import type {
+    FtpMediaParams,
+    FtpDirectoryParams,
+    FtpEntry,
+    FtpMovePending,
+    FtpMoveRollbackItem
+} from "../../types/ftp/ftp-service.js";
 import type {
     FtpFacadeCreateUploadParams,
     FtpFacadeDirectoryParams,
@@ -92,36 +98,109 @@ export default class DefaultFtpFacade implements FtpFacade<ServerResponse, FtpDo
         return result;
     }
 
-    async move({ dir, entries, destination, authUser }: FtpFacadeMoveParams) {
+    async copy({ dir, entries, destination, authUser }: FtpFacadeMoveParams) {
         const started = performance.now();
-        let result!: FtpMoveResponse;
+        let result!: FtpDirectoryResponse;
         try {
-            await this.dependencies.ftpService.move({
+            await this.dependencies.ftpService.copy({
                 dir,
                 entries,
                 destination,
                 authUser,
-                onEntry: async (entry, newName) => {
-                    if (entry.type === directoryType) {
-                        await this.moveCachedDirectory(
-                            authUser.id,
-                            path.posix.join(dir, entry.name),
-                            path.posix.join(destination, newName)
-                        );
-                    }
-                },
                 onComplete: async () => {
-                    this.clearDirectoryCache(authUser.id, dir);
                     this.clearDirectoryCache(authUser.id, destination);
-                    const [origin, target] = await Promise.all([
-                        this.dir({ dir, authUser }),
-                        this.dir({ dir: destination, authUser })
-                    ]);
-                    this.notify({ authUser, dir, version: origin.hash });
-                    this.notify({ authUser, dir: destination, version: target.hash });
-                    result = { origin, destination: target };
+                    result = await this.dir({ dir: destination, authUser });
+                    this.notify({ authUser, dir: destination, version: result.hash });
                 }
             });
+            DefaultFtpFacade.LOGGER.info({
+                event: sftpOperationCompleted,
+                message: "SFTP operation completed",
+                context: `User: ${authUser.id}\nOperation: copy\nDuration: ${performance.now() - started} ms`
+            });
+            return result;
+        } catch (error) {
+            this.clearDirectoryCache(authUser.id, destination);
+            throw error;
+        }
+    }
+
+    async move({ dir, entries, destination, authUser }: FtpFacadeMoveParams) {
+        const started = performance.now();
+        let result!: FtpMoveResponse;
+        let pendingId: string | undefined;
+        let pendingMove: FtpMovePending | undefined;
+        let copyCompleted = false;
+        const copied: FtpMoveRollbackItem[] = [];
+        const movedDirectories: { source: string; destination: string }[] = [];
+        const onEntry = async (entry: FtpEntry, newName: string) => {
+            if (entry.type === directoryType) {
+                movedDirectories.push({
+                    source: path.posix.join(dir, entry.name),
+                    destination: path.posix.join(destination, newName)
+                });
+                await this.moveCachedDirectory(
+                    authUser.id,
+                    path.posix.join(dir, entry.name),
+                    path.posix.join(destination, newName)
+                );
+            }
+        };
+        const onComplete = async () => {
+            this.clearDirectoryCache(authUser.id, dir);
+            this.clearDirectoryCache(authUser.id, destination);
+            const [origin, target] = await Promise.all([
+                this.dir({ dir, authUser }),
+                this.dir({ dir: destination, authUser })
+            ]);
+            this.notify({ authUser, dir, version: origin.hash });
+            this.notify({ authUser, dir: destination, version: target.hash });
+            result = { origin, destination: target };
+        };
+        try {
+            const pending = await this.dependencies.ftpService.move({
+                dir,
+                entries,
+                destination,
+                authUser,
+                onEntry,
+                onComplete
+            });
+            if (pending) {
+                pendingMove = pending;
+                pendingId = pending.id;
+                const copiedNames = new Map<string, string>();
+                await this.dependencies.ftpService.copy({
+                    dir,
+                    entries: pending.entries,
+                    destination,
+                    authUser,
+                    operationId: pending.id,
+                    onEntry: async (entry, newName) => {
+                        copiedNames.set(entry.name, newName);
+                        copied.push({
+                            sourcePath: path.posix.join(dir, entry.name),
+                            destinationPath: path.posix.join(destination, newName),
+                            type: entry.type,
+                            copied: true
+                        });
+                    }
+                });
+                copyCompleted = true;
+                await this.dependencies.ftpService.delete({
+                    dir,
+                    entries: pending.entries,
+                    authUser,
+                    operationId: pending.id,
+                    onEntry: async (entry) => {
+                        await onEntry(entry, copiedNames.get(entry.name)!);
+                    },
+                    onComplete
+                });
+                await this.dependencies.ftpService.finishMove({ id: pending.id, authUser, rollback: false });
+                pendingId = undefined;
+            }
+
             DefaultFtpFacade.LOGGER.info({
                 event: sftpOperationCompleted,
                 message: "SFTP operation completed",
@@ -129,8 +208,38 @@ export default class DefaultFtpFacade implements FtpFacade<ServerResponse, FtpDo
             });
             return result;
         } catch (error) {
+            if (pendingId) {
+                try {
+                    await this.dependencies.ftpService.finishMove({
+                        id: pendingId,
+                        authUser,
+                        rollback: true,
+                        copied: copyCompleted ? copied : []
+                    });
+                } catch (rollbackError) {
+                    DefaultFtpFacade.LOGGER.warn({
+                        event: backgroundFailed,
+                        message: "SFTP move rollback failed",
+                        context: `User: ${authUser.id}\nOperation: ${pendingId}`,
+                        error: rollbackError
+                    });
+                }
+            }
+
             this.clearDirectoryCache(authUser.id, dir);
             this.clearDirectoryCache(authUser.id, destination);
+            for (const moved of movedDirectories) {
+                this.clearDirectoryCache(authUser.id, moved.source);
+                this.clearDirectoryCache(authUser.id, moved.destination);
+            }
+            if (pendingMove) {
+                throw new ApiError({
+                    message: "Error al mover los archivos",
+                    apiError: API_ERROR.ftpMoveFailed,
+                    cause: error
+                });
+            }
+
             throw error;
         }
     }
