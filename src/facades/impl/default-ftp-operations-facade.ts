@@ -1,0 +1,127 @@
+import type FtpOperationsFacade from "../ftp-operations-facade.js";
+import type { FtpOperationsFacadeDependencies } from "../../types/ftp-operations/default-ftp-operations-facade.js";
+import type {
+    FtpOperationId,
+    FtpOperationStatusUpdate,
+    FtpOperationsFilter
+} from "../../types/ftp-operations/ftp-operations-model.js";
+import type {
+    FtpOperationItemStatusUpdate,
+    FtpOperationItemDestinationUpdate
+} from "../../types/ftp-operations/ftp-operation-items-model.js";
+import type {
+    FtpOperationCreate,
+    FtpMoveDeleteTransition,
+    FtpMoveSplit
+} from "../../types/ftp-operations/ftp-operations-facade.js";
+
+import ApiError from "../../utils/error/api-error.js";
+import { API_ERROR } from "../../config/errors.js";
+import { FTP_OPERATION_STATUS, FTP_OPERATION_TYPE } from "../../config/constants.js";
+
+/**
+ * Default FTP operations facade
+ *
+ * @author HattoriHanzo-Ronin
+ */
+export default class DefaultFtpOperationsFacade<Transaction> implements FtpOperationsFacade<Transaction> {
+    constructor(private readonly dependencies: FtpOperationsFacadeDependencies<Transaction>) {}
+
+    async getById({ id }: FtpOperationId) {
+        const operation = await this.dependencies.ftpOperationsService.getById({ id });
+        if (!operation) {
+            return null;
+        }
+
+        const items = await this.dependencies.ftpOperationItemsService.getByOperation({ operation_id: operation.id });
+        return this.dependencies.ftpOperationsMapper.toDomain({ operation, items });
+    }
+
+    async getAll({ statuses, parentId, userId, orderBy }: FtpOperationsFilter) {
+        const operations = await this.dependencies.ftpOperationsService.getAll({ statuses, parentId, userId, orderBy });
+        return Promise.all(
+            operations.map(async (operation) => {
+                const items = await this.dependencies.ftpOperationItemsService.getByOperation({
+                    operation_id: operation.id
+                });
+                return this.dependencies.ftpOperationsMapper.toDomain({ operation, items });
+            })
+        );
+    }
+
+    async create({ clientTx, operation: { parent_id, user_id, type }, items }: FtpOperationCreate<Transaction>) {
+        const insertedOperation = await this.dependencies.ftpOperationsService.insert({
+            clientTx,
+            operation: { parent_id: parent_id ?? null, user_id, type }
+        });
+        if (!items) {
+            return { id: insertedOperation.id, parent_id: parent_id ?? null, items: [] };
+        }
+
+        const itemsData = this.dependencies.ftpOperationsMapper.toPersistence({
+            operationId: insertedOperation.id,
+            items
+        });
+        const insertedItems = await this.dependencies.ftpOperationItemsService.insertMany({
+            clientTx,
+            items: itemsData
+        });
+        return {
+            id: insertedOperation.id,
+            parent_id: parent_id ?? null,
+            items: insertedItems
+        };
+    }
+
+    async splitMove({ clientTx, sourceId, userId, itemIds }: FtpMoveSplit<Transaction>) {
+        const move = await this.create({ clientTx, operation: { user_id: userId, type: FTP_OPERATION_TYPE.move } });
+        const count = await this.dependencies.ftpOperationItemsService.transfer({
+            clientTx,
+            sourceId,
+            destinationId: move.id,
+            itemIds
+        });
+        ApiError.handle([
+            {
+                condition: count !== itemIds.length,
+                message: "No se pudieron preparar los elementos del movimiento",
+                apiError: API_ERROR.ftpMoveFailed
+            }
+        ]);
+        await this.dependencies.ftpOperationsService.updateStatusInTransaction({
+            clientTx,
+            id: sourceId,
+            status: FTP_OPERATION_STATUS.completed
+        });
+        const copy = await this.create({
+            clientTx,
+            operation: { parent_id: move.id, user_id: userId, type: FTP_OPERATION_TYPE.copy }
+        });
+        return { move, copy };
+    }
+
+    async startMoveDelete({ clientTx, parentId, copyId, userId }: FtpMoveDeleteTransition<Transaction>) {
+        await this.dependencies.ftpOperationsService.updateStatusInTransaction({
+            clientTx,
+            id: copyId,
+            status: FTP_OPERATION_STATUS.completed
+        });
+        await this.dependencies.ftpOperationItemsService.reset({ clientTx, operation_id: parentId });
+        return this.create({
+            clientTx,
+            operation: { parent_id: parentId, user_id: userId, type: FTP_OPERATION_TYPE.delete }
+        });
+    }
+
+    async updateStatus({ id, status }: FtpOperationStatusUpdate) {
+        return this.dependencies.ftpOperationsService.updateStatus({ id, status });
+    }
+
+    async updateItemStatus({ id, status }: FtpOperationItemStatusUpdate) {
+        return this.dependencies.ftpOperationItemsService.updateStatus({ id, status });
+    }
+
+    async updateItemDestination({ id, destination_path }: FtpOperationItemDestinationUpdate) {
+        return this.dependencies.ftpOperationItemsService.updateDestination({ id, destination_path });
+    }
+}

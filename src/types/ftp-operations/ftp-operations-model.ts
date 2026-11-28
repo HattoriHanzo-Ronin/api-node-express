@@ -1,0 +1,33 @@
+import type { FTP_OPERATION_TYPE, FTP_OPERATION_STATUS } from "../../config/constants.js";
+
+export type FtpOperationType = (typeof FTP_OPERATION_TYPE)[keyof typeof FTP_OPERATION_TYPE];
+
+export type FtpOperationStatus = (typeof FTP_OPERATION_STATUS)[keyof typeof FTP_OPERATION_STATUS];
+
+export type FtpOperation = {
+    id: string;
+    parent_id: string | null;
+    user_id: string;
+    type: FtpOperationType;
+    status: FtpOperationStatus;
+    queue_position: number | null;
+    created_at: Date;
+};
+
+export type FtpOperationId = Pick<FtpOperation, "id">;
+
+export type FtpOperationInsert<Transaction> = {
+    clientTx: Transaction;
+    operation: Pick<FtpOperation, "parent_id" | "user_id" | "type">;
+};
+
+export type FtpOperationStatusUpdate = FtpOperationId & Pick<FtpOperation, "status">;
+
+export type FtpOperationStatusUpdateTransaction<Transaction> = FtpOperationStatusUpdate & { clientTx: Transaction };
+
+export type FtpOperationsFilter = {
+    statuses?: FtpOperationStatus[];
+    parentId?: string;
+    userId?: string;
+    orderBy?: "created_at" | "queue_position";
+};
