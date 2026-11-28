@@ -26,7 +26,9 @@ const { mockClient, mockCloseClient } = vi.hoisted(() => ({
         fastPut: vi.fn(),
         fastGet: vi.fn(),
         delete: vi.fn(),
-        rmdir: vi.fn()
+        rmdir: vi.fn(),
+        on: vi.fn(),
+        removeListener: vi.fn()
     },
     mockCloseClient: vi.fn()
 }));
@@ -1565,6 +1567,52 @@ describe("FtpService", () => {
     });
 
     describe("delete", () => {
+        it("does not delete after the connection closes during item preparation", async () => {
+            const preparation = Promise.withResolvers<void>();
+            const onStart = vi.fn(() => preparation.promise);
+            const onApplied = vi.fn();
+            const onConnectionFailure = vi.fn();
+            const deleting = ftpService.delete({
+                dir: "files",
+                entries: [{ name: "pending.txt", type: "FILE" }],
+                authUser,
+                onStart,
+                onApplied,
+                onConnectionFailure,
+                onEntry: vi.fn()
+            });
+            const rejection = expect(deleting).rejects.toThrow();
+            await vi.waitFor(() => expect(onStart).toHaveBeenCalledOnce());
+            const close = mockClient.on.mock.calls.findLast(([event]) => event === "close")?.[1];
+            close();
+            await rejection;
+            preparation.resolve();
+            await preparation.promise;
+            expect(onConnectionFailure).toHaveBeenCalledOnce();
+            expect(mockClient.delete).not.toHaveBeenCalled();
+            expect(onApplied).not.toHaveBeenCalled();
+        });
+
+        it("treats an already absent entry as deleted during recovery", async () => {
+            mockClient.exists.mockReset().mockResolvedValue(false);
+            const onStart = vi.fn();
+            const onApplied = vi.fn();
+            const onEntry = vi.fn();
+            await ftpService.delete({
+                dir: "files",
+                entries: [{ name: "missing.txt" }],
+                authUser,
+                recovery: true,
+                onStart,
+                onApplied,
+                onEntry
+            });
+            expect(onStart).toHaveBeenCalledWith({ name: "missing.txt" });
+            expect(onApplied).toHaveBeenCalledWith({ name: "missing.txt" });
+            expect(onEntry).not.toHaveBeenCalled();
+            expect(mockClient.delete).not.toHaveBeenCalled();
+        });
+
         it("should protect the directory path until completion processing finishes", async () => {
             let resume!: () => void;
             const pending = new Promise<void>((resolve) => {

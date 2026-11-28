@@ -167,7 +167,8 @@ export default class FtpSchema {
      * @returns Validation schema
      */
     static getDeleteSchema(): z.ZodObject<{ dir: typeof dir; entries: typeof ENTRIES_SCHEMA }> {
-        return z.object({ dir, entries: ENTRIES_SCHEMA });
+        const name = NAME_SCHEMA.refine((value) => value !== "." && value !== "..", "Ruta no válida");
+        return z.object({ dir, entries: z.array(ENTRY_SCHEMA.extend({ name }), typeRequired).min(1, emptyArray) });
     }
 
     private static renameCases({ entry, newName }: FtpRenameSchemaData, ctx: RefinementCtx): void {

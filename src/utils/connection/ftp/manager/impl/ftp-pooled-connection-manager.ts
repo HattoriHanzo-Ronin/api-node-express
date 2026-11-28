@@ -129,6 +129,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         skipLocked = false,
         readOnly = false,
         transfer = false,
+        onConnectionFailure,
         callback
     }: ExecuteFtpOperationParams<SftpClient, Result>): Promise<Result | undefined> {
         let session = this.sessions.get(authUser.id);
@@ -137,7 +138,12 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                 return undefined;
             }
         } else {
-            session ??= await this.getSession(authUser);
+            try {
+                session = await this.getSession(authUser);
+            } catch (error) {
+                onConnectionFailure?.();
+                throw error;
+            }
         }
 
         if (pool !== "watcher") {
@@ -147,6 +153,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         let releaseTransfer: Release = () => {};
         let releasePaths: Release = () => {};
         let connection: FtpConnection | undefined;
+        let connectionLost = false;
         try {
             if (transfer) {
                 releaseTransfer = await this.acquireTransfer(authUser.id);
@@ -162,7 +169,13 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                 releasePaths = await this.lockPaths(session, request.paths, request.sharedPaths, request.treePaths);
             }
 
-            connection = await this.acquire(session, pool);
+            try {
+                connection = await this.acquire(session, pool);
+            } catch (error) {
+                connectionLost = true;
+                onConnectionFailure?.();
+                throw error;
+            }
             if (skipLocked) {
                 const releaseWatcherPaths = this.tryLockPaths(session, [], paths);
                 if (!releaseWatcherPaths) {
@@ -172,11 +185,50 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                 releasePaths = releaseWatcherPaths;
             }
 
-            return await callback({ client: await connection.clientPromise });
+            const client = await connection.clientPromise;
+            const { signal } = connection.disconnectController;
+            signal.throwIfAborted();
+            const disconnected = Promise.withResolvers<never>();
+            const onDisconnect = () => {
+                connectionLost = true;
+                disconnected.reject(signal.reason);
+                onConnectionFailure?.();
+            };
+            signal.addEventListener("abort", onDisconnect, { once: true });
+            try {
+                return await Promise.race([callback({ client }), disconnected.promise]);
+            } finally {
+                signal.removeEventListener("abort", onDisconnect);
+            }
         } catch (error) {
-            if (connection && this.isConnectionError(error)) {
-                await this.removeConnection(session, pool, connection);
+            if (!connection && !connectionLost && (session.closing || this.shutdownController.signal.aborted)) {
+                onConnectionFailure?.();
+            }
+
+            if (connection && (connection.disconnectController.signal.aborted || this.isConnectionError(error))) {
+                if (
+                    !connectionLost &&
+                    (connection.disconnectController.signal.aborted || this.isConnectionError(error, false))
+                ) {
+                    onConnectionFailure?.();
+                }
+
+                session.poolsReady = false;
+                const closing = this.removeConnection(session, pool, connection);
                 connection = undefined;
+                const affectedPool = session.pools[pool];
+                if (FtpPooledConnectionManager.countReadyConnections(affectedPool) === 0) {
+                    FtpPooledConnectionManager.rejectPoolQueue({
+                        pool: affectedPool,
+                        error: new ApiError({
+                            message: "La conexión SFTP se ha cerrado",
+                            apiError: ftpPoolRestoreFailed,
+                            cause: error
+                        })
+                    });
+                }
+
+                void closing.catch(FtpPooledConnectionManager.logBackgroundFailure);
                 void this.restorePool(session, pool).catch(FtpPooledConnectionManager.logBackgroundFailure);
             }
 
@@ -319,6 +371,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
     }
 
     private acquireTransfer(ownerId: string): Promise<Release> {
+        this.shutdownController.signal.throwIfAborted();
         if (this.activeTransfers < ftpMaxTransfers) {
             this.activeTransfers += 1;
             return Promise.resolve(() => this.releaseTransfer());
@@ -351,12 +404,20 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                 apiError: ftpManagerClosed
             }
         ]);
-        let session = this.sessions.get(authUser.id);
-        if (session) {
-            return session;
+        const previous = this.sessions.get(authUser.id);
+        if (previous) {
+            const canReuse =
+                !previous.initialized ||
+                FtpPooledConnectionManager.hasReadyPools(previous) ||
+                !this.isSessionIdle(previous);
+            if (canReuse) {
+                return previous;
+            }
+
+            void this.closeSession(previous, true).catch(FtpPooledConnectionManager.logBackgroundFailure);
         }
 
-        session = {
+        const session: FtpSession = {
             ownerId: authUser.id,
             lastActivity: Date.now(),
             pools: {
@@ -400,13 +461,26 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             });
         await session.initializing;
         this.touchSession(session);
+        session.initialized = true;
+        this.notifyPoolsReady(session);
         return session;
     }
 
     private async acquire(session: FtpSession, type: FtpPoolType): Promise<FtpConnection> {
         await session.initializing;
+        this.shutdownController.signal.throwIfAborted();
+        ApiError.handle([
+            {
+                condition: session.closing,
+                message: "La sesión SFTP se ha cerrado",
+                apiError: ftpSessionClosed
+            }
+        ]);
+
         const pool = session.pools[type];
-        const connection = pool.connections.find((item) => !item.busy);
+        const connection =
+            pool.connections.find(({ busy, disconnectController }) => !busy && !disconnectController.signal.aborted) ??
+            pool.connections.find(({ busy }) => !busy);
         if (connection) {
             connection.busy = true;
             return connection;
@@ -513,6 +587,27 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         return true;
     }
 
+    private static hasReadyPools({ pools }: FtpSession): boolean {
+        return FTP_POOL_TYPES.every((type) => {
+            return (
+                FtpPooledConnectionManager.countReadyConnections(pools[type]) >=
+                FtpPooledConnectionManager.POOL_CONFIG[type].min
+            );
+        });
+    }
+
+    private static countReadyConnections({ connections }: FtpPool): number {
+        return connections.filter(({ ready, disconnectController }) => ready && !disconnectController.signal.aborted)
+            .length;
+    }
+
+    private static rejectPoolQueue({ pool, error }: { pool: FtpPool; error: ApiError }): void {
+        for (const pending of pool.queue.splice(0)) {
+            clearTimeout(pending.scaleTimeout);
+            pending.reject(error);
+        }
+    }
+
     private async addConnection(
         session: FtpSession,
         type: FtpPoolType,
@@ -545,6 +640,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                 type,
                 busy: true,
                 lastUsed: Date.now(),
+                disconnectController: new AbortController(),
                 clientPromise: Promise.resolve().then(() => {
                     return (this.dependencies.createClient ?? getClient)({ ownerId: session.ownerId });
                 })
@@ -558,12 +654,29 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             return null;
         }
         try {
-            await connection.clientPromise;
+            const client = await connection.clientPromise;
+            const { disconnectController } = connection;
+            const onDisconnect = (cause?: unknown) => {
+                session.poolsReady = false;
+                disconnectController.abort(
+                    new ApiError({
+                        message: "La conexión SFTP se ha cerrado",
+                        apiError: ftpPoolRestoreFailed,
+                        cause
+                    })
+                );
+            };
+            connection.onDisconnect = onDisconnect;
+            client.on("close", onDisconnect);
+            client.on("end", onDisconnect);
+            client.on("error", onDisconnect);
+            connection.ready = true;
             FtpPooledConnectionManager.LOGGER.info({
                 event: sftpConnectionOpened,
                 message: "SFTP connection opened",
                 context: `User: ${session.ownerId}\nPool: ${type}`
             });
+            this.notifyPoolsReady(session);
             return connection;
         } catch (error) {
             await this.removeConnection(session, type, connection);
@@ -646,8 +759,10 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         if (result[0].status === "rejected") {
             return;
         }
+
+        const { value: client } = result[0];
         try {
-            await (this.dependencies.closeClient ?? ftpCloseClient)({ client: result[0].value });
+            await (this.dependencies.closeClient ?? ftpCloseClient)({ client });
             FtpPooledConnectionManager.LOGGER.info({
                 event: sftpConnectionClosed,
                 message: "SFTP connection closed",
@@ -667,6 +782,13 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                 apiError: ftpConnectionCloseFailed,
                 cause: error
             });
+        } finally {
+            const { onDisconnect } = connection;
+            if (onDisconnect) {
+                client.removeListener("close", onDisconnect);
+                client.removeListener("end", onDisconnect);
+                client.removeListener("error", onDisconnect);
+            }
         }
     }
 
@@ -676,6 +798,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         }
         const pool = session.pools[type];
         if (pool.connections.length >= FtpPooledConnectionManager.POOL_CONFIG[type].min && !pool.queue.length) {
+            this.notifyPoolsReady(session);
             return;
         }
         try {
@@ -700,12 +823,34 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                     error
                 });
             }
-            throw new ApiError({
+
+            const failure = new ApiError({
                 message: "No se ha podido restaurar el pool SFTP",
                 apiError: ftpPoolRestoreFailed,
                 cause: error
             });
+            if (FtpPooledConnectionManager.countReadyConnections(pool) === 0) {
+                FtpPooledConnectionManager.rejectPoolQueue({ pool, error: failure });
+            }
+
+            throw failure;
         }
+    }
+
+    private notifyPoolsReady(session: FtpSession): void {
+        const { onPoolsReady } = this.dependencies;
+        if (!onPoolsReady || !session.initialized || session.poolsReady || session.closing || session.expired) {
+            return;
+        }
+
+        if (!FtpPooledConnectionManager.hasReadyPools(session)) {
+            return;
+        }
+
+        session.poolsReady = true;
+        void Promise.resolve()
+            .then(() => onPoolsReady({ ownerId: session.ownerId }))
+            .catch(FtpPooledConnectionManager.logBackgroundFailure);
     }
 
     private touchSession(session: FtpSession): void {
@@ -752,16 +897,15 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         session.closing = true;
         clearTimeout(session.idleTimeout);
         this.sessions.delete(session.ownerId);
+        const error = new ApiError({ message: "La sesión SFTP se ha cerrado", apiError: ftpSessionClosed });
         for (const type of FTP_POOL_TYPES) {
-            const pool = session.pools[type];
-            for (const pending of pool.queue.splice(0)) {
-                clearTimeout(pending.scaleTimeout);
-                pending.reject(new ApiError({ message: "La sesión SFTP se ha cerrado", apiError: ftpSessionClosed }));
-            }
+            FtpPooledConnectionManager.rejectPoolQueue({ pool: session.pools[type], error });
         }
+
         for (const pending of session.lockQueue.splice(0)) {
-            pending.reject(new ApiError({ message: "La sesión SFTP se ha cerrado", apiError: ftpSessionClosed }));
+            pending.reject(error);
         }
+
         await Promise.all(
             FTP_POOL_TYPES.flatMap((type) =>
                 [...session.pools[type].connections].map((connection) =>
@@ -969,15 +1113,15 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         );
     }
 
-    private isConnectionError(error: unknown): boolean {
+    private isConnectionError(error: unknown, matchMessage = true): boolean {
         if (!(error instanceof Error)) {
             return false;
         }
 
         const code = "code" in error && typeof error.code === "string" ? error.code : "";
         return (
-            ["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT"].includes(code) ||
-            /connection|socket|channel|not connected/i.test(error.message)
+            ["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "ERR_NOT_CONNECTED"].includes(code) ||
+            (matchMessage && /connection|socket|channel|not connected/i.test(error.message))
         );
     }
 

@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import FtpPooledConnectionManager from "../../../../../src/utils/connection/ftp/manager/impl/ftp-pooled-connection-manager.js";
 
@@ -48,7 +49,7 @@ describe("FtpPooledConnectionManager", () => {
         vi.useFakeTimers();
         clients = [];
         createClient = vi.fn(async () => {
-            const client = { id: clients.length, end: vi.fn() };
+            const client = Object.assign(new EventEmitter(), { id: clients.length, end: vi.fn() });
             clients.push(client);
             return client;
         });
@@ -67,6 +68,16 @@ describe("FtpPooledConnectionManager", () => {
         expect(createClient).toHaveBeenCalledWith({ ownerId: authUser.id });
     });
 
+    it("reports connection failure when the initial pools cannot be opened", async () => {
+        const error = new Error("connection refused");
+        const onConnectionFailure = vi.fn();
+        createClient.mockRejectedValue(error);
+        await expect(
+            manager.execute({ authUser, pool: "transfer", onConnectionFailure, callback: async () => {} })
+        ).rejects.toBe(error);
+        expect(onConnectionFailure).toHaveBeenCalledOnce();
+    });
+
     it("waits for the monitor before opening SFTP connections", async () => {
         const ready = deferred();
         sftpMonitorService.waitUntilReady.mockReturnValue(ready.promise);
@@ -76,6 +87,62 @@ describe("FtpPooledConnectionManager", () => {
         ready.resolve();
         await operation;
         expect(createClient).toHaveBeenCalledTimes(3);
+    });
+
+    it("notifies recovery after all initial pools open and after a lost connection is restored", async () => {
+        const opening = deferred();
+        const restoring = deferred();
+        const recovery = deferred();
+        const onPoolsReady = vi.fn(() => recovery.promise);
+        const client = Object.assign(new EventEmitter(), { id: 0, end: vi.fn() });
+        createClient.mockImplementationOnce(() => opening.promise);
+        manager = new FtpPooledConnectionManager({ createClient, closeClient, sftpMonitorService, onPoolsReady });
+        const execute = () => manager.execute({ authUser, pool: "interactive", callback: async () => {} });
+        const first = execute();
+        await vi.waitFor(() => expect(createClient).toHaveBeenCalledTimes(3));
+        expect(onPoolsReady).not.toHaveBeenCalled();
+        opening.resolve(client);
+        await first;
+        await execute();
+        expect(onPoolsReady).toHaveBeenCalledExactlyOnceWith({ ownerId: authUser.id });
+
+        createClient.mockImplementationOnce(() => restoring.promise);
+        const error = Object.assign(new Error("Connection closed"), { code: "ECONNRESET" });
+        await expect(
+            manager.execute({
+                authUser,
+                pool: "interactive",
+                callback: async () => {
+                    throw error;
+                }
+            })
+        ).rejects.toBe(error);
+        await vi.waitFor(() => expect(createClient).toHaveBeenCalledTimes(4));
+        expect(onPoolsReady).toHaveBeenCalledOnce();
+        restoring.resolve(client);
+        await vi.waitFor(() => expect(onPoolsReady).toHaveBeenCalledTimes(2));
+        recovery.resolve();
+    });
+
+    it("reopens the user's pools after the connections closed while idle", async () => {
+        await manager.closeAll();
+        const onPoolsReady = vi.fn();
+        manager = new FtpPooledConnectionManager({ createClient, closeClient, sftpMonitorService, onPoolsReady });
+        await manager.touch({ authUser });
+        for (const client of clients) {
+            client.emit("close");
+        }
+
+        await expect(
+            manager.execute({
+                authUser,
+                pool: "interactive",
+                callback: ({ client }) => client.id
+            })
+        ).resolves.toBe(4);
+
+        expect(createClient).toHaveBeenCalledTimes(6);
+        expect(onPoolsReady).toHaveBeenCalledTimes(2);
     });
 
     it("rejects pending monitor waits when the manager closes", async () => {

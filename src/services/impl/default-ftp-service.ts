@@ -128,7 +128,8 @@ export default class DefaultFtpService implements FtpService<
         dir,
         authUser,
         watcher = false,
-        thumbnail = false
+        thumbnail = false,
+        onConnectionFailure
     }: FtpDirectoryListParams): Promise<FtpSourceEntry[] | undefined> {
         const pool = thumbnail ? "transfer" : "interactive";
         try {
@@ -137,11 +138,16 @@ export default class DefaultFtpService implements FtpService<
                 pool: watcher ? "watcher" : pool,
                 readOnly: true,
                 transfer: thumbnail && !watcher,
-                paths: [dir],
+                paths: watcher ? [dir] : [],
                 skipLocked: watcher,
+                onConnectionFailure,
                 callback: ({ client }) => client.list(dir)
             });
         } catch (err) {
+            if (onConnectionFailure) {
+                throw err;
+            }
+
             throw DefaultFtpService.ftpError({
                 message: "Error al listar la carpeta",
                 apiError: ftpDirFailed,
@@ -159,7 +165,6 @@ export default class DefaultFtpService implements FtpService<
                 pool: "transfer",
                 readOnly: true,
                 transfer: true,
-                paths: names.map((name) => path.posix.join(dir, name)),
                 callback: async ({ client }) => {
                     const entries = await Promise.all(
                         names.map(async (name) => {
@@ -1216,29 +1221,97 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    async delete({ dir, entries, authUser, operationId, onEntry, onComplete = async () => {} }: FtpDeleteParams) {
+    async delete({
+        dir,
+        entries,
+        authUser,
+        operationId,
+        onEntry,
+        onStart,
+        onApplied,
+        onConnectionFailure,
+        recovery,
+        onComplete
+    }: FtpDeleteParams) {
+        let connectionLost = false;
         try {
             return await this.dependencies.ftpConnectionManager.execute({
                 authUser,
                 operationId,
                 pool: "transfer",
+                onConnectionFailure:
+                    onConnectionFailure &&
+                    (() => {
+                        connectionLost = true;
+                        onConnectionFailure();
+                    }),
                 paths: entries.map((entry) => path.posix.join(dir, entry.name)),
                 sharedPaths: DefaultFtpService.getParentPaths({ dir }),
                 treePaths: entries
-                    .filter((entry) => entry.type === dirType)
+                    .filter((entry) => recovery || ("type" in entry && entry.type === dirType))
                     .map((entry) => path.posix.join(dir, entry.name)),
                 callback: async ({ client }) => {
                     for (const entry of entries) {
                         const remotePath = `${dir}/${entry.name}`;
-                        await DefaultFtpService.deleteEntry({ client, remotePath, type: entry.type });
-                        await onEntry(entry);
+                        await onStart?.(entry);
+                        if (connectionLost) {
+                            return;
+                        }
+
+                        let target: FtpEntry | undefined;
+                        if ("type" in entry) {
+                            target = entry;
+                        } else {
+                            const type = await client.exists(remotePath);
+                            if (type) {
+                                ApiError.handle([
+                                    {
+                                        condition: type !== "d" && type !== "-",
+                                        message: "Tipo de archivo no compatible",
+                                        apiError: ftpDeleteFailed
+                                    }
+                                ]);
+                                target = { name: entry.name, type: type === "d" ? dirType : fileType };
+                            }
+                        }
+
+                        if (connectionLost) {
+                            return;
+                        }
+
+                        if (target) {
+                            await DefaultFtpService.deleteEntry({ client, remotePath, type: target.type });
+                            if (connectionLost) {
+                                return;
+                            }
+
+                            await onEntry(target);
+                        }
+
+                        if (connectionLost) {
+                            return;
+                        }
+
+                        await onApplied?.(entry);
+                        if (connectionLost) {
+                            return;
+                        }
                     }
 
-                    await onComplete();
+                    await onComplete?.();
                 }
             });
         } catch (err) {
-            throw DefaultFtpService.ftpError({ message: "Error al borrar", apiError: ftpDeleteFailed, cause: err });
+            if (connectionLost || recovery) {
+                throw err;
+            }
+
+            throw DefaultFtpService.ftpError({
+                message: "Error al borrar",
+                apiError: ftpDeleteFailed,
+                cause: err,
+                context: `User: ${authUser.id}\nDirectory: ${dir}`
+            });
         }
     }
 
@@ -1814,7 +1887,9 @@ export default class DefaultFtpService implements FtpService<
     }: Pick<ApiErrorOptions, "message" | "apiError" | "cause"> & { context?: string; cancelled?: boolean }): ApiError {
         const cancelledStream =
             cancelled && cause instanceof Error && "code" in cause && cause.code === "ERR_STREAM_PREMATURE_CLOSE";
-        if (!(cause instanceof ApiError) && !cancelledStream) {
+        const apiErrorCause = cause instanceof ApiError;
+        const disconnected = apiErrorCause && cause.code === API_ERROR.ftpPoolRestoreFailed;
+        if (!cancelledStream && (disconnected ? !cancelled : !apiErrorCause)) {
             DefaultFtpService.LOGGER.error({
                 event: LOG_EVENT.sftpOperationFailed,
                 message: "SFTP operation failed",

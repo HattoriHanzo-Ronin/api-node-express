@@ -2,7 +2,15 @@ import type SftpClient from "ssh2-sftp-client";
 import type { FtpLockRequest, FtpPoolType, Release } from "./ftp-connection-manager.js";
 import type SftpMonitorService from "../../services/sftp-monitor-service.js";
 
-export type FtpConnection = { type: FtpPoolType; busy: boolean; lastUsed: number; clientPromise: Promise<SftpClient> };
+export type FtpConnection = {
+    type: FtpPoolType;
+    busy: boolean;
+    ready?: boolean;
+    lastUsed: number;
+    clientPromise: Promise<SftpClient>;
+    disconnectController: AbortController;
+    onDisconnect?: (cause?: unknown) => void;
+};
 
 export type FtpConnectionPending = {
     resolve: (connection: FtpConnection) => void;
@@ -40,6 +48,8 @@ export type FtpSession = {
     lockQueue: FtpLockPending[];
     closing: boolean;
     initializing: Promise<void>;
+    initialized?: boolean;
+    poolsReady?: boolean;
     expired?: boolean;
     idleTimeout?: NodeJS.Timeout;
 };
@@ -51,6 +61,7 @@ export type FtpSession = {
  */
 export type FtpConnectionManagerDependencies = {
     sftpMonitorService: SftpMonitorService;
+    onPoolsReady?: (params: { ownerId: string }) => Promise<void>;
     createClient?: (params: { ownerId: string }) => Promise<SftpClient>;
     closeClient?: (params: { client: SftpClient }) => Promise<void>;
 };

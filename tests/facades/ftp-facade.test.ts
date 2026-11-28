@@ -43,6 +43,14 @@ describe("FtpFacade", () => {
     let memoryCache: MemoryCache;
     let directoryCache: DirectoryCache;
     let socketSessionsFacade: ReturnType<typeof createSocketMock>;
+    let ftpOperationsFacade: {
+        create: ReturnType<typeof vi.fn>;
+        updateItemDestination: ReturnType<typeof vi.fn>;
+        updateItemStatus: ReturnType<typeof vi.fn>;
+        updateStatus: ReturnType<typeof vi.fn>;
+        getAll: ReturnType<typeof vi.fn>;
+        getById: ReturnType<typeof vi.fn>;
+    };
     let ftpFacade: FtpFacade;
 
     beforeEach(() => {
@@ -53,12 +61,26 @@ describe("FtpFacade", () => {
         memoryCache = new MemoryCache();
         directoryCache = new DirectoryCache();
         socketSessionsFacade = createSocketMock();
+        ftpOperationsFacade = {
+            create: vi.fn(async ({ items }) => ({
+                id: "operation-id",
+                parent_id: null,
+                items: items.map((item: object, index: number) => ({ ...item, id: `item-${index}` }))
+            })),
+            updateItemDestination: vi.fn(),
+            updateItemStatus: vi.fn(),
+            updateStatus: vi.fn(),
+            getAll: vi.fn().mockResolvedValue([]),
+            getById: vi.fn()
+        };
         ftpFacade = new FtpFacade({
             ftpService,
             ftpMapper: FtpMapper,
             memoryCache,
             directoryCache,
-            socketSessionsFacade
+            socketSessionsFacade,
+            ftpOperationsFacade,
+            tx: async (callback: (transaction: object) => unknown) => callback({})
         } as unknown as FtpFacadeDependencies);
     });
 
@@ -67,6 +89,50 @@ describe("FtpFacade", () => {
     });
 
     describe("read operations", () => {
+        it("resumes pending deletions when the user connects", async () => {
+            const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+            const operation = {
+                id: "delete-id",
+                type: "DELETE",
+                parent_id: null,
+                status: "PENDING",
+                items: [{ id: "item-id", source_path: "files/a.txt", status: "APPLYING" }]
+            };
+            ftpOperationsFacade.getAll.mockResolvedValue([operation]);
+            ftpOperationsFacade.getById.mockResolvedValue(operation);
+            ftpService.delete.mockImplementation(async ({ entries, onStart, onApplied }) => {
+                await onStart(entries[0]);
+                await onApplied(entries[0]);
+            });
+            await ftpFacade.dir({ dir: "files", authUser });
+            expect(ftpService.delete).not.toHaveBeenCalled();
+            await ftpFacade.recoverDeletes({ ownerId: authUser.id });
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledWith({ id: "delete-id", status: "COMPLETED" });
+            expect(ftpService.delete).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    dir: "files",
+                    entries: [{ name: "a.txt" }],
+                    recovery: true,
+                    authUser: { id: authUser.id }
+                })
+            );
+            expect(ftpOperationsFacade.updateItemStatus).toHaveBeenNthCalledWith(1, {
+                id: "item-id",
+                status: "APPLYING"
+            });
+            expect(ftpOperationsFacade.updateItemStatus).toHaveBeenNthCalledWith(2, {
+                id: "item-id",
+                status: "APPLIED"
+            });
+        });
+
+        it("skips a deletion that completed after the pending operations were listed", async () => {
+            const operation = { id: "delete-id", type: "DELETE", parent_id: null, status: "PENDING" };
+            ftpOperationsFacade.getAll.mockResolvedValue([operation]);
+            ftpOperationsFacade.getById.mockResolvedValue({ ...operation, status: "COMPLETED" });
+            await ftpFacade.recoverDeletes({ ownerId: "user-id" });
+            expect(ftpService.delete).not.toHaveBeenCalled();
+        });
         it("reuses the existing watcher when a directory is removed and listed again before its timer fires", async () => {
             const data = {
                 dir: "files",
@@ -373,6 +439,58 @@ describe("FtpFacade", () => {
     });
 
     describe("write operations", () => {
+        it("persists delete items before removing them and completes when the deletion finishes", async () => {
+            const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+            const entries: FtpEntry[] = [{ name: "a.txt", type: "FILE" }];
+            ftpService.delete.mockImplementation(async ({ onStart, onEntry, onApplied, onComplete }) => {
+                await onStart(entries[0]);
+                await onEntry(entries[0]);
+                await onApplied(entries[0]);
+                await onComplete();
+            });
+            await ftpFacade.delete({ dir: "files", entries, authUser });
+            expect(ftpOperationsFacade.create).toHaveBeenCalledWith({
+                clientTx: {},
+                operation: { user_id: "user-id", type: "DELETE" },
+                items: [{ source_path: "files/a.txt", destination_path: null }]
+            });
+            expect(ftpOperationsFacade.updateItemStatus).toHaveBeenNthCalledWith(1, {
+                id: "item-0",
+                status: "APPLYING"
+            });
+            expect(ftpOperationsFacade.updateItemStatus).toHaveBeenNthCalledWith(2, {
+                id: "item-0",
+                status: "APPLIED"
+            });
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledWith({ id: "operation-id", status: "COMPLETED" });
+        });
+
+        it("keeps a completed deletion when the updated directory cannot be listed", async () => {
+            const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+            const entries: FtpEntry[] = [{ name: "a.txt", type: "FILE" }];
+            const error = new Error("directory unavailable");
+            ftpService.dir.mockRejectedValue(error);
+            ftpService.delete.mockImplementation(async ({ onComplete }) => onComplete());
+            await expect(ftpFacade.delete({ dir: "files", entries, authUser })).rejects.toBe(error);
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledExactlyOnceWith({
+                id: "operation-id",
+                status: "COMPLETED"
+            });
+        });
+
+        it("leaves an interrupted delete pending and reports the connection failure", async () => {
+            const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+            const entries: FtpEntry[] = [{ name: "a.txt", type: "FILE" }];
+            ftpService.delete.mockImplementation(async ({ onConnectionFailure }) => {
+                onConnectionFailure();
+                throw new Error("connection closed");
+            });
+            await expect(ftpFacade.delete({ dir: "files", entries, authUser })).rejects.toMatchObject({
+                code: "FTP_DELETE_INTERRUPTED",
+                message: "Servidor desconectado"
+            });
+            expect(ftpOperationsFacade.updateStatus).not.toHaveBeenCalled();
+        });
         it.each([
             ["makeDir", { name: "docs", type: "DIR" }, { dir: "files", name: "docs" }],
             [

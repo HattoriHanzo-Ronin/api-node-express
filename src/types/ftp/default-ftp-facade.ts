@@ -10,13 +10,17 @@ import type { FtpSessionUser } from "./ftp-connection-manager.js";
 import type { ServerResponse } from "node:http";
 import type { FtpDownloadStream, FtpSourceEntry } from "./default-ftp-service.js";
 import type { UploadedFile } from "../middlewares/middlewares.js";
+import type FtpOperationsFacade from "../../facades/ftp-operations-facade.js";
+import type { FtpOperationDetails } from "../ftp-operations/ftp-operations-mapper.js";
 
-export type FtpFacadeDependencies = {
+export type FtpFacadeDependencies<Transaction = unknown> = {
     ftpService: FtpService<ServerResponse, FtpDownloadStream, UploadedFile, Buffer, FtpSourceEntry>;
     ftpMapper: FtpMapper<FtpSourceEntry>;
     memoryCache: Cache<MemoryCacheMap>;
     directoryCache: Cache<DirectoryHash>;
     socketSessionsFacade: SocketSessionsFacade<WebSocket>;
+    ftpOperationsFacade: FtpOperationsFacade<Transaction>;
+    tx: <Result>(callback: (clientTx: Transaction) => Result | Promise<Result>) => Promise<Result>;
 };
 
 export type FtpThumbnailSyncParams = { dir: string; entries: FtpEntrySource[]; authUser: FtpSessionUser };
@@ -35,3 +39,6 @@ export type FtpWatchDirectoryParams = { dir: string; authUser: FtpSessionUser } 
 );
 
 export type FtpNotificationParams = { authUser: FtpSessionUser; dir: string; version: string };
+
+
+export type FtpRecoverDeleteParams = { operation: FtpOperationDetails; authUser: FtpSessionUser };

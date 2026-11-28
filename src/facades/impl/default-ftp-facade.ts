@@ -2,13 +2,16 @@ import type { ServerResponse } from "node:http";
 import type { UploadedFile } from "../../types/middlewares/middlewares.js";
 import type { FtpDownloadStream } from "../../types/ftp/default-ftp-service.js";
 import type FtpFacade from "../ftp-facade.js";
+import type { FtpOperationCreated } from "../../types/ftp-operations/ftp-operations-facade.js";
 import type { FtpEntrySource } from "../../types/ftp/ftp-mapper.js";
 import type {
     FtpMediaParams,
     FtpDirectoryParams,
+    FtpDeleteParams,
     FtpEntry,
     FtpMovePending,
-    FtpMoveRollbackItem
+    FtpMoveRollbackItem,
+    FtpOwnerParams
 } from "../../types/ftp/ftp-service.js";
 import type {
     FtpFacadeCreateUploadParams,
@@ -26,6 +29,7 @@ import type {
 } from "../../types/ftp/ftp-facade.js";
 import type {
     FtpFacadeDependencies,
+    FtpRecoverDeleteParams,
     FtpNotificationParams,
     FtpThumbnailFetchParams,
     FtpThumbnailQueueParams,
@@ -34,11 +38,18 @@ import type {
 } from "../../types/ftp/default-ftp-facade.js";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { FILE_TYPE, SOCKET_ENTITY } from "../../config/constants.js";
+import {
+    FILE_TYPE,
+    SOCKET_ENTITY,
+    FTP_OPERATION_TYPE,
+    FTP_OPERATION_STATUS,
+    FTP_OPERATION_ITEM_STATUS
+} from "../../config/constants.js";
 import { API_ERROR } from "../../config/errors.js";
 import { LOG_EVENT } from "../../config/log-events.js";
 import ApiError from "../../utils/error/api-error.js";
 import Logger from "../../utils/logger/logger.js";
+import { PATH_SCHEMA } from "../../schemas/common/dir-schema.js";
 import { ENV } from "../../config/environment.js";
 
 const { sftpOperationCompleted, backgroundFailed } = LOG_EVENT;
@@ -51,13 +62,20 @@ const { ftpDirectoryCheckTimeout } = ENV;
  *
  * @author HattoriHanzo-Ronin
  */
-export default class DefaultFtpFacade implements FtpFacade<ServerResponse, FtpDownloadStream, UploadedFile, Buffer> {
+export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacade<
+    ServerResponse,
+    FtpDownloadStream,
+    UploadedFile,
+    Buffer
+> {
     private static readonly LOGGER = Logger.getLogger(DefaultFtpFacade);
     private static readonly HASH_ALGORITHM = "sha256";
     private readonly thumbnailJobs = new Map<string, Set<string>>();
     private readonly watchedDirectories = new Set<string>();
+    private readonly activeDeletes = new Map<string, Promise<void>>();
+    private readonly deleteRecoveries = new Map<string, Promise<void>>();
 
-    constructor(private readonly dependencies: FtpFacadeDependencies) {}
+    constructor(private readonly dependencies: FtpFacadeDependencies<Transaction>) {}
 
     async dir({ dir, authUser, thumbnail }: FtpFacadeDirectoryParams) {
         const source = await this.dependencies.ftpService.dir({ dir, authUser, thumbnail });
@@ -294,18 +312,54 @@ export default class DefaultFtpFacade implements FtpFacade<ServerResponse, FtpDo
 
     async delete({ dir, entries, authUser }: FtpFacadeEntriesParams) {
         const started = performance.now();
+        const [first, ...rest] = entries;
+        ApiError.handle([
+            { condition: !first, message: "No hay elementos para borrar", apiError: API_ERROR.ftpDeleteFailed }
+        ]);
+        const toItem = ({ name }: FtpEntry) => ({ source_path: path.posix.join(dir, name), destination_path: null });
+        let createdId: string | undefined;
+        const finished = Promise.withResolvers<void>();
+        let operation;
+        try {
+            operation = await this.dependencies.tx(async (clientTx) => {
+                const created = await this.dependencies.ftpOperationsFacade.create({
+                    clientTx,
+                    operation: { user_id: authUser.id, type: FTP_OPERATION_TYPE.delete },
+                    items: [toItem(first!), ...rest.map(toItem)]
+                });
+                createdId = created.id;
+                this.activeDeletes.set(created.id, finished.promise);
+                return created;
+            });
+        } catch (error) {
+            if (createdId) {
+                this.activeDeletes.delete(createdId);
+            }
+
+            finished.resolve();
+            throw error;
+        }
+
+        let connectionLost = false;
+        let deleted = false;
         let result!: FtpDirectoryResponse;
         try {
             await this.dependencies.ftpService.delete({
                 dir,
                 entries,
                 authUser,
-                onEntry: async (entry) => {
-                    if (entry.type === directoryType) {
-                        this.clearDirectoryCache(authUser.id, path.posix.join(dir, entry.name));
+                onConnectionFailure: () => {
+                    if (!deleted) {
+                        connectionLost = true;
                     }
                 },
+                ...this.deleteItemCallbacks({ dir, authUser, items: operation.items }),
                 onComplete: async () => {
+                    deleted = true;
+                    await this.dependencies.ftpOperationsFacade.updateStatus({
+                        id: operation.id,
+                        status: FTP_OPERATION_STATUS.completed
+                    });
                     this.clearDirectoryCache(authUser.id, dir);
                     result = await this.dir({ dir, authUser });
                     this.notify({ authUser, dir, version: result.hash });
@@ -314,12 +368,198 @@ export default class DefaultFtpFacade implements FtpFacade<ServerResponse, FtpDo
             DefaultFtpFacade.LOGGER.info({
                 event: sftpOperationCompleted,
                 message: "SFTP operation completed",
-                context: `User: ${authUser.id}\nOperation: delete\nDuration: ${performance.now() - started} ms`
+                context: `User: ${authUser.id}\nOperation: delete\nOperation ID: ${operation.id}\nDuration: ${performance.now() - started} ms`
             });
             return result;
         } catch (error) {
             this.clearDirectoryCache(authUser.id, dir);
+            if (deleted) {
+                throw error;
+            }
+
+            if (connectionLost) {
+                DefaultFtpFacade.LOGGER.error({
+                    event: LOG_EVENT.sftpOperationFailed,
+                    message: "SFTP delete connection closed",
+                    context: `User: ${authUser.id}\nOperation: ${operation.id}`,
+                    error
+                });
+                throw new ApiError({
+                    message: "Servidor desconectado",
+                    apiError: API_ERROR.ftpDeleteInterrupted,
+                    cause: error
+                });
+            }
+
+            await this.recordDeleteFailure({ id: operation.id, ownerId: authUser.id });
             throw error;
+        } finally {
+            this.activeDeletes.delete(operation.id);
+            finished.resolve();
+        }
+    }
+
+    /**
+     * Resumes pending deletions after the user's pools become available
+     *
+     * @param params.ownerId User identifier
+     */
+    async recoverDeletes({ ownerId }: FtpOwnerParams): Promise<void> {
+        const previous = this.deleteRecoveries.get(ownerId) ?? Promise.resolve();
+        const recovery = previous.then(() => this.resumeDeletes({ ownerId }));
+        this.deleteRecoveries.set(ownerId, recovery);
+        try {
+            await recovery;
+        } finally {
+            if (this.deleteRecoveries.get(ownerId) === recovery) {
+                this.deleteRecoveries.delete(ownerId);
+            }
+        }
+    }
+
+    private async resumeDeletes({ ownerId }: FtpOwnerParams): Promise<void> {
+        try {
+            const operations = await this.dependencies.ftpOperationsFacade.getAll({
+                userId: ownerId,
+                statuses: [FTP_OPERATION_STATUS.pending]
+            });
+            for (const operation of operations) {
+                if (operation.type !== FTP_OPERATION_TYPE.delete || operation.parent_id !== null) {
+                    continue;
+                }
+
+                await this.activeDeletes.get(operation.id);
+                const pending = await this.dependencies.ftpOperationsFacade.getById({ id: operation.id });
+                if (pending?.status !== FTP_OPERATION_STATUS.pending) {
+                    continue;
+                }
+
+                await this.recoverDelete({ operation: pending, authUser: { id: ownerId } });
+            }
+        } catch (error) {
+            DefaultFtpFacade.LOGGER.warn({
+                event: backgroundFailed,
+                message: "SFTP delete recovery could not be started",
+                context: `User: ${ownerId}`,
+                error
+            });
+        }
+    }
+
+    private async recoverDelete({ operation, authUser }: FtpRecoverDeleteParams): Promise<void> {
+        const started = performance.now();
+        const remaining = operation.items.filter(({ status }) => status !== FTP_OPERATION_ITEM_STATUS.applied);
+        const paths = remaining.map(({ source_path }) => source_path);
+        let connectionLost = false;
+        let deleted = false;
+        try {
+            ApiError.handle([
+                {
+                    condition: paths.some((source) => !PATH_SCHEMA.safeParse(source).success),
+                    message: "La operación de borrado contiene un origen no válido",
+                    apiError: API_ERROR.ftpDeleteFailed
+                }
+            ]);
+            if (paths.length) {
+                const dir = path.posix.dirname(paths[0]!);
+                ApiError.handle([
+                    {
+                        condition: paths.some((source) => path.posix.dirname(source!) !== dir),
+                        message: "Los elementos no comparten directorio",
+                        apiError: API_ERROR.ftpDeleteFailed
+                    }
+                ]);
+                const entries = paths.map((source) => ({ name: path.posix.basename(source!) }));
+                await this.dependencies.ftpService.delete({
+                    dir,
+                    entries,
+                    authUser,
+                    recovery: true,
+                    onConnectionFailure: () => {
+                        connectionLost = true;
+                    },
+                    ...this.deleteItemCallbacks({ dir, authUser, items: remaining })
+                });
+                this.clearDirectoryCache(authUser.id, dir);
+            }
+
+            deleted = true;
+            await this.dependencies.ftpOperationsFacade.updateStatus({
+                id: operation.id,
+                status: FTP_OPERATION_STATUS.completed
+            });
+            DefaultFtpFacade.LOGGER.info({
+                event: LOG_EVENT.sftpRecoveryCompleted,
+                message: "SFTP delete recovered",
+                context: `User: ${authUser.id}\nOperation: ${operation.id}\nDuration: ${performance.now() - started} ms`
+            });
+        } catch (error) {
+            if (!connectionLost && !deleted) {
+                await this.recordDeleteFailure({ id: operation.id, ownerId: authUser.id });
+            }
+
+            DefaultFtpFacade.LOGGER.warn({
+                event: backgroundFailed,
+                message: "SFTP delete recovery failed",
+                context: `User: ${authUser.id}\nOperation: ${operation.id}`,
+                error
+            });
+        }
+    }
+
+    private deleteItemCallbacks({
+        dir,
+        authUser,
+        items
+    }: FtpDirectoryParams & Pick<FtpOperationCreated, "items">): Pick<
+        FtpDeleteParams,
+        "onStart" | "onEntry" | "onApplied"
+    > {
+        const ids = new Map<string, string[]>();
+        let currentId: string | undefined;
+        for (const { id, source_path } of items) {
+            const name = path.posix.basename(source_path!);
+            ids.set(name, [...(ids.get(name) ?? []), id]);
+        }
+        return {
+            onStart: async ({ name }) => {
+                currentId = ids.get(name)?.shift();
+                ApiError.handle([
+                    {
+                        condition: !currentId,
+                        message: "No se encontró el elemento del borrado",
+                        apiError: API_ERROR.ftpDeleteFailed
+                    }
+                ]);
+                await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                    id: currentId!,
+                    status: FTP_OPERATION_ITEM_STATUS.applying
+                });
+            },
+            onEntry: async ({ name, type }) => {
+                if (type === directoryType) {
+                    this.clearDirectoryCache(authUser.id, path.posix.join(dir, name));
+                }
+            },
+            onApplied: async () => {
+                await this.dependencies.ftpOperationsFacade.updateItemStatus({
+                    id: currentId!,
+                    status: FTP_OPERATION_ITEM_STATUS.applied
+                });
+            }
+        };
+    }
+
+    private async recordDeleteFailure({ id, ownerId }: FtpOwnerParams & { id: string }): Promise<void> {
+        try {
+            await this.dependencies.ftpOperationsFacade.updateStatus({ id, status: FTP_OPERATION_STATUS.failed });
+        } catch (error) {
+            DefaultFtpFacade.LOGGER.warn({
+                event: backgroundFailed,
+                message: "Failed to record SFTP delete outcome",
+                context: `User: ${ownerId}\nOperation: ${id}`,
+                error
+            });
         }
     }
 

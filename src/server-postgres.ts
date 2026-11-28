@@ -12,6 +12,12 @@ import DefaultFtpService from "./services/impl/default-ftp-service.js";
 import FtpPooledConnectionManager from "./utils/connection/ftp/manager/impl/ftp-pooled-connection-manager.js";
 import DefaultFtpMapper from "./mappers/impl/default-ftp-mapper.js";
 import DefaultFtpFacade from "./facades/impl/default-ftp-facade.js";
+import DefaultFtpOperationsModel from "./models/impl/postgres/ftp-operations/default-ftp-operations-model.js";
+import DefaultFtpOperationItemsModel from "./models/impl/postgres/ftp-operations/default-ftp-operation-items-model.js";
+import DefaultFtpOperationsService from "./services/impl/default-ftp-operations-service.js";
+import DefaultFtpOperationItemsService from "./services/impl/default-ftp-operation-items-service.js";
+import DefaultFtpOperationsMapper from "./mappers/impl/default-ftp-operations-mapper.js";
+import DefaultFtpOperationsFacade from "./facades/impl/default-ftp-operations-facade.js";
 import MemoryCache from "./utils/cache/impl/memory-cache.js";
 import DirectoryCache from "./utils/cache/impl/directory-cache.js";
 import DefaultDataVersionsModel from "./models/impl/postgres/data-versions/default-data-versions-model.js";
@@ -85,14 +91,30 @@ const socketSessionsController = new SocketSessionsController({ socketSessionsFa
 const memoryCache = new MemoryCache();
 const directoryCache = new DirectoryCache();
 const sftpMonitorService = new DefaultSftpMonitorService();
-const ftpConnectionManager = new FtpPooledConnectionManager({ sftpMonitorService });
+const ftpConnectionManager = new FtpPooledConnectionManager({
+    sftpMonitorService,
+    onPoolsReady: async ({ ownerId }): Promise<void> => {
+        await ftpFacade.recoverDeletes({ ownerId });
+    }
+});
 const ftpService = new DefaultFtpService({ ftpConnectionManager, sftpMonitorService });
+const ftpOperationsService = new DefaultFtpOperationsService({ ftpOperationsModel: DefaultFtpOperationsModel });
+const ftpOperationItemsService = new DefaultFtpOperationItemsService({
+    ftpOperationItemsModel: DefaultFtpOperationItemsModel
+});
+const ftpOperationsFacade = new DefaultFtpOperationsFacade({
+    ftpOperationsService,
+    ftpOperationItemsService,
+    ftpOperationsMapper: DefaultFtpOperationsMapper
+});
 const ftpFacade = new DefaultFtpFacade({
     ftpService,
     ftpMapper: DefaultFtpMapper,
     memoryCache,
     directoryCache,
-    socketSessionsFacade
+    socketSessionsFacade,
+    ftpOperationsFacade,
+    tx
 });
 const ftpController = new FtpController({ ftpFacade });
 
