@@ -158,7 +158,7 @@ export default class DefaultFtpService implements FtpService<
                 message: "Error al listar la carpeta",
                 apiError: ftpDirFailed,
                 cause: err,
-                context: `User: ${authUser.id}\nPool: ${watcher ? "watcher" : pool}`
+                context: `User: ${authUser.id}\nDirectory: ${dir}\nPool: ${watcher ? "watcher" : pool}`
             });
         }
     }

@@ -235,8 +235,38 @@ describe("FtpService", () => {
                 "Error al listar la carpeta"
             );
             expect(logger.error).toHaveBeenCalledWith(
-                expect.objectContaining({ context: "Error code: FTP_DIR_FAILED\nUser: user-id\nPool: transfer", error })
+                expect.objectContaining({
+                    context: "Error code: FTP_DIR_FAILED\nUser: user-id\nDirectory: files\nPool: transfer",
+                    error
+                })
             );
+        });
+
+        it("logs the original SFTP disconnect once when listing a directory", async () => {
+            const pending = Promise.withResolvers<[]>();
+            const failure = new Error("Socket closed");
+            mockClient.list.mockReturnValueOnce(pending.promise);
+            const listing = expect(ftpService.dir({ dir: "files", authUser })).rejects.toMatchObject({
+                code: "FTP_DIR_FAILED"
+            });
+            await vi.waitFor(() => expect(mockClient.list).toHaveBeenCalledOnce());
+
+            try {
+                for (const [, onError] of mockClient.on.mock.calls.filter(([event]) => event === "error")) {
+                    onError(failure);
+                }
+
+                await listing;
+                expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+                    expect.objectContaining({
+                        event: "sftp.operation.failed",
+                        context: "Error code: FTP_DIR_FAILED\nUser: user-id\nDirectory: files\nPool: interactive",
+                        error: expect.objectContaining({ code: "FTP_POOL_RESTORE_FAILED", cause: failure })
+                    })
+                );
+            } finally {
+                pending.resolve([]);
+            }
         });
 
         it("should translate list errors", async () => {
@@ -247,7 +277,7 @@ describe("FtpService", () => {
             expect(logger.error).toHaveBeenCalledWith(
                 expect.objectContaining({
                     message: "SFTP operation failed",
-                    context: "Error code: FTP_DIR_FAILED\nUser: user-id\nPool: interactive",
+                    context: "Error code: FTP_DIR_FAILED\nUser: user-id\nDirectory: files\nPool: interactive",
                     error
                 })
             );
