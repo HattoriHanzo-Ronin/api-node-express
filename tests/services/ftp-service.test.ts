@@ -247,7 +247,9 @@ describe("FtpService", () => {
             const failure = new Error("Socket closed");
             mockClient.list.mockReturnValueOnce(pending.promise);
             const listing = expect(ftpService.dir({ dir: "files", authUser })).rejects.toMatchObject({
-                code: "FTP_DIR_FAILED"
+                code: "FTP_POOL_RESTORE_FAILED",
+                status: 503,
+                message: "Servidor desconectado"
             });
             await vi.waitFor(() => expect(mockClient.list).toHaveBeenCalledOnce());
 
@@ -741,6 +743,31 @@ describe("FtpService", () => {
             expect(mockClient.delete).not.toHaveBeenCalled();
         });
 
+        it("checkpoints only copy items that started before a failure", async () => {
+            const error = new Error("SFTP write failed");
+            const checkpoint = vi.fn();
+            mockClient.createReadStream.mockImplementation(() => {
+                throw error;
+            });
+
+            await expect(
+                ftpService.copy({
+                    dir: "source",
+                    destination: "target",
+                    entries: [
+                        { name: "first.txt", type: "FILE" },
+                        { name: "second.txt", type: "FILE" }
+                    ],
+                    authUser,
+                    onEntry: vi.fn(),
+                    onFailure: async ({ forStartedItems }) => {
+                        await forStartedItems(checkpoint);
+                    }
+                })
+            ).rejects.toBe(error);
+            expect(checkpoint).toHaveBeenCalledExactlyOnceWith({ index: 0 });
+        });
+
         it("cleans copied roots recursively if a nested copy fails", async () => {
             mockClient.exists.mockResolvedValue(false);
             mockClient.mkdir.mockImplementation(async (remotePath) => `${remotePath} directory created`);
@@ -850,7 +877,7 @@ describe("FtpService", () => {
                     onEntry: vi.fn(),
                     onFailure
                 })
-            ).rejects.toBe(failure);
+            ).rejects.toMatchObject({ code: "FTP_POOL_RESTORE_FAILED", status: 503, cause: failure });
 
             expect(onFailure).toHaveBeenCalledExactlyOnceWith({ connectionLost: true });
             expect(mockClient.rename).not.toHaveBeenCalled();
@@ -1582,7 +1609,11 @@ describe("FtpService", () => {
             const close = mockClient.on.mock.calls.filter(([event]) => event === "close").at(-1)?.[1];
             expect(close).toBeDefined();
             close();
-            await expect(upload).rejects.toThrow("Error al subir los datos");
+            await expect(upload).rejects.toMatchObject({
+                code: "FTP_POOL_RESTORE_FAILED",
+                status: 503,
+                message: "Servidor desconectado"
+            });
             await expect(ftpService.rollbackUpload({ id: session.id, authUser })).resolves.toEqual({
                 failed: false,
                 connectionLost: true

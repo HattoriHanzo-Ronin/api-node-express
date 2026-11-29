@@ -6,6 +6,8 @@ import type {
     SftpMonitorSearch,
     SftpMonitorWait
 } from "../../types/sftp-monitor/sftp-monitor-service.js";
+import SftpErrors from "../../utils/error/sftp-errors.js";
+import ApiError from "../../utils/error/api-error.js";
 import { LOG_EVENT } from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
@@ -32,16 +34,21 @@ export default class DefaultSftpMonitorService implements SftpMonitorService {
         }
     }
 
-    waitUntilReady({ signal }: SftpMonitorWait = {}) {
-        if (signal?.aborted) {
-            return Promise.reject(signal.reason);
-        }
-
+    async waitUntilReady({ signal, wait = true }: SftpMonitorWait = {}) {
+        signal?.throwIfAborted();
         if (this.ready) {
-            return Promise.resolve();
+            return;
         }
 
-        return new Promise<void>((resolve, reject) => {
+        ApiError.handle([
+            {
+                condition: !wait,
+                execute: () => {
+                    throw SftpErrors.disconnected();
+                }
+            }
+        ]);
+        await new Promise<void>((resolve, reject) => {
             const onReady = () => {
                 signal?.removeEventListener("abort", onAbort);
                 resolve();

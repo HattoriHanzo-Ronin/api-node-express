@@ -3,7 +3,15 @@ const CONNECTION_TYPE = Object.freeze({ wan: "WAN", lan: "LAN", wifi: "WIFI" } a
 const USER_ROLE = Object.freeze({ admin: "ADMIN", ftp: "FTP", net: "NET" } as const);
 const FILE_TYPE = Object.freeze({ dir: "DIR", file: "FILE" } as const);
 const FTP_TRANSFER_TYPE = Object.freeze({ upload: "UPLOAD", download: "DOWNLOAD" } as const);
-const FTP_OPERATION_TYPE = Object.freeze({ upload: "UPLOAD", copy: "COPY", move: "MOVE", delete: "DELETE" } as const);
+const FTP_OPERATION_TYPE = Object.freeze({
+    upload: "UPLOAD",
+    copy: "COPY",
+    move: "MOVE",
+    delete: "DELETE",
+    list: "LIST",
+    mkdir: "MKDIR",
+    rename: "RENAME"
+} as const);
 const FTP_OPERATION_STATUS = Object.freeze({
     queued: "QUEUED",
     pending: "PENDING",

@@ -1,6 +1,8 @@
+import type { FtpQueuePersistenceParams } from "../types/ftp-operations/ftp-operations-service.js";
 import type {
     FtpOperationId,
     FtpOperationStatusUpdate,
+    FtpOperationStatusUpdateTransaction,
     FtpOperationsFilter
 } from "../types/ftp-operations/ftp-operations-model.js";
 import type {
@@ -18,6 +20,16 @@ import type {
 
 export default interface FtpOperationsFacade<Transaction> {
     /**
+     * Persists an operation in the queue
+     *
+     * @param params.userId User identifier
+     * @param params.type Operation type
+     * @param params.persist Persistence callback
+     * @returns Persisted operation data
+     */
+    persistQueued<Result>(params: FtpQueuePersistenceParams<Result>): Promise<Result>;
+
+    /**
      * Returns an operation with its items
      *
      * @param params.id Operation identifier
@@ -28,10 +40,10 @@ export default interface FtpOperationsFacade<Transaction> {
     /**
      * Returns operations and their items matching the filters
      *
-     * @param params.statuses Operation statuses
-     * @param params.parentId Parent operation identifier
-     * @param params.userId User identifier
-     * @param params.orderBy Order column
+     * @param [params.statuses] Operation statuses
+     * @param [params.parentId] Parent operation identifier
+     * @param [params.userId] User identifier
+     * @param [params.orderBy] Order column
      * @returns Matching operations with their items
      */
     getAll(params: FtpOperationsFilter): Promise<FtpOperationDetails[]>;
@@ -41,8 +53,8 @@ export default interface FtpOperationsFacade<Transaction> {
      *
      * @param params.clientTx Transaction
      * @param params.operation Operation data
-     * @param params.items Operation items
-     * @returns Created operation
+     * @param [params.items] Operation items
+     * @returns Created operation and its items
      */
     create(params: FtpOperationCreate<Transaction>): Promise<FtpOperationCreated>;
 
@@ -73,9 +85,19 @@ export default interface FtpOperationsFacade<Transaction> {
      *
      * @param params.id Operation identifier
      * @param params.status Operation status
-     * @returns Updated operation or null
+     * @returns Updated operation identifier or null
      */
     updateStatus(params: FtpOperationStatusUpdate): Promise<FtpOperationId | null>;
+
+    /**
+     * Updates an operation status within an existing transaction
+     *
+     * @param params.clientTx Transaction
+     * @param params.id Operation identifier
+     * @param params.status Operation status
+     * @returns Updated operation identifier
+     */
+    updateStatusInTransaction(params: FtpOperationStatusUpdateTransaction<Transaction>): Promise<FtpOperationId>;
 
     /**
      * Updates an item status
@@ -87,10 +109,11 @@ export default interface FtpOperationsFacade<Transaction> {
     updateItemStatus(params: FtpOperationItemStatusUpdate): Promise<FtpOperationItemId | null>;
 
     /**
-     * Updates an item destination
+     * Updates an item destination and optionally its status
      *
      * @param params.id Item identifier
      * @param params.destination_path Destination path
+     * @param [params.status] Item status to save with the destination
      * @returns Updated item identifier or null
      */
     updateItemDestination(params: FtpOperationItemDestinationUpdate): Promise<FtpOperationItemId | null>;

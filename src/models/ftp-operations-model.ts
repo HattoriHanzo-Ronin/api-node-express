@@ -19,10 +19,10 @@ export default interface FtpOperationsModel<Transaction> {
     /**
      * Returns operations matching the filters
      *
-     * @param params.statuses Operation statuses
-     * @param params.parentId Parent operation identifier
-     * @param params.userId User identifier
-     * @param params.orderBy Order column
+     * @param [params.statuses] Operation statuses
+     * @param [params.parentId] Parent operation identifier
+     * @param [params.userId] User identifier
+     * @param [params.orderBy] Order column
      * @returns Matching operations
      */
     getAll(params: FtpOperationsFilter): Promise<FtpOperation[]>;
@@ -32,7 +32,7 @@ export default interface FtpOperationsModel<Transaction> {
      *
      * @param params.clientTx Transaction
      * @param params.operation Operation data
-     * @returns Inserted operation
+     * @returns Inserted operation identifier
      */
     insert(params: FtpOperationInsert<Transaction>): Promise<FtpOperationId>;
 
@@ -41,7 +41,7 @@ export default interface FtpOperationsModel<Transaction> {
      *
      * @param params.id Operation identifier
      * @param params.status Operation status
-     * @returns Updated operation or null
+     * @returns Updated operation identifier or null
      */
     updateStatus(params: FtpOperationStatusUpdate): Promise<FtpOperationId | null>;
 
@@ -51,7 +51,7 @@ export default interface FtpOperationsModel<Transaction> {
      * @param params.clientTx Transaction
      * @param params.id Operation identifier
      * @param params.status Operation status
-     * @returns Updated operation
+     * @returns Updated operation identifier
      */
     updateStatusInTransaction(params: FtpOperationStatusUpdateTransaction<Transaction>): Promise<FtpOperationId>;
 }

@@ -18,7 +18,7 @@ export type FtpOperationId = Pick<FtpOperation, "id">;
 
 export type FtpOperationInsert<Transaction> = {
     clientTx: Transaction;
-    operation: Pick<FtpOperation, "parent_id" | "user_id" | "type">;
+    operation: Pick<FtpOperation, "parent_id" | "user_id" | "type"> & { queued?: boolean };
 };
 
 export type FtpOperationStatusUpdate = FtpOperationId & Pick<FtpOperation, "status">;
@@ -31,3 +31,5 @@ export type FtpOperationsFilter = {
     userId?: string;
     orderBy?: "created_at" | "queue_position";
 };
+
+export type FtpQueueLock<Transaction> = { clientTx: Transaction; userId: FtpOperation["user_id"] };

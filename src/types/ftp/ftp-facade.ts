@@ -23,11 +23,11 @@ export type FtpMoveResponse = { origin: FtpDirectoryResponse; destination: FtpDi
 
 export type FtpThumbnailParams = FtpFacadeDirectoryParams & { name: string };
 
-export type FtpFacadeMakeDirParams = Omit<FtpMakeDirParams, "authUser"> & AuthUserParams;
+export type FtpFacadeMakeDirParams = Omit<FtpMakeDirParams, "authUser" | "onApplying"> & AuthUserParams;
 
 export type FtpFacadeMoveParams = Omit<FtpMoveParams, "authUser" | "onEntry" | "onComplete"> & AuthUserParams;
 
-export type FtpFacadeRenameParams = Omit<FtpRenameParams, "authUser"> & AuthUserParams;
+export type FtpFacadeRenameParams = Omit<FtpRenameParams, "authUser" | "onApplying"> & AuthUserParams;
 
 export type FtpFacadeCreateUploadParams = Omit<FtpCreateUploadParams, "authUser" | "onPrepared" | "onExpired"> &
     AuthUserParams;

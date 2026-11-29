@@ -5,6 +5,7 @@ import DefaultFtpOperationsMapper from "../../src/mappers/impl/default-ftp-opera
 describe("FtpOperationsFacade", () => {
     it("creates a parent move without inserting items", async () => {
         const operations = {
+            persistQueued: vi.fn(),
             updateStatusInTransaction: vi.fn(),
             getById: vi.fn(),
             getAll: vi.fn(),
@@ -36,6 +37,7 @@ describe("FtpOperationsFacade", () => {
     it("transfers the remaining items to a child MOVE and creates its COPY in one transaction", async () => {
         const clientTx = {};
         const operations = {
+            persistQueued: vi.fn(),
             getById: vi.fn(),
             getAll: vi.fn(),
             updateStatus: vi.fn(),
@@ -79,6 +81,7 @@ describe("FtpOperationsFacade", () => {
     it("does not create COPY if not all items were transferred", async () => {
         const clientTx = {};
         const operations = {
+            persistQueued: vi.fn(),
             getById: vi.fn(),
             getAll: vi.fn(),
             updateStatus: vi.fn(),
@@ -108,6 +111,7 @@ describe("FtpOperationsFacade", () => {
     it("finishes COPY, resets MOVE items and creates DELETE in the same transaction", async () => {
         const clientTx = {};
         const operations = {
+            persistQueued: vi.fn(),
             getById: vi.fn(),
             getAll: vi.fn(),
             updateStatus: vi.fn(),
@@ -147,6 +151,7 @@ describe("FtpOperationsFacade", () => {
         const clientTx = {};
         const failure = new Error("reset failed");
         const operations = {
+            persistQueued: vi.fn(),
             getById: vi.fn(),
             getAll: vi.fn(),
             updateStatus: vi.fn(),
@@ -182,6 +187,7 @@ describe("FtpOperationsFacade", () => {
             created_at: new Date()
         };
         const operations = {
+            persistQueued: vi.fn(),
             updateStatusInTransaction: vi.fn(),
             getById: vi.fn(),
             getAll: vi.fn().mockResolvedValue([child]),
@@ -218,6 +224,7 @@ describe("FtpOperationsFacade", () => {
 
     it("passes multiple statuses to the operation service", async () => {
         const operations = {
+            persistQueued: vi.fn(),
             updateStatusInTransaction: vi.fn(),
             getById: vi.fn(),
             getAll: vi.fn().mockResolvedValue([]),
@@ -265,6 +272,7 @@ describe("FtpOperationsFacade", () => {
             status: "PENDING" as const
         };
         const operations = {
+            persistQueued: vi.fn(),
             updateStatusInTransaction: vi.fn(),
             getById: vi.fn(),
             getAll: vi.fn(),
@@ -318,6 +326,7 @@ describe("FtpOperationsFacade", () => {
         };
         const error = new Error("insert failed");
         const operations = {
+            persistQueued: vi.fn(),
             updateStatusInTransaction: vi.fn(),
             getById: vi.fn(),
             getAll: vi.fn(),
@@ -368,6 +377,7 @@ describe("FtpOperationsFacade", () => {
             status: "APPLYING" as const
         };
         const operations = {
+            persistQueued: vi.fn(),
             updateStatusInTransaction: vi.fn(),
             getById: vi.fn().mockResolvedValue(operation),
             getAll: vi.fn(),
@@ -405,6 +415,7 @@ describe("FtpOperationsFacade", () => {
 
     it("returns null when the operation does not exist", async () => {
         const operations = {
+            persistQueued: vi.fn(),
             updateStatusInTransaction: vi.fn(),
             getById: vi.fn().mockResolvedValue(null),
             getAll: vi.fn(),

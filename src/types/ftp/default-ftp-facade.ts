@@ -13,15 +13,24 @@ import type { UploadedFile } from "../middlewares/middlewares.js";
 import type FtpOperationsFacade from "../../facades/ftp-operations-facade.js";
 import type { FtpFacadeTransferParams } from "./ftp-facade.js";
 import type { FtpOperationDetails } from "../ftp-operations/ftp-operations-mapper.js";
-import type { FtpOperationItem, FtpOperationItemStatus } from "../ftp-operations/ftp-operation-items-model.js";
-import type { FtpOperationCreated } from "../ftp-operations/ftp-operations-facade.js";
+import type {
+    FtpOperationItem,
+    FtpOperationInsertedItem,
+    FtpOperationItemDestinationUpdate,
+    FtpOperationItemStatus
+} from "../ftp-operations/ftp-operation-items-model.js";
+import type { FtpOperationType } from "../ftp-operations/ftp-operations-model.js";
+import type { FtpOperationCreate, FtpOperationCreated } from "../ftp-operations/ftp-operations-facade.js";
 import type {
     FtpCopyFailure,
     FtpCopyParams,
+    FtpEntriesParams,
     FtpDeleteParams,
     FtpDirectoryListParams,
     FtpDirectoryParams,
     FtpMoveExecutionParams,
+    FtpMoveParams,
+    FtpOwnerParams,
     FtpRestoreMoveParams
 } from "./ftp-service.js";
 
@@ -63,9 +72,12 @@ export type FtpCopyCleanupParams = Pick<FtpOperationDetails, "id" | "items"> &
 export type FtpCopyTrackingParams = Pick<FtpOperationCreated, "id" | "items"> &
     Pick<FtpRecoverOperationParams, "authUser"> & { recovering?: boolean };
 
-export type FtpCopyTrackingCallbacks = Required<Pick<FtpCopyParams, "onStart" | "onApplied" | "onFailure">>;
+export type FtpCopyTrackingCallbacks = Required<Pick<FtpCopyParams, "onStart" | "onApplied">> & {
+    onFailure: (failure: FtpCopyFailure) => Promise<never>;
+};
 
-export type FtpCopyFailureContext = Pick<FtpCopyFailure, "error" | "connectionLost"> & { ownerId: string; id?: string };
+export type FtpOperationFailure = Pick<FtpCopyFailure, "error" | "connectionLost"> &
+    FtpOwnerParams & { operation: "copy" | "move"; id?: string };
 
 export type FtpMoveOperation = Pick<FtpOperationDetails, "id" | "items">;
 
@@ -100,12 +112,12 @@ export type FtpMoveDirectories = Pick<FtpMoveExecution, "dir" | "destination" | 
 
 export type FtpMoveDirectoryRefresh = FtpMoveDirectories & Pick<FtpDirectoryListParams, "onConnectionFailure">;
 
-export type FtpTrackedItemStatusUpdate = { item: FtpOperationItem; status: FtpOperationItemStatus };
+export type FtpTrackedOperationItems = { items: (FtpOperationItem | FtpOperationInsertedItem)[] };
 
-export type FtpMoveFailure = Pick<FtpCopyFailure, "error" | "connectionLost"> &
-    Pick<FtpMoveExecution, "authUser"> & {
-        id?: string;
-    };
+export type FtpTrackedItemStatusUpdate = {
+    item: FtpTrackedOperationItems["items"][number];
+    status: FtpOperationItemStatus;
+};
 
 export type FtpCopyTargetCleanup = Omit<FtpCopyCleanupParams, "id"> &
     Pick<FtpDeleteParams, "operationId" | "onConnectionFailure">;
@@ -113,3 +125,34 @@ export type FtpCopyTargetCleanup = Omit<FtpCopyCleanupParams, "id"> &
 export type FtpMoveEntryLookup = FtpMoveItemTracking &
     Pick<FtpDirectoryListParams, "dir" | "authUser" | "onConnectionFailure"> &
     Partial<Pick<FtpMoveDirectories, "destination">>;
+
+export type FtpRunQueued<Result> = {
+    authUser: FtpSessionUser;
+    type: FtpOperationType;
+    items?: FtpQueuedItems;
+    execute: () => Promise<Result>;
+    recovering?: FtpOperationDetails;
+};
+
+export type FtpQueuedRequest = {
+    checkpoint?: Promise<FtpOperationCreated>;
+    active: boolean;
+    connectionLost: boolean;
+    started: boolean;
+    recovering: boolean;
+    prepared?: FtpOperationCreated;
+    mutation?: ReturnType<FtpOperationsFacade<unknown>["updateItemDestination"]>;
+    finished: Promise<void>;
+};
+
+export type FtpQueuedMoveParams = Omit<FtpMoveParams, "onEntry" | "onComplete">;
+
+export type FtpQueuedDestination = Pick<FtpOperationItemDestinationUpdate, "destination_path">;
+
+export type FtpFacadeDirectoryList = FtpDirectoryListParams & { foreground?: boolean };
+
+export type FtpQueuedEntries = Pick<FtpEntriesParams, "dir" | "entries"> & {
+    destination?: FtpMoveParams["destination"];
+};
+
+export type FtpQueuedItems = FtpOperationCreate<unknown>["items"];

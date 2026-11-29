@@ -99,7 +99,9 @@ const {
     ftpDeleteFailed,
     ftpThumbnailFailed,
     ftpThumbnailTooLarge,
-    ftpFileRequired
+    ftpFileRequired,
+    ftpPoolRestoreFailed,
+    ftpQueuePersistenceFailed
 } = API_ERROR;
 
 /**
@@ -344,17 +346,26 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    async makeDir({ dir, name, authUser }: FtpMakeDirParams) {
+    async makeDir({ dir, name, authUser, onApplying }: FtpMakeDirParams) {
         try {
+            let connectionLost = false;
             let remotePath = await this.getAvailableRemotePath({ dir, name, authUser });
             while (true) {
                 const collision = await this.dependencies.ftpConnectionManager.execute({
                     authUser,
                     pool: "interactive",
                     paths: [remotePath],
+                    onConnectionFailure: () => {
+                        connectionLost = true;
+                    },
                     callback: async ({ client }) => {
                         if (await client.exists(remotePath)) {
                             return true;
+                        }
+
+                        await onApplying?.(remotePath);
+                        if (connectionLost) {
+                            return false;
                         }
 
                         try {
@@ -379,7 +390,8 @@ export default class DefaultFtpService implements FtpService<
             throw DefaultFtpService.ftpError({
                 message: "Error al crear la carpeta",
                 apiError: ftpMkdirFailed,
-                cause: err
+                cause: err,
+                context: `User: ${authUser.id}\nDirectory: ${dir}\nName: ${name}`
             });
         }
     }
@@ -401,12 +413,14 @@ export default class DefaultFtpService implements FtpService<
         let releaseSources: Release | undefined;
         const releaseDestinations: Release[] = [];
         const createdRoots = new Map<string, FtpEntry["type"]>();
+        const startedItems = new Set<number>();
         const controller = new AbortController();
         const { signal } = controller;
         const onConnectionFailure = onFailure ? () => controller.abort() : undefined;
         try {
             releaseSources = await this.dependencies.ftpConnectionManager.lockTransfer({
                 authUser,
+                ...(onConnectionFailure && { onConnectionFailure }),
                 operationId,
                 paths: [],
                 sharedPaths: [
@@ -444,6 +458,7 @@ export default class DefaultFtpService implements FtpService<
                 while (true) {
                     const releaseDestination = await this.dependencies.ftpConnectionManager.lockTransfer({
                         authUser,
+                        ...(onConnectionFailure && { onConnectionFailure }),
                         operationId,
                         paths: [destinationPath],
                         sharedPaths: [],
@@ -485,6 +500,7 @@ export default class DefaultFtpService implements FtpService<
                                 }
 
                                 signal.throwIfAborted();
+                                startedItems.add(index);
                                 await DefaultFtpService.copyEntry({
                                     client,
                                     sourcePath,
@@ -591,7 +607,6 @@ export default class DefaultFtpService implements FtpService<
                         .filter(([, type]) => type === dirType)
                         .map(([remotePath]) => remotePath),
                     sharedPaths: DefaultFtpService.getParentPaths({ dir: destination }),
-                    // Copy releases the locks after the facade records the rollback outcome
                     release: () => {}
                 });
                 try {
@@ -627,7 +642,12 @@ export default class DefaultFtpService implements FtpService<
                     get connectionLost(): boolean {
                         return signal.aborted;
                     },
-                    cleanup
+                    cleanup,
+                    forStartedItems: async (callback) => {
+                        for (const index of startedItems) {
+                            await callback({ index });
+                        }
+                    }
                 });
                 throw error;
             }
@@ -708,6 +728,7 @@ export default class DefaultFtpService implements FtpService<
         try {
             releaseSources = await this.dependencies.ftpConnectionManager.lockTransfer({
                 authUser,
+                onConnectionFailure,
                 paths: sources,
                 sharedPaths,
                 treePaths: sources
@@ -749,6 +770,7 @@ export default class DefaultFtpService implements FtpService<
                 while (true) {
                     const releaseDestination = await this.dependencies.ftpConnectionManager.lockTransfer({
                         authUser,
+                        onConnectionFailure,
                         paths: [destinationPath],
                         sharedPaths: [],
                         treePaths: [destinationPath]
@@ -1065,8 +1087,9 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    async rename({ dir, entry, newName, authUser }: FtpRenameParams) {
+    async rename({ dir, entry, newName, authUser, onApplying }: FtpRenameParams) {
         try {
+            let connectionLost = false;
             const sourcePath = path.posix.join(dir, entry.name);
             let destinationPath = await this.getAvailableRemotePath({ dir, name: newName, authUser });
             while (
@@ -1075,7 +1098,17 @@ export default class DefaultFtpService implements FtpService<
                     pool: "interactive",
                     paths: [sourcePath, destinationPath],
                     treePaths: entry.type === dirType ? [sourcePath, destinationPath] : [],
-                    callback: ({ client }) => DefaultFtpService.renameAvailable({ client, sourcePath, destinationPath })
+                    onConnectionFailure: () => {
+                        connectionLost = true;
+                    },
+                    callback: async ({ client }) => {
+                        await onApplying?.(destinationPath);
+                        if (connectionLost) {
+                            return false;
+                        }
+
+                        return DefaultFtpService.renameAvailable({ client, sourcePath, destinationPath });
+                    }
                 })
             ) {
                 destinationPath = await this.getAvailableRemotePath({ dir, name: newName, authUser });
@@ -1083,7 +1116,12 @@ export default class DefaultFtpService implements FtpService<
 
             return { ...entry, name: path.posix.basename(destinationPath) };
         } catch (err) {
-            throw DefaultFtpService.ftpError({ message: "Error al renombrar", apiError: ftpRenameFailed, cause: err });
+            throw DefaultFtpService.ftpError({
+                message: "Error al renombrar",
+                apiError: ftpRenameFailed,
+                cause: err,
+                context: `User: ${authUser.id}\nDirectory: ${dir}\nSource name: ${entry.name}\nDestination name: ${newName}`
+            });
         }
     }
 
@@ -1325,7 +1363,6 @@ export default class DefaultFtpService implements FtpService<
                             }
                             DefaultFtpService.ensureUploadActive(session);
                             try {
-                                // The SFTP implementation supports "wx", but its published types omit it
                                 await client.put(Buffer.alloc(0), remotePath, {
                                     writeStreamOptions: { flags: "wx" }
                                 } as unknown as Parameters<SftpClient["put"]>[2]);
@@ -2536,17 +2573,25 @@ export default class DefaultFtpService implements FtpService<
         context,
         cancelled
     }: Pick<ApiErrorOptions, "message" | "apiError" | "cause"> & { context?: string; cancelled?: boolean }): ApiError {
+        const isApiError = cause instanceof ApiError;
+        if (isApiError && cause.code === ftpQueuePersistenceFailed) {
+            return cause;
+        }
+
+        const disconnected = isApiError && cause.code === ftpPoolRestoreFailed;
         const cancelledStream =
             cancelled && cause instanceof Error && "code" in cause && cause.code === "ERR_STREAM_PREMATURE_CLOSE";
-        const apiErrorCause = cause instanceof ApiError;
-        const disconnected = apiErrorCause && cause.code === API_ERROR.ftpPoolRestoreFailed;
-        if (!cancelledStream && (disconnected ? !cancelled : !apiErrorCause)) {
+        if (!cancelledStream && (!isApiError || (disconnected && !cancelled))) {
             DefaultFtpService.LOGGER.error({
                 event: LOG_EVENT.sftpOperationFailed,
                 message: "SFTP operation failed",
                 context: `Error code: ${apiError}${context ? `\n${context}` : ""}`,
                 error: cause
             });
+        }
+
+        if (disconnected && apiError !== ftpThumbnailFailed) {
+            return cause;
         }
 
         return new ApiError({ message, apiError, cause });

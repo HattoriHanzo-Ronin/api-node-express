@@ -1,4 +1,5 @@
 import type { ITask } from "pg-promise";
+import { FTP_OPERATION_STATUS } from "../../../../config/constants.js";
 import PostgresDbUtils from "../../../../utils/postgres-db-utils.js";
 import PostgresClient from "../../../../utils/connection/postgres/postgres-client.js";
 import { FTP_OPERATIONS_COLUMNS } from "./columns.js";
@@ -8,7 +9,8 @@ import type {
     FtpOperationInsert,
     FtpOperationStatusUpdate,
     FtpOperationStatusUpdateTransaction,
-    FtpOperationsFilter
+    FtpOperationsFilter,
+    FtpQueueLock
 } from "../../../../types/ftp-operations/ftp-operations-model.js";
 
 /**
@@ -43,8 +45,20 @@ export default class DefaultFtpOperationsModel {
     }
 
     static async insert({ clientTx, operation }: FtpOperationInsert<ITask<unknown>>): Promise<FtpOperationId> {
+        const { parent_id, user_id, type, queued } = operation;
+        if (queued) {
+            await DefaultFtpOperationsModel.lockQueue({ clientTx, userId: user_id });
+            return clientTx.one<FtpOperationId>(
+                `insert into ftp_operations (parent_id, user_id, type, status, queue_position)
+                 select $1, $2, $3, $4, coalesce(max(queue_position), 0) + 1
+                 from ftp_operations where user_id = $2 returning id`,
+                [parent_id, user_id, type, FTP_OPERATION_STATUS.queued]
+            );
+        }
+
         return clientTx.one<FtpOperationId>(
-            PostgresClient.helpers().insert(operation, FTP_OPERATIONS_COLUMNS.insert) + " returning id"
+            PostgresClient.helpers().insert({ parent_id, user_id, type }, FTP_OPERATIONS_COLUMNS.insert) +
+                " returning id"
         );
     }
 
@@ -53,6 +67,20 @@ export default class DefaultFtpOperationsModel {
         id,
         status
     }: FtpOperationStatusUpdateTransaction<ITask<unknown>>): Promise<FtpOperationId> {
+        if (status === FTP_OPERATION_STATUS.queued) {
+            const { user_id } = await clientTx.one<Pick<FtpOperation, "user_id">>(
+                "select user_id from ftp_operations where id = $1",
+                [id]
+            );
+            await DefaultFtpOperationsModel.lockQueue({ clientTx, userId: user_id });
+            return clientTx.one<FtpOperationId>(
+                `update ftp_operations set status = $2, queue_position = (
+                    select coalesce(max(queue_position), 0) + 1 from ftp_operations where user_id = $3
+                 ) where id = $1 returning id`,
+                [id, status, user_id]
+            );
+        }
+
         return clientTx.one<FtpOperationId>("update ftp_operations set status = $2 where id = $1 returning id", [
             id,
             status
@@ -64,5 +92,9 @@ export default class DefaultFtpOperationsModel {
             "update ftp_operations set status = $2 where id = $1 returning id",
             [id, status]
         );
+    }
+
+    private static async lockQueue({ clientTx, userId }: FtpQueueLock<ITask<unknown>>): Promise<void> {
+        await clientTx.one("select pg_advisory_xact_lock(hashtextextended($1, 0))", [userId]);
     }
 }

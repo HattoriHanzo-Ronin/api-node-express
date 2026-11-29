@@ -1,8 +1,10 @@
+import type { FtpQueuePersistenceParams } from "../../types/ftp-operations/ftp-operations-service.js";
 import type FtpOperationsFacade from "../ftp-operations-facade.js";
 import type { FtpOperationsFacadeDependencies } from "../../types/ftp-operations/default-ftp-operations-facade.js";
 import type {
     FtpOperationId,
     FtpOperationStatusUpdate,
+    FtpOperationStatusUpdateTransaction,
     FtpOperationsFilter
 } from "../../types/ftp-operations/ftp-operations-model.js";
 import type {
@@ -27,6 +29,10 @@ import { FTP_OPERATION_STATUS, FTP_OPERATION_TYPE } from "../../config/constants
 export default class DefaultFtpOperationsFacade<Transaction> implements FtpOperationsFacade<Transaction> {
     constructor(private readonly dependencies: FtpOperationsFacadeDependencies<Transaction>) {}
 
+    async persistQueued<Result>(params: FtpQueuePersistenceParams<Result>) {
+        return this.dependencies.ftpOperationsService.persistQueued(params);
+    }
+
     async getById({ id }: FtpOperationId) {
         const operation = await this.dependencies.ftpOperationsService.getById({ id });
         if (!operation) {
@@ -49,10 +55,14 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
         );
     }
 
-    async create({ clientTx, operation: { parent_id, user_id, type }, items }: FtpOperationCreate<Transaction>) {
+    async create({
+        clientTx,
+        operation: { parent_id, user_id, type, queued },
+        items
+    }: FtpOperationCreate<Transaction>) {
         const insertedOperation = await this.dependencies.ftpOperationsService.insert({
             clientTx,
-            operation: { parent_id: parent_id ?? null, user_id, type }
+            operation: { parent_id: parent_id ?? null, user_id, type, ...(queued && { queued }) }
         });
         if (!items) {
             return { id: insertedOperation.id, parent_id: parent_id ?? null, items: [] };
@@ -111,6 +121,10 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
         });
     }
 
+    async updateStatusInTransaction(params: FtpOperationStatusUpdateTransaction<Transaction>) {
+        return this.dependencies.ftpOperationsService.updateStatusInTransaction(params);
+    }
+
     async updateStatus({ id, status }: FtpOperationStatusUpdate) {
         return this.dependencies.ftpOperationsService.updateStatus({ id, status });
     }
@@ -119,7 +133,7 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
         return this.dependencies.ftpOperationItemsService.updateStatus({ id, status });
     }
 
-    async updateItemDestination({ id, destination_path }: FtpOperationItemDestinationUpdate) {
-        return this.dependencies.ftpOperationItemsService.updateDestination({ id, destination_path });
+    async updateItemDestination(params: FtpOperationItemDestinationUpdate) {
+        return this.dependencies.ftpOperationItemsService.updateDestination(params);
     }
 }

@@ -57,10 +57,11 @@ export default interface FtpOperationItemsModel<Transaction> {
     updateStatus(params: FtpOperationItemStatusUpdate): Promise<FtpOperationItemId | null>;
 
     /**
-     * Updates an item destination
+     * Updates an item destination and optionally its status
      *
      * @param params.id Item identifier
      * @param params.destination_path Destination path
+     * @param [params.status] Item status to save with the destination
      * @returns Updated item identifier or null
      */
     updateDestination(params: FtpOperationItemDestinationUpdate): Promise<FtpOperationItemId | null>;

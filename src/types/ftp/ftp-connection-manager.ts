@@ -40,6 +40,7 @@ export type FtpLockTransferParams = {
     sharedPaths: string[];
     treePaths: string[];
     sharedTreePaths?: string[];
+    onConnectionFailure?: () => void;
 };
 
 export type FtpLockReservationParams = Pick<FtpLockTransferParams, "authUser" | "paths" | "treePaths"> & {
