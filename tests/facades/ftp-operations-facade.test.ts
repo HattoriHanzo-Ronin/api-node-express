@@ -33,7 +33,7 @@ describe("FtpOperationsFacade", () => {
         expect(items.insertMany).not.toHaveBeenCalled();
     });
 
-    it("transfers the remaining items to a new MOVE and creates its COPY in one transaction", async () => {
+    it("transfers the remaining items to a child MOVE and creates its COPY in one transaction", async () => {
         const clientTx = {};
         const operations = {
             getById: vi.fn(),
@@ -56,7 +56,7 @@ describe("FtpOperationsFacade", () => {
             ftpOperationsMapper: DefaultFtpOperationsMapper
         });
         const result = await facade.splitMove({ clientTx, sourceId: "original", userId: "user", itemIds: ["a", "b"] });
-        expect(result.move.id).toBe("compound");
+        expect(result.move).toMatchObject({ id: "compound", parent_id: "original" });
         expect(result.copy.id).toBe("copy");
         expect(items.transfer).toHaveBeenCalledWith({
             clientTx,
@@ -64,11 +64,11 @@ describe("FtpOperationsFacade", () => {
             destinationId: "compound",
             itemIds: ["a", "b"]
         });
-        expect(operations.updateStatusInTransaction).toHaveBeenCalledWith({
+        expect(operations.insert).toHaveBeenNthCalledWith(1, {
             clientTx,
-            id: "original",
-            status: "COMPLETED"
+            operation: { parent_id: "original", user_id: "user", type: "MOVE" }
         });
+        expect(operations.updateStatusInTransaction).not.toHaveBeenCalled();
         expect(operations.insert).toHaveBeenLastCalledWith({
             clientTx,
             operation: { parent_id: "compound", user_id: "user", type: "COPY" }
@@ -76,7 +76,7 @@ describe("FtpOperationsFacade", () => {
         expect(items.insertMany).not.toHaveBeenCalled();
     });
 
-    it("does not complete the original MOVE if not all items were transferred", async () => {
+    it("does not create COPY if not all items were transferred", async () => {
         const clientTx = {};
         const operations = {
             getById: vi.fn(),
@@ -101,7 +101,7 @@ describe("FtpOperationsFacade", () => {
         await expect(
             facade.splitMove({ clientTx, sourceId: "original", userId: "user", itemIds: ["a", "b"] })
         ).rejects.toThrow();
-        expect(operations.updateStatusInTransaction).not.toHaveBeenCalled();
+        expect(operations.insert).toHaveBeenCalledOnce();
         expect(operations.insert).toHaveBeenCalledTimes(1);
     });
 

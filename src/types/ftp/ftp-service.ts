@@ -33,10 +33,10 @@ export type FtpEntriesParams = FtpDirectoryParams & { entries: FtpEntry[] };
 export type FtpMoveParams = FtpEntriesParams & {
     destination: string;
     onEntry: (entry: FtpEntry, newName: string) => Promise<void>;
-    onComplete?: () => Promise<void>;
+    onComplete?: (params: Pick<FtpDirectoryListParams, "onConnectionFailure">) => Promise<void>;
 };
 
-export type FtpMovePending = { id: string; entries: FtpEntry[] };
+export type FtpMovePending = { id: string; entries: FtpEntry[]; deferred?: number[] };
 
 export type FtpMoveRollbackItem = { sourcePath: string; destinationPath: string; type: FtpEntryType; copied: boolean };
 
@@ -44,9 +44,20 @@ export type FtpFinishMoveParams = FtpAuthParams & { id: string; rollback: boolea
 
 export type FtpCopyPlan = { sourcePath: string; destinationPath: string };
 
-export type FtpCopyRecoveryTarget = Pick<FtpCopyPlan, "destinationPath"> & { partial: boolean };
+export type FtpCopyRecoveryTarget = Pick<FtpCopyPlan, "destinationPath"> & {
+    partial: boolean;
+    resolveCollision?: boolean;
+};
 
 export type FtpCopyFailure = { error: unknown; connectionLost: boolean; cleanup: () => Promise<boolean> };
+
+export type FtpMoveExecutionParams = FtpMoveParams &
+    Pick<FtpCopyParams, "recoveryTargets" | "onStart" | "onApplied"> & {
+        operationId?: string;
+        onPrepared?: (params: { plans: FtpCopyPlan[] }) => Promise<string>;
+        onDeferred?: (params: { index: number }) => Promise<void>;
+        onFailure?: (params: { connectionLost: boolean; reservationId?: string }) => Promise<void>;
+    };
 
 export type FtpCopyParams = Omit<FtpMoveParams, "onEntry"> & {
     operationId?: string;
@@ -56,6 +67,20 @@ export type FtpCopyParams = Omit<FtpMoveParams, "onEntry"> & {
     onStart?: (params: { index: number; destinationPath: string }) => Promise<void>;
     onApplied?: (params: { index: number }) => Promise<void>;
     onFailure?: (params: FtpCopyFailure) => Promise<void>;
+};
+
+export type FtpRestoreMoveParams = FtpAuthParams & {
+    paths: (FtpCopyPlan & { partial?: boolean })[];
+    mode: "rename" | "delete";
+    operationId?: string;
+    onRestoring: (params: { index: number }) => Promise<void>;
+    onRestored: (params: { index: number }) => Promise<void>;
+    onConnectionFailure: () => void;
+};
+
+export type FtpMoveReservationParams = Pick<FtpRestoreMoveParams, "authUser" | "paths"> & {
+    id: string;
+    execute: () => Promise<void>;
 };
 
 export type FtpRenameParams = FtpDirectoryParams & { entry: FtpEntry; newName: string };

@@ -10,7 +10,9 @@ import type {
     FtpCopyParams,
     FtpMakeDirParams,
     FtpMediaParams,
-    FtpMoveParams,
+    FtpMoveExecutionParams,
+    FtpRestoreMoveParams,
+    FtpMoveReservationParams,
     FtpMovePending,
     FtpFinishMoveParams,
     FtpOwnerParams,
@@ -81,10 +83,17 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.destination Destination directory
      * @param params.authUser Authenticated user
      * @param params.onEntry Entry callback
-     * @param params.onComplete Completion callback
+     * @param [params.onComplete] Completion callback with the connection failure observer
+     * @param [params.recoveryTargets] Previously recorded destinations and whether a rename was in progress
+     * @param [params.operationId] Previously recorded move identifier
+     * @param [params.onPrepared] Records resolved paths and returns the move identifier before filesystem changes
+     * @param [params.onStart] Callback before a rename
+     * @param [params.onApplied] Callback after a confirmed rename
+     * @param [params.onDeferred] Callback for a confirmed cross-volume rename failure
+     * @param [params.onFailure] Failure and rollback callback
      * @returns Entries requiring a cross-volume move and their operation identifier
      */
-    move(params: FtpMoveParams): Promise<FtpMovePending | undefined>;
+    move(params: FtpMoveExecutionParams): Promise<FtpMovePending | undefined>;
 
     /**
      * Finishes a move and releases its reserved paths
@@ -97,6 +106,29 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
     finishMove(params: FtpFinishMoveParams): Promise<void>;
 
     /**
+     * Reserves both sides of a recovered move until its phases finish
+     *
+     * @param params.id Move identifier
+     * @param params.authUser Session owner
+     * @param params.paths Paths to reserve
+     * @param params.execute Work to execute while holding the reservation
+     */
+    withMoveReservation(params: FtpMoveReservationParams): Promise<void>;
+
+    /**
+     * Restores the paths of a persisted move
+     *
+     * @param params.authUser Session owner
+     * @param params.paths Recorded source and destination paths
+     * @param params.mode Phase that was active before rollback
+     * @param [params.operationId] Existing reservation identifier
+     * @param params.onRestoring Callback before restoring an item
+     * @param params.onRestored Callback after restoring an item
+     * @param params.onConnectionFailure Connection failure callback
+     */
+    restoreMove(params: FtpRestoreMoveParams): Promise<void>;
+
+    /**
      * Copies entries between directories
      *
      * @param params.dir Source directory
@@ -105,7 +137,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.authUser Authenticated user
      * @param [params.operationId] Identifier of the operation holding a reservation
      * @param [params.onEntry] Entry callback
-     * @param [params.onComplete] Completion callback
+     * @param [params.onComplete] Completion callback with the connection failure observer
      * @param [params.recoveryTargets] Exact destinations to resume in entry order
      * @param [params.onPrepared] Callback before the first destination is modified
      * @param [params.onStart] Callback before writing an entry

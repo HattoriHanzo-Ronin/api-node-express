@@ -74,7 +74,10 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
     }
 
     async splitMove({ clientTx, sourceId, userId, itemIds }: FtpMoveSplit<Transaction>) {
-        const move = await this.create({ clientTx, operation: { user_id: userId, type: FTP_OPERATION_TYPE.move } });
+        const move = await this.create({
+            clientTx,
+            operation: { parent_id: sourceId, user_id: userId, type: FTP_OPERATION_TYPE.move }
+        });
         const count = await this.dependencies.ftpOperationItemsService.transfer({
             clientTx,
             sourceId,
@@ -88,11 +91,6 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
                 apiError: API_ERROR.ftpMoveFailed
             }
         ]);
-        await this.dependencies.ftpOperationsService.updateStatusInTransaction({
-            clientTx,
-            id: sourceId,
-            status: FTP_OPERATION_STATUS.completed
-        });
         const copy = await this.create({
             clientTx,
             operation: { parent_id: move.id, user_id: userId, type: FTP_OPERATION_TYPE.copy }
