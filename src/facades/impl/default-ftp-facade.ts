@@ -47,7 +47,10 @@ import type {
     FtpMoveRollback,
     FtpNotificationParams,
     FtpThumbnailFetchParams,
+    FtpThumbnailJob,
+    FtpThumbnailJobParams,
     FtpThumbnailQueueParams,
+    FtpThumbnailRetryParams,
     FtpThumbnailSyncParams,
     FtpWatchDirectoryParams
 } from "../../types/ftp/default-ftp-facade.js";
@@ -85,7 +88,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 > {
     private static readonly LOGGER = Logger.getLogger(DefaultFtpFacade);
     private static readonly HASH_ALGORITHM = "sha256";
-    private readonly thumbnailJobs = new Map<string, Set<string>>();
+    private readonly thumbnailJobs = new Map<string, Map<string, FtpThumbnailJob>>();
     private readonly watchedDirectories = new Set<string>();
     private readonly activeUploads = new Map<string, string>();
     private readonly activeMoves = new Map<string, Promise<void>>();
@@ -196,7 +199,6 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     this.throwCopyFailure({ ...failure, ownerId: authUser.id });
                 },
                 onComplete: async ({ onConnectionFailure }) => {
-                    this.clearDirectoryCache(authUser.id, destination);
                     result = await this.listDirectory({
                         dir: destination,
                         authUser,
@@ -211,6 +213,10 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     }
                 }
             });
+            if (operation) {
+                this.retryDestinationThumbnails({ authUser, items: operation.items });
+            }
+
             DefaultFtpFacade.LOGGER.info({
                 event: sftpOperationCompleted,
                 message: "SFTP operation completed",
@@ -709,6 +715,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 
             if (compound?.status === FTP_OPERATION_STATUS.completed) {
                 await ftpOperationsFacade.updateStatus({ id, status: FTP_OPERATION_STATUS.completed });
+                this.retryDestinationThumbnails({ authUser, items: [...items, ...compound.items] });
                 return;
             }
 
@@ -743,6 +750,10 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         });
                     }
                 });
+                this.retryDestinationThumbnails({
+                    authUser,
+                    items: parent ? [...parent.items, ...move.items] : move.items
+                });
             } else {
                 const remaining = items.filter(({ status }) => status !== FTP_OPERATION_ITEM_STATUS.applied);
                 if (remaining.length) {
@@ -774,6 +785,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 } else {
                     await onComplete({});
                     await ftpOperationsFacade.updateStatus({ id, status: FTP_OPERATION_STATUS.completed });
+                    this.retryDestinationThumbnails({ authUser, items });
                 }
             }
 
@@ -806,7 +818,6 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         onConnectionFailure
     }: FtpMoveDirectoryRefresh): Promise<FtpMoveResponse> {
         this.clearDirectoryCache(authUser.id, dir);
-        this.clearDirectoryCache(authUser.id, destination);
         const [origin, target] = await Promise.all([
             this.listDirectory({ dir, authUser, onConnectionFailure }),
             this.listDirectory({ dir: destination, authUser, onConnectionFailure })
@@ -933,6 +944,10 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 }
             });
             if (!pending) {
+                if (current) {
+                    this.retryDestinationThumbnails({ authUser, items: current.items });
+                }
+
                 return;
             }
 
@@ -971,6 +986,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             });
             parent.items = allItems.filter((item) => !items.includes(item));
             await this.completeCompoundMove(compound);
+            this.retryDestinationThumbnails({ authUser, items: allItems });
         } catch (error) {
             if (error instanceof ApiError && error.code === API_ERROR.ftpMoveInterrupted) {
                 throw error;
@@ -1426,7 +1442,6 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         })),
                         ...this.trackCopy({ id, items: remaining, authUser, recovering: true }),
                         onComplete: async ({ onConnectionFailure }) => {
-                            this.clearDirectoryCache(authUser.id, destination);
                             const result = await this.listDirectory({
                                 dir: destination,
                                 authUser,
@@ -1441,6 +1456,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     id,
                     status: FTP_OPERATION_STATUS.completed
                 });
+                this.retryDestinationThumbnails({ authUser, items });
             }
 
             DefaultFtpFacade.LOGGER.info({
@@ -1497,11 +1513,13 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         const started = new Set<number>();
         return {
             onStart: async ({ index, destinationPath }) => {
-                const { id } = items[index];
+                const item = items[index];
+                const { id } = item;
                 await this.dependencies.ftpOperationsFacade.updateItemDestination({
                     id,
                     destination_path: destinationPath
                 });
+                item.destination_path = destinationPath;
                 await this.dependencies.ftpOperationsFacade.updateItemStatus({
                     id,
                     status: FTP_OPERATION_ITEM_STATUS.applying
@@ -1945,7 +1963,8 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     private clearDirectoryCache(ownerId: string, dir: string): void {
         this.dependencies.memoryCache.delete(ownerId, dir);
         this.dependencies.directoryCache.delete(ownerId, dir);
-        this.thumbnailJobs.delete(DefaultFtpFacade.getDirectoryKey(ownerId, dir));
+        const jobKey = DefaultFtpFacade.getDirectoryKey(ownerId, dir);
+        this.thumbnailJobs.delete(jobKey);
     }
 
     private notify({ authUser, dir, version }: FtpNotificationParams): void {
@@ -1955,6 +1974,65 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             data: { dir: relativeDir, version },
             ownerId: authUser.id
         });
+    }
+
+    /** Retries affected cache entries after their destination has finished writing */
+    private retryDestinationThumbnails({ authUser, items }: FtpThumbnailRetryParams): void {
+        const { id: ownerId } = authUser;
+        const { memoryCache } = this.dependencies;
+        const roots = items.flatMap(({ destination_path }) => {
+            return destination_path === null ? [] : [path.posix.normalize(destination_path)];
+        });
+        if (!roots.length) {
+            return;
+        }
+
+        for (const dir of memoryCache.keys(ownerId)) {
+            const directory = path.posix.normalize(dir);
+            if (
+                !roots.some((root) => {
+                    return (
+                        directory === path.posix.dirname(root) || directory === root || directory.startsWith(`${root}/`)
+                    );
+                })
+            ) {
+                continue;
+            }
+
+            const cached = memoryCache.get(ownerId, dir);
+            if (!cached) {
+                continue;
+            }
+
+            const jobKey = DefaultFtpFacade.getDirectoryKey(ownerId, dir);
+            const active = this.thumbnailJobs.get(jobKey);
+            const bufferMap = new Map(cached);
+            const pending: string[] = [];
+            for (const name of new Set([...bufferMap.keys(), ...(active?.keys() ?? [])])) {
+                const entryPath = path.posix.join(dir, name);
+                if (!roots.some((root) => entryPath === root || entryPath.startsWith(`${root}/`))) {
+                    continue;
+                }
+
+                const thumbnail = bufferMap.get(name);
+                if (thumbnail) {
+                    continue;
+                }
+
+                const job = active?.get(name);
+                if (job) {
+                    job.retryOnFailure = true;
+                } else if (thumbnail === null) {
+                    bufferMap.delete(name);
+                    pending.push(name);
+                }
+            }
+
+            if (pending.length) {
+                memoryCache.set(ownerId, dir, bufferMap);
+                this.queueThumbnails({ dir, names: pending, authUser });
+            }
+        }
     }
 
     private syncThumbnails({ dir, entries, authUser }: FtpThumbnailSyncParams): void {
@@ -1972,55 +2050,82 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         }
 
         const jobKey = DefaultFtpFacade.getDirectoryKey(authUser.id, dir);
-        const thumbnailJobs = this.thumbnailJobs.get(jobKey) ?? new Set();
+        const thumbnailJobs = this.thumbnailJobs.get(jobKey);
         const nameSet = new Set(names);
-        for (const name of thumbnailJobs) {
+        for (const name of thumbnailJobs?.keys() ?? []) {
             if (!nameSet.has(name)) {
-                thumbnailJobs.delete(name);
+                thumbnailJobs?.delete(name);
             }
         }
 
-        if (!thumbnailJobs.size) {
+        if (!thumbnailJobs?.size) {
             this.thumbnailJobs.delete(jobKey);
         }
 
-        this.queueThumbnails({ dir, names: missingNames, authUser, thumbnailJobs });
+        this.queueThumbnails({ dir, names: missingNames, authUser });
     }
 
-    private queueThumbnails({ dir, names, authUser, thumbnailJobs = new Set() }: FtpThumbnailQueueParams): void {
-        const pendingNames = names.filter((name) => !thumbnailJobs.has(name));
-        if (!pendingNames.length) {
-            return;
+    private queueThumbnails({ dir, names, authUser }: FtpThumbnailQueueParams): void {
+        const jobKey = DefaultFtpFacade.getDirectoryKey(authUser.id, dir);
+        const activeJobs = this.thumbnailJobs.get(jobKey) ?? new Map<string, FtpThumbnailJob>();
+        const jobs = new Map<string, FtpThumbnailJob>();
+        for (const name of names) {
+            if (activeJobs.has(name)) {
+                continue;
+            }
+
+            const job = { retryOnFailure: false };
+            jobs.set(name, job);
+            activeJobs.set(name, job);
         }
 
-        const jobKey = DefaultFtpFacade.getDirectoryKey(authUser.id, dir);
-        pendingNames.forEach((name) => thumbnailJobs.add(name));
-        this.thumbnailJobs.set(jobKey, thumbnailJobs);
-        void this.getThumbnails({ dir, names: pendingNames, authUser, jobKey });
+        if (jobs.size) {
+            this.thumbnailJobs.set(jobKey, activeJobs);
+            void this.getThumbnails({ dir, authUser, jobKey, jobs });
+        }
     }
 
-    private async getThumbnails({ dir, names, authUser, jobKey }: FtpThumbnailFetchParams): Promise<void> {
+    private takeThumbnailJob({ jobKey, name, job }: FtpThumbnailJobParams): boolean {
+        const activeJobs = this.thumbnailJobs.get(jobKey);
+        if (!activeJobs || activeJobs.get(name) !== job) {
+            return false;
+        }
+
+        activeJobs.delete(name);
+        if (!activeJobs.size) {
+            this.thumbnailJobs.delete(jobKey);
+        }
+
+        return true;
+    }
+
+    private async getThumbnails({ dir, authUser, jobKey, jobs }: FtpThumbnailFetchParams): Promise<void> {
+        const { memoryCache } = this.dependencies;
         try {
             await this.dependencies.ftpService.getThumbnails({
                 dir,
-                names,
+                names: [...jobs.keys()],
                 authUser,
                 callback: async ({ name, thumbnail }) => {
-                    const thumbnailJobs = this.thumbnailJobs.get(jobKey);
-                    if (!thumbnailJobs?.delete(name)) {
+                    const job = jobs.get(name);
+                    if (!job || !this.takeThumbnailJob({ jobKey, name, job })) {
                         return;
                     }
 
-                    const cachedBufferMap = this.dependencies.memoryCache.get(authUser.id, dir);
-                    if (cachedBufferMap) {
-                        const bufferMap = new Map(cachedBufferMap);
-                        bufferMap.set(name, thumbnail);
-                        this.dependencies.memoryCache.set(authUser.id, dir, bufferMap);
+                    const cached = memoryCache.get(authUser.id, dir);
+                    if (!cached) {
+                        return;
                     }
 
-                    if (!thumbnailJobs.size) {
-                        this.thumbnailJobs.delete(jobKey);
+                    const bufferMap = new Map(cached);
+                    if (job.retryOnFailure && thumbnail === null) {
+                        bufferMap.delete(name);
+                        memoryCache.set(authUser.id, dir, bufferMap);
+                        this.queueThumbnails({ dir, names: [name], authUser });
+                        return;
                     }
+
+                    memoryCache.set(authUser.id, dir, bufferMap.set(name, thumbnail));
                 }
             });
         } catch (error) {
@@ -2028,14 +2133,20 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 DefaultFtpFacade.LOGGER.error({
                     event: backgroundFailed,
                     message: "Thumbnail background task failed",
-                    context: `User: ${authUser.id}`,
+                    context: `User: ${authUser.id}\nDirectory: ${dir}`,
                     error
                 });
             }
-            const thumbnailJobs = this.thumbnailJobs.get(jobKey);
-            names.forEach((name) => thumbnailJobs?.delete(name));
-            if (!thumbnailJobs?.size) {
-                this.thumbnailJobs.delete(jobKey);
+
+            const retries: string[] = [];
+            for (const [name, job] of jobs) {
+                if (this.takeThumbnailJob({ jobKey, name, job }) && job.retryOnFailure) {
+                    retries.push(name);
+                }
+            }
+
+            if (retries.length && memoryCache.has(authUser.id, dir)) {
+                this.queueThumbnails({ dir, names: retries, authUser });
             }
         }
     }
@@ -2103,11 +2214,11 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         const bufferMap = this.dependencies.memoryCache.get(ownerId, sourceKey);
         const directory = this.dependencies.directoryCache.get(ownerId, sourceKey);
         const sourceJobKey = DefaultFtpFacade.getDirectoryKey(ownerId, sourceKey);
-        const names = [...(this.thumbnailJobs.get(sourceJobKey) ?? [])];
+        const names = [...(this.thumbnailJobs.get(sourceJobKey)?.keys() ?? [])];
         this.dependencies.memoryCache.delete(ownerId, sourceKey);
         this.dependencies.directoryCache.delete(ownerId, sourceKey);
         this.thumbnailJobs.delete(sourceJobKey);
-        if (bufferMap !== undefined) {
+        if (bufferMap !== undefined && !this.dependencies.memoryCache.has(ownerId, destinationKey)) {
             this.dependencies.memoryCache.set(ownerId, destinationKey, bufferMap);
         }
 

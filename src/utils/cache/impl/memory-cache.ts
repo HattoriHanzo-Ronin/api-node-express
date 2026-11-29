@@ -72,6 +72,10 @@ export default class MemoryCache implements Cache<MemoryCacheMap> {
         return value;
     }
 
+    keys(ownerId: string) {
+        return [...(this.cache.get(ownerId)?.values.keys() ?? [])];
+    }
+
     has(ownerId: string, key: string) {
         return this.cache.get(ownerId)?.values.has(key) === true;
     }

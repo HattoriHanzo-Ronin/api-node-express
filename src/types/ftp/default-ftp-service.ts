@@ -82,11 +82,20 @@ export type FtpSizeValidatorParams = { expectedSize: number };
 
 export type FtpTransferState = FtpUploadState | FtpDownloadState;
 
-export type FtpMediaState = { size: number; createReadStream: (params: { start: number; end: number }) => Readable };
+export type FtpMediaState = {
+    size: number;
+    signal: AbortSignal;
+    createReadStream: (params: { start: number; end: number }) => Readable;
+};
 
 export type FtpChunkCounter = Transform & { size: number };
 
-export type FtpThumbnailParams = { client: SftpClient; remotePath: string; size: number; id: string; batchId?: string };
+export type FtpThumbnailParams = Pick<FtpMediaState, "size" | "signal"> & {
+    client: SftpClient;
+    remotePath: string;
+    id: string;
+    batchId?: string;
+};
 
 export type FtpCopyEntryParams = {
     client: SftpClient;
