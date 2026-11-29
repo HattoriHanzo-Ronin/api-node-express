@@ -1,3 +1,4 @@
+import type { FtpQueuePersistenceParams } from "../types/ftp-operations/ftp-operations-service.js";
 import type {
     FtpOperation,
     FtpOperationId,
@@ -9,6 +10,16 @@ import type {
 
 export default interface FtpOperationsService<Transaction> {
     /**
+     * Persists an operation in the queue
+     *
+     * @param params.userId User identifier
+     * @param params.type Operation type
+     * @param params.persist Persistence callback
+     * @returns Persisted operation data
+     */
+    persistQueued<Result>(params: FtpQueuePersistenceParams<Result>): Promise<Result>;
+
+    /**
      * Returns an operation by its identifier
      *
      * @param params.id Operation identifier
@@ -19,10 +30,10 @@ export default interface FtpOperationsService<Transaction> {
     /**
      * Returns operations matching the filters
      *
-     * @param params.statuses Operation statuses
-     * @param params.parentId Parent operation identifier
-     * @param params.userId User identifier
-     * @param params.orderBy Order column
+     * @param [params.statuses] Operation statuses
+     * @param [params.parentId] Parent operation identifier
+     * @param [params.userId] User identifier
+     * @param [params.orderBy] Order column
      * @returns Matching operations
      */
     getAll(params: FtpOperationsFilter): Promise<FtpOperation[]>;
@@ -32,7 +43,7 @@ export default interface FtpOperationsService<Transaction> {
      *
      * @param params.clientTx Transaction
      * @param params.operation Operation data
-     * @returns Inserted operation
+     * @returns Inserted operation identifier
      */
     insert(params: FtpOperationInsert<Transaction>): Promise<FtpOperationId>;
 
@@ -41,7 +52,7 @@ export default interface FtpOperationsService<Transaction> {
      *
      * @param params.id Operation identifier
      * @param params.status Operation status
-     * @returns Updated operation or null
+     * @returns Updated operation identifier or null
      */
     updateStatus(params: FtpOperationStatusUpdate): Promise<FtpOperationId | null>;
 
@@ -51,7 +62,7 @@ export default interface FtpOperationsService<Transaction> {
      * @param params.clientTx Transaction
      * @param params.id Operation identifier
      * @param params.status Operation status
-     * @returns Updated operation
+     * @returns Updated operation identifier
      */
     updateStatusInTransaction(params: FtpOperationStatusUpdateTransaction<Transaction>): Promise<FtpOperationId>;
 }

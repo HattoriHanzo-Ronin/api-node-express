@@ -26,7 +26,9 @@ export type FtpThumbnailsParams<Thumbnail> = FtpDirectoryParams & {
 
 export type FtpMediaParams<Stream> = { id: string; range?: string; method: string; stream: Stream };
 
-export type FtpMakeDirParams = FtpDirectoryParams & { name: string };
+export type FtpMutationCheckpoint = { onApplying?: (destinationPath: string) => Promise<void> };
+
+export type FtpMakeDirParams = FtpDirectoryParams & FtpMutationCheckpoint & { name: string };
 
 export type FtpEntriesParams = FtpDirectoryParams & { entries: FtpEntry[] };
 
@@ -49,7 +51,12 @@ export type FtpCopyRecoveryTarget = Pick<FtpCopyPlan, "destinationPath"> & {
     resolveCollision?: boolean;
 };
 
-export type FtpCopyFailure = { error: unknown; connectionLost: boolean; cleanup: () => Promise<boolean> };
+export type FtpCopyFailure = {
+    error: unknown;
+    connectionLost: boolean;
+    cleanup: () => Promise<boolean>;
+    forStartedItems: (callback: (params: { index: number }) => Promise<void>) => Promise<void>;
+};
 
 export type FtpMoveExecutionParams = FtpMoveParams &
     Pick<FtpCopyParams, "recoveryTargets" | "onStart" | "onApplied"> & {
@@ -83,7 +90,7 @@ export type FtpMoveReservationParams = Pick<FtpRestoreMoveParams, "authUser" | "
     execute: () => Promise<void>;
 };
 
-export type FtpRenameParams = FtpDirectoryParams & { entry: FtpEntry; newName: string };
+export type FtpRenameParams = FtpDirectoryParams & FtpMutationCheckpoint & { entry: FtpEntry; newName: string };
 
 export type FtpTransferEntry = { path: string; type: FtpEntryType; size?: number };
 

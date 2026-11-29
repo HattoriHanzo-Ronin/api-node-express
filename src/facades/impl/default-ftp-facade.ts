@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { ServerResponse } from "node:http";
 import type { UploadedFile } from "../../types/middlewares/middlewares.js";
 import type { FtpDownloadStream } from "../../types/ftp/default-ftp-service.js";
@@ -11,8 +12,10 @@ import type {
     FtpDeleteParams,
     FtpCopyPlan,
     FtpEntry,
+    FtpEntriesParams,
     FtpMovePending,
-    FtpOwnerParams
+    FtpOwnerParams,
+    FtpUploadSession
 } from "../../types/ftp/ftp-service.js";
 import type {
     FtpFacadeCreateUploadParams,
@@ -36,13 +39,13 @@ import type {
     FtpCopyTrackingCallbacks,
     FtpCopyCleanupParams,
     FtpCopyTargetCleanup,
-    FtpCopyFailureContext,
     FtpCompoundMove,
     FtpMoveDirectoryRefresh,
     FtpMoveExecution,
     FtpMoveEntryLookup,
-    FtpMoveFailure,
+    FtpOperationFailure,
     FtpTrackedItemStatusUpdate,
+    FtpTrackedOperationItems,
     FtpMoveItemTracking,
     FtpMoveRollback,
     FtpNotificationParams,
@@ -52,7 +55,14 @@ import type {
     FtpThumbnailQueueParams,
     FtpThumbnailRetryParams,
     FtpThumbnailSyncParams,
-    FtpWatchDirectoryParams
+    FtpWatchDirectoryParams,
+    FtpRunQueued,
+    FtpQueuedRequest,
+    FtpQueuedMoveParams,
+    FtpQueuedDestination,
+    FtpQueuedEntries,
+    FtpQueuedItems,
+    FtpFacadeDirectoryList
 } from "../../types/ftp/default-ftp-facade.js";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -66,11 +76,14 @@ import {
 import { API_ERROR } from "../../config/errors.js";
 import { LOG_EVENT } from "../../config/log-events.js";
 import ApiError from "../../utils/error/api-error.js";
+import SftpErrors from "../../utils/error/sftp-errors.js";
 import Logger from "../../utils/logger/logger.js";
 import { PATH_SCHEMA } from "../../schemas/common/dir-schema.js";
 import { ENV } from "../../config/environment.js";
+import FTP_QUEUE_CONTEXT from "../../utils/connection/ftp/manager/ftp-queue-context.js";
 
 const { sftpOperationCompleted, backgroundFailed } = LOG_EVENT;
+const { ftpQueuePersistenceFailed } = API_ERROR;
 
 const { dir: directoryType } = FILE_TYPE;
 const { ftpDirectoryCheckTimeout } = ENV;
@@ -88,6 +101,13 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 > {
     private static readonly LOGGER = Logger.getLogger(DefaultFtpFacade);
     private static readonly HASH_ALGORITHM = "sha256";
+    private static readonly INTERRUPTED_OPERATIONS = new Set<string>([
+        API_ERROR.ftpCopyInterrupted,
+        API_ERROR.ftpMoveInterrupted,
+        API_ERROR.ftpDeleteInterrupted,
+        API_ERROR.ftpMkdirInterrupted,
+        API_ERROR.ftpRenameInterrupted
+    ]);
     private readonly thumbnailJobs = new Map<string, Map<string, FtpThumbnailJob>>();
     private readonly watchedDirectories = new Set<string>();
     private readonly activeUploads = new Map<string, string>();
@@ -101,11 +121,15 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     private readonly uploadRollbacks = new Map<string, Promise<void>>();
     private readonly uploadRecoveries = new Map<string, Promise<void>>();
     private readonly completingUploads = new Set<string>();
+    private readonly queuedRequest = new AsyncLocalStorage<FtpQueuedRequest>();
+    private readonly activeQueued = new Map<string, FtpQueuedRequest>();
+    private readonly queueRecoveries = new Map<string, Promise<void>>();
+    private readonly queueWrites = new Map<string, Promise<void>>();
 
     constructor(private readonly dependencies: FtpFacadeDependencies<Transaction>) {}
 
     async dir({ dir, authUser, thumbnail }: FtpFacadeDirectoryParams) {
-        return this.listDirectory({ dir, authUser, thumbnail });
+        return this.listDirectory({ dir, authUser, thumbnail, foreground: true });
     }
 
     async streamMedia({ id, range, method, stream }: FtpMediaParams<ServerResponse>) {
@@ -115,7 +139,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     async getThumbnail({ dir, name, authUser }: FtpThumbnailParams) {
         let bufferMap = this.dependencies.memoryCache.get(authUser.id, dir);
         if (!bufferMap) {
-            await this.dir({ dir, authUser, thumbnail: true });
+            await this.listDirectory({ dir, authUser, thumbnail: true });
             bufferMap = this.dependencies.memoryCache.get(authUser.id, dir);
         }
 
@@ -133,13 +157,37 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     }
 
     async makeDir({ dir, name, authUser }: FtpFacadeMakeDirParams) {
-        await this.dependencies.ftpService.makeDir({ dir, name, authUser });
-        const result = await this.dir({ dir, authUser });
-        this.notify({ authUser, dir, version: result.hash });
-        return result;
+        await this.runQueued({
+            authUser,
+            type: FTP_OPERATION_TYPE.mkdir,
+            items: [{ source_path: null, destination_path: path.posix.join(dir, name) }],
+            execute: () => {
+                return this.dependencies.ftpService.makeDir({
+                    dir,
+                    name,
+                    authUser,
+                    onApplying: (destinationPath) => this.checkpointMutation({ destination_path: destinationPath })
+                });
+            }
+        });
+        return this.refreshDirectory({ dir, authUser });
     }
 
     async copy({ dir, entries, destination, authUser }: FtpFacadeMoveParams) {
+        return this.runQueued({
+            authUser,
+            type: FTP_OPERATION_TYPE.copy,
+            items: DefaultFtpFacade.queueEntries({ dir, entries, destination }),
+            execute: () => this.copyFromDirectory({ dir, entries, destination, authUser })
+        });
+    }
+
+    private async copyFromDirectory({
+        dir,
+        entries,
+        destination,
+        authUser
+    }: FtpQueuedMoveParams): Promise<FtpDirectoryResponse> {
         const started = performance.now();
         const finished = Promise.withResolvers<void>();
         let activeId: string | undefined;
@@ -166,7 +214,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     });
                     const requested: FtpOperationCreate<Transaction>["items"] = [toItem(first!), ...rest.map(toItem)];
                     operation = await this.dependencies.tx(async (clientTx) => {
-                        const created = await this.dependencies.ftpOperationsFacade.create({
+                        const created = await this.startOperation({
                             clientTx,
                             operation: { user_id: authUser.id, type: FTP_OPERATION_TYPE.copy },
                             items: requested
@@ -189,14 +237,24 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         return created;
                     });
                 },
-                onStart: async (entry) => tracking?.onStart(entry),
+                onStart: async (entry) => {
+                    await this.activateOperation();
+                    await tracking?.onStart(entry);
+                },
                 onApplied: async (entry) => tracking?.onApplied(entry),
                 onFailure: async (failure) => {
                     if (operation && tracking) {
-                        await tracking.onFailure(failure);
+                        return tracking.onFailure(failure);
                     }
 
-                    this.throwCopyFailure({ ...failure, ownerId: authUser.id });
+                    const queued = failure.connectionLost ? await this.getQueuedOperation() : undefined;
+                    throw DefaultFtpFacade.operationError({
+                        operation: "copy",
+                        error: failure.error,
+                        connectionLost: failure.connectionLost,
+                        ownerId: authUser.id,
+                        id: queued?.id
+                    });
                 },
                 onComplete: async ({ onConnectionFailure }) => {
                     result = await this.listDirectory({
@@ -217,11 +275,14 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 this.retryDestinationThumbnails({ authUser, items: operation.items });
             }
 
-            DefaultFtpFacade.LOGGER.info({
-                event: sftpOperationCompleted,
-                message: "SFTP operation completed",
-                context: `User: ${authUser.id}\nOperation: copy${activeId ? `\nOperation ID: ${activeId}` : ""}\nDuration: ${performance.now() - started} ms`
-            });
+            if (!this.queuedRequest.getStore()?.recovering) {
+                DefaultFtpFacade.LOGGER.info({
+                    event: sftpOperationCompleted,
+                    message: "SFTP operation completed",
+                    context: `User: ${authUser.id}\nOperation: copy${activeId ? `\nOperation ID: ${activeId}` : ""}\nDuration: ${performance.now() - started} ms`
+                });
+            }
+
             return result;
         } catch (error) {
             this.clearDirectoryCache(authUser.id, destination);
@@ -236,6 +297,20 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     }
 
     async move({ dir, entries, destination, authUser }: FtpFacadeMoveParams) {
+        return this.runQueued({
+            authUser,
+            type: FTP_OPERATION_TYPE.move,
+            items: DefaultFtpFacade.queueEntries({ dir, entries, destination }),
+            execute: () => this.moveFromDirectory({ dir, entries, destination, authUser })
+        });
+    }
+
+    private async moveFromDirectory({
+        dir,
+        entries,
+        destination,
+        authUser
+    }: FtpQueuedMoveParams): Promise<FtpMoveResponse> {
         const started = performance.now();
         let result!: FtpMoveResponse;
         const movedDirectories: { source: string; destination: string }[] = [];
@@ -257,11 +332,14 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     result = await this.refreshMoveDirectories({ dir, destination, authUser, onConnectionFailure });
                 }
             });
-            DefaultFtpFacade.LOGGER.info({
-                event: sftpOperationCompleted,
-                message: "SFTP operation completed",
-                context: `User: ${authUser.id}\nOperation: move\nDuration: ${performance.now() - started} ms`
-            });
+            if (!this.queuedRequest.getStore()?.recovering) {
+                DefaultFtpFacade.LOGGER.info({
+                    event: sftpOperationCompleted,
+                    message: "SFTP operation completed",
+                    context: `User: ${authUser.id}\nOperation: move\nDuration: ${performance.now() - started} ms`
+                });
+            }
+
             return result;
         } catch (error) {
             this.clearDirectoryCache(authUser.id, dir);
@@ -276,7 +354,20 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     }
 
     async rename({ dir, entry, newName, authUser }: FtpFacadeRenameParams) {
-        const renamedEntry = await this.dependencies.ftpService.rename({ dir, entry, newName, authUser });
+        const renamedEntry = await this.runQueued({
+            authUser,
+            type: FTP_OPERATION_TYPE.rename,
+            items: [{ source_path: path.posix.join(dir, entry.name), destination_path: path.posix.join(dir, newName) }],
+            execute: () => {
+                return this.dependencies.ftpService.rename({
+                    dir,
+                    entry,
+                    newName,
+                    authUser,
+                    onApplying: (destinationPath) => this.checkpointMutation({ destination_path: destinationPath })
+                });
+            }
+        });
         if (entry.type === directoryType) {
             await this.moveCachedDirectory(
                 authUser.id,
@@ -285,12 +376,21 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             );
         }
 
-        const result = await this.dir({ dir, authUser });
-        this.notify({ authUser, dir, version: result.hash });
-        return result;
+        return this.refreshDirectory({ dir, authUser });
     }
 
     async createUpload({ dir, entries, authUser }: FtpFacadeCreateUploadParams) {
+        const [first, ...rest] = new Set(entries.map(({ path: entryPath }) => entryPath.split("/")[0]));
+        const toItem = (name: string) => ({ source_path: null, destination_path: path.posix.join(dir, name) });
+        return this.runQueued({
+            authUser,
+            type: FTP_OPERATION_TYPE.upload,
+            items: first ? [toItem(first), ...rest.map(toItem)] : undefined,
+            execute: () => this.prepareUpload({ dir, entries, authUser })
+        });
+    }
+
+    private async prepareUpload({ dir, entries, authUser }: FtpFacadeCreateUploadParams): Promise<FtpUploadSession> {
         let uploadId: string | undefined;
         try {
             const upload = await this.dependencies.ftpService.createUpload({
@@ -316,7 +416,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         destination_path: path.posix.join(dir, name)
                     });
                     const operation = await this.dependencies.tx((clientTx) => {
-                        return this.dependencies.ftpOperationsFacade.create({
+                        return this.startOperation({
                             clientTx,
                             operation: { user_id: authUser.id, type: FTP_OPERATION_TYPE.upload },
                             items: [toItem(first!), ...rest.map(toItem)]
@@ -473,34 +573,23 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     }
 
     async delete({ dir, entries, authUser }: FtpFacadeEntriesParams) {
-        const started = performance.now();
-        const [first, ...rest] = entries;
-        ApiError.handle([
-            { condition: !first, message: "No hay elementos para borrar", apiError: API_ERROR.ftpDeleteFailed }
-        ]);
-        const toItem = ({ name }: FtpEntry) => ({ source_path: path.posix.join(dir, name), destination_path: null });
-        let createdId: string | undefined;
-        const finished = Promise.withResolvers<void>();
-        let operation;
-        try {
-            operation = await this.dependencies.tx(async (clientTx) => {
-                const created = await this.dependencies.ftpOperationsFacade.create({
-                    clientTx,
-                    operation: { user_id: authUser.id, type: FTP_OPERATION_TYPE.delete },
-                    items: [toItem(first!), ...rest.map(toItem)]
-                });
-                createdId = created.id;
-                this.activeDeletes.set(created.id, finished.promise);
-                return created;
-            });
-        } catch (error) {
-            if (createdId) {
-                this.activeDeletes.delete(createdId);
-            }
+        return this.runQueued({
+            authUser,
+            type: FTP_OPERATION_TYPE.delete,
+            items: DefaultFtpFacade.queueEntries({ dir, entries }),
+            execute: () => this.deleteFromDirectory({ dir, entries, authUser })
+        });
+    }
 
-            finished.resolve();
-            throw error;
-        }
+    private async deleteFromDirectory({ dir, entries, authUser }: FtpEntriesParams): Promise<FtpDirectoryResponse> {
+        const started = performance.now();
+        const items = DefaultFtpFacade.queueEntries({ dir, entries });
+        ApiError.handle([
+            { condition: !items, message: "No hay elementos para borrar", apiError: API_ERROR.ftpDeleteFailed }
+        ]);
+        const finished = Promise.withResolvers<void>();
+        let operation: FtpOperationCreated | undefined;
+        let callbacks: ReturnType<DefaultFtpFacade<Transaction>["deleteItemCallbacks"]> | undefined;
 
         let connectionLost = false;
         let deleted = false;
@@ -515,23 +604,46 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         connectionLost = true;
                     }
                 },
-                ...this.deleteItemCallbacks({ dir, authUser, items: operation.items }),
+                onStart: async (entry) => {
+                    if (!callbacks) {
+                        operation = await this.dependencies.tx(async (clientTx) => {
+                            const created = await this.startOperation({
+                                clientTx,
+                                operation: { user_id: authUser.id, type: FTP_OPERATION_TYPE.delete },
+                                items
+                            });
+                            this.activeDeletes.set(created.id, finished.promise);
+                            return created;
+                        });
+                        callbacks = this.deleteItemCallbacks({ dir, authUser, items: operation.items });
+                    }
+
+                    await callbacks.onStart(entry);
+                },
+                onEntry: async (entry) => callbacks?.onEntry(entry),
+                onApplied: async (entry) => callbacks?.onApplied(entry),
                 onComplete: async () => {
                     deleted = true;
-                    await this.dependencies.ftpOperationsFacade.updateStatus({
-                        id: operation.id,
-                        status: FTP_OPERATION_STATUS.completed
-                    });
+                    if (operation) {
+                        await this.dependencies.ftpOperationsFacade.updateStatus({
+                            id: operation.id,
+                            status: FTP_OPERATION_STATUS.completed
+                        });
+                    }
+
                     this.clearDirectoryCache(authUser.id, dir);
-                    result = await this.dir({ dir, authUser });
+                    result = await this.listDirectory({ dir, authUser });
                     this.notify({ authUser, dir, version: result.hash });
                 }
             });
-            DefaultFtpFacade.LOGGER.info({
-                event: sftpOperationCompleted,
-                message: "SFTP operation completed",
-                context: `User: ${authUser.id}\nOperation: delete\nOperation ID: ${operation.id}\nDuration: ${performance.now() - started} ms`
-            });
+            if (!this.queuedRequest.getStore()?.recovering) {
+                DefaultFtpFacade.LOGGER.info({
+                    event: sftpOperationCompleted,
+                    message: "SFTP operation completed",
+                    context: `User: ${authUser.id}\nOperation: delete\nOperation ID: ${operation?.id}\nDuration: ${performance.now() - started} ms`
+                });
+            }
+
             return result;
         } catch (error) {
             this.clearDirectoryCache(authUser.id, dir);
@@ -540,23 +652,29 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             }
 
             if (connectionLost) {
+                const id = operation?.id ?? (await this.getQueuedOperation())?.id;
                 DefaultFtpFacade.LOGGER.error({
                     event: LOG_EVENT.sftpOperationFailed,
                     message: "SFTP delete connection closed",
-                    context: `User: ${authUser.id}\nOperation: ${operation.id}`,
+                    context: `User: ${authUser.id}${id ? `\nOperation: ${id}` : ""}`,
                     error
                 });
-                throw new ApiError({
-                    message: "Servidor desconectado",
-                    apiError: API_ERROR.ftpDeleteInterrupted,
+                throw SftpErrors.disconnected({
+                    interruptionCode: id ? API_ERROR.ftpDeleteInterrupted : undefined,
                     cause: error
                 });
             }
 
-            await this.recordDeleteFailure({ id: operation.id, ownerId: authUser.id });
+            if (operation) {
+                await this.recordDeleteFailure({ id: operation.id, ownerId: authUser.id });
+            }
+
             throw error;
         } finally {
-            this.activeDeletes.delete(operation.id);
+            if (operation) {
+                this.activeDeletes.delete(operation.id);
+            }
+
             finished.resolve();
         }
     }
@@ -631,6 +749,397 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 this.moveRecoveries.delete(ownerId);
             }
         }
+    }
+
+    /**
+     * Resumes queued operations after the user's pools become available
+     *
+     * @param params.ownerId User identifier
+     */
+    async recoverQueued({ ownerId }: FtpOwnerParams): Promise<void> {
+        const previous = this.queueRecoveries.get(ownerId) ?? Promise.resolve();
+        const recovery = previous.then(() => this.resumeQueue({ ownerId }));
+        this.queueRecoveries.set(ownerId, recovery);
+        try {
+            await recovery;
+        } finally {
+            if (this.queueRecoveries.get(ownerId) === recovery) {
+                this.queueRecoveries.delete(ownerId);
+            }
+        }
+    }
+
+    private static queueEntries({ dir, entries: [first, ...rest], destination }: FtpQueuedEntries): FtpQueuedItems {
+        if (!first) {
+            return undefined;
+        }
+
+        const toItem = ({ name }: FtpEntry) => {
+            return {
+                source_path: path.posix.join(dir, name),
+                destination_path: destination === undefined ? null : path.posix.join(destination, name)
+            };
+        };
+        return [toItem(first), ...rest.map(toItem)];
+    }
+
+    private async runQueued<Result>({
+        authUser,
+        type,
+        items,
+        execute,
+        recovering
+    }: FtpRunQueued<Result>): Promise<Result> {
+        const { ftpOperationsFacade, tx } = this.dependencies;
+        const finished = Promise.withResolvers<void>();
+        const request: FtpQueuedRequest = {
+            active: true,
+            connectionLost: false,
+            started: false,
+            recovering: Boolean(recovering),
+            finished: finished.promise,
+            checkpoint: recovering ? Promise.resolve(recovering) : undefined
+        };
+        let id = recovering?.id;
+        if (id) {
+            this.activeQueued.set(id, request);
+        }
+
+        const onWait = () => {
+            if (!request.active || request.started) {
+                return undefined;
+            }
+
+            if (request.checkpoint) {
+                return request.checkpoint.then(() => {});
+            }
+
+            const previous = this.queueWrites.get(authUser.id) ?? Promise.resolve();
+            const persist = () => {
+                return tx(async (clientTx) => {
+                    const prepared = request.prepared;
+                    if (prepared) {
+                        id = prepared.id;
+                        this.activeQueued.set(id, request);
+                        await ftpOperationsFacade.updateStatusInTransaction({
+                            clientTx,
+                            id,
+                            status: FTP_OPERATION_STATUS.queued
+                        });
+                        return prepared;
+                    }
+
+                    const queued = await ftpOperationsFacade.create({
+                        clientTx,
+                        operation: { user_id: authUser.id, type, queued: true },
+                        items
+                    });
+                    id = queued.id;
+                    this.activeQueued.set(id, request);
+                    if (type !== FTP_OPERATION_TYPE.upload) {
+                        return queued;
+                    }
+
+                    const byDestination = new Map(queued.items.map((item) => [item.destination_path, item]));
+                    const ordered = (items ?? []).map(({ destination_path }) => {
+                        const item = byDestination.get(destination_path);
+                        ApiError.handle([
+                            {
+                                condition: !item,
+                                message: "No se encontró el elemento de la subida en cola",
+                                apiError: API_ERROR.ftpUploadFailed
+                            }
+                        ]);
+                        return item!;
+                    });
+                    return { ...queued, items: ordered };
+                });
+            };
+            const checkpoint = previous.then(() => {
+                return ftpOperationsFacade.persistQueued({ userId: authUser.id, type, persist });
+            });
+            request.checkpoint = checkpoint;
+            const settled = checkpoint.then(
+                () => {},
+                () => {}
+            );
+            this.queueWrites.set(authUser.id, settled);
+            void settled.then(() => {
+                if (this.queueWrites.get(authUser.id) === settled) {
+                    this.queueWrites.delete(authUser.id);
+                }
+            });
+            return checkpoint.then(() => {});
+        };
+        let executed = false;
+        try {
+            const result = await FTP_QUEUE_CONTEXT.run(
+                {
+                    onWait,
+                    onDisconnect: () => {
+                        request.connectionLost = true;
+                    }
+                },
+                () => this.queuedRequest.run(request, execute)
+            );
+            executed = true;
+            if (id && !request.prepared) {
+                if (request.mutation || recovering?.items[0]?.status === FTP_OPERATION_ITEM_STATUS.applying) {
+                    const operation = await request.checkpoint;
+                    const [item] = operation?.items ?? [];
+                    if (item) {
+                        await ftpOperationsFacade.updateItemStatus({
+                            id: item.id,
+                            status: FTP_OPERATION_ITEM_STATUS.applied
+                        });
+                    }
+                }
+
+                await ftpOperationsFacade.updateStatus({ id, status: FTP_OPERATION_STATUS.completed });
+            }
+
+            return result;
+        } catch (error) {
+            const queued = await request.checkpoint?.catch(() => undefined);
+            await request.mutation?.catch(() => {});
+            if (queued && !executed && !request.prepared && !request.connectionLost) {
+                await ftpOperationsFacade.updateStatus({ id: queued.id, status: FTP_OPERATION_STATUS.failed });
+            }
+
+            if (
+                queued &&
+                request.connectionLost &&
+                (type === FTP_OPERATION_TYPE.mkdir || type === FTP_OPERATION_TYPE.rename)
+            ) {
+                throw SftpErrors.disconnected({
+                    interruptionCode:
+                        type === FTP_OPERATION_TYPE.mkdir
+                            ? API_ERROR.ftpMkdirInterrupted
+                            : API_ERROR.ftpRenameInterrupted,
+                    cause: error
+                });
+            }
+
+            throw error;
+        } finally {
+            request.active = false;
+            finished.resolve();
+            if (id) {
+                this.activeQueued.delete(id);
+            }
+        }
+    }
+
+    private async getQueuedOperation(): Promise<FtpOperationCreated | undefined> {
+        return this.queuedRequest.getStore()?.checkpoint?.catch(() => undefined);
+    }
+
+    private async startOperation(params: FtpOperationCreate<Transaction>): Promise<FtpOperationCreated> {
+        const { ftpOperationsFacade } = this.dependencies;
+        const request = this.queuedRequest.getStore();
+        if (!request) {
+            return ftpOperationsFacade.create(params);
+        }
+
+        const queued = await request.checkpoint;
+        const items = params.items ?? [];
+        if (!queued) {
+            request.prepared = await ftpOperationsFacade.create(params);
+            request.started =
+                params.operation.type !== FTP_OPERATION_TYPE.copy && params.operation.type !== FTP_OPERATION_TYPE.move;
+            return request.prepared;
+        }
+
+        const bySource = new Map(queued.items.map((item) => [item.source_path, item]));
+        const ordered = await Promise.all(
+            items.map(async ({ source_path, destination_path }, index) => {
+                const item = source_path === null ? queued.items[index] : bySource.get(source_path);
+                ApiError.handle([
+                    {
+                        condition: !item,
+                        message: "No se encontró el elemento de la operación en cola",
+                        apiError: API_ERROR.internalError
+                    }
+                ]);
+                if (item!.destination_path !== destination_path && destination_path !== null) {
+                    await ftpOperationsFacade.updateItemDestination({ id: item!.id, destination_path });
+                }
+
+                return { ...item!, destination_path };
+            })
+        );
+        if (params.operation.type !== FTP_OPERATION_TYPE.copy && params.operation.type !== FTP_OPERATION_TYPE.move) {
+            await ftpOperationsFacade.updateStatusInTransaction({
+                clientTx: params.clientTx,
+                id: queued.id,
+                status: FTP_OPERATION_STATUS.pending
+            });
+            request.started = true;
+        }
+
+        request.prepared = { ...queued, items: ordered };
+        return request.prepared;
+    }
+
+    private async activateOperation(): Promise<void> {
+        const request = this.queuedRequest.getStore();
+        if (!request || request.started) {
+            return;
+        }
+
+        const queued = await request.checkpoint;
+        if (queued) {
+            await this.dependencies.ftpOperationsFacade.updateStatus({
+                id: queued.id,
+                status: FTP_OPERATION_STATUS.pending
+            });
+        }
+
+        request.started = true;
+    }
+
+    private async checkpointMutation({ destination_path }: FtpQueuedDestination): Promise<void> {
+        const request = this.queuedRequest.getStore();
+        const queued = await request?.checkpoint;
+        const item = queued?.items[0];
+        if (request && item) {
+            request.mutation = this.dependencies.ftpOperationsFacade.updateItemDestination({
+                id: item.id,
+                destination_path,
+                status: FTP_OPERATION_ITEM_STATUS.applying
+            });
+            await request.mutation;
+        }
+    }
+
+    private async resumeQueue({ ownerId }: FtpOwnerParams): Promise<void> {
+        const { ftpOperationsFacade } = this.dependencies;
+        const queued = await ftpOperationsFacade.getAll({
+            userId: ownerId,
+            statuses: [FTP_OPERATION_STATUS.queued],
+            orderBy: "queue_position"
+        });
+        for (const { id } of queued) {
+            const active = this.activeQueued.get(id);
+            if (active) {
+                if (!active.connectionLost) {
+                    continue;
+                }
+
+                await active.finished;
+            }
+
+            const operation = await ftpOperationsFacade.getById({ id });
+            if (operation?.status !== FTP_OPERATION_STATUS.queued || this.activeQueued.has(id)) {
+                continue;
+            }
+
+            const { type } = operation;
+            if (type === FTP_OPERATION_TYPE.upload || type === FTP_OPERATION_TYPE.list) {
+                await ftpOperationsFacade.updateStatus({ id, status: FTP_OPERATION_STATUS.failed });
+                continue;
+            }
+
+            const started = performance.now();
+            try {
+                const authUser = { id: ownerId };
+                const changedDirectory = await this.runQueued({
+                    authUser,
+                    type,
+                    recovering: operation,
+                    execute: () => this.replayQueued({ operation, authUser })
+                });
+                DefaultFtpFacade.LOGGER.info({
+                    event: LOG_EVENT.sftpRecoveryCompleted,
+                    message: "Queued SFTP operation recovered",
+                    context: `User: ${ownerId}\nOperation: ${id}\nType: ${type}\nDuration: ${performance.now() - started} ms`
+                });
+                if (changedDirectory !== null) {
+                    await this.refreshDirectory({ dir: changedDirectory, authUser });
+                }
+            } catch (error) {
+                const interrupted =
+                    error instanceof ApiError && DefaultFtpFacade.INTERRUPTED_OPERATIONS.has(error.code);
+                if (!(error instanceof ApiError)) {
+                    DefaultFtpFacade.LOGGER.error({
+                        event: backgroundFailed,
+                        message: "Queued SFTP operation recovery failed",
+                        context: `User: ${ownerId}\nOperation: ${id}\nType: ${type}`,
+                        error
+                    });
+                }
+
+                const current = await ftpOperationsFacade.getById({ id });
+                if (interrupted || current?.status === FTP_OPERATION_STATUS.queued) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private async replayQueued({
+        operation: { type, items },
+        authUser
+    }: FtpRecoverOperationParams): Promise<string | null> {
+        const { ftpService, ftpMapper } = this.dependencies;
+        const [first] = items;
+        ApiError.handle([
+            {
+                condition: !first,
+                message: "La operación en cola no contiene elementos",
+                apiError: API_ERROR.internalError
+            }
+        ]);
+        if (type === FTP_OPERATION_TYPE.mkdir || type === FTP_OPERATION_TYPE.rename) {
+            const destination = PATH_SCHEMA.parse(first.destination_path);
+            const dir = path.posix.dirname(destination);
+            const name = path.posix.basename(destination);
+            const listed = ftpMapper.entriesFromSource(await ftpService.dir({ dir, authUser }));
+            const target = listed.find((entry) => entry.name === name);
+            const applied = first.status === FTP_OPERATION_ITEM_STATUS.applied;
+            const applying = first.status === FTP_OPERATION_ITEM_STATUS.applying;
+            const onApplying = (destinationPath: string) =>
+                this.checkpointMutation({ destination_path: destinationPath });
+            if (type === FTP_OPERATION_TYPE.mkdir) {
+                if (!applied && !(applying && target?.type === directoryType)) {
+                    await ftpService.makeDir({ dir, name, authUser, onApplying });
+                }
+            } else {
+                const source = PATH_SCHEMA.parse(first.source_path);
+                const entry = listed.find(({ name }) => name === path.posix.basename(source));
+                if (applied || (!entry && applying && target)) {
+                    this.clearDirectoryCache(authUser.id, source);
+                } else {
+                    ApiError.handle([
+                        {
+                            condition: !entry,
+                            message: "No se encontró el origen de la operación en cola",
+                            apiError: API_ERROR.ftpRenameFailed
+                        }
+                    ]);
+                    await ftpService.rename({ dir, entry: entry!, newName: name, authUser, onApplying });
+                }
+            }
+
+            this.clearDirectoryCache(authUser.id, dir);
+            return dir;
+        }
+
+        const dir = path.posix.dirname(PATH_SCHEMA.parse(first.source_path));
+        const entries = await this.moveEntries({ dir, authUser, items });
+        if (type === FTP_OPERATION_TYPE.delete) {
+            await this.deleteFromDirectory({ dir, entries, authUser });
+            return null;
+        }
+
+        const destination = path.posix.dirname(PATH_SCHEMA.parse(first.destination_path));
+        if (type === FTP_OPERATION_TYPE.copy) {
+            await this.copyFromDirectory({ dir, entries, destination, authUser });
+            return null;
+        }
+
+        await this.moveFromDirectory({ dir, entries, destination, authUser });
+        return null;
     }
 
     private async resumeMoves({ ownerId }: FtpOwnerParams): Promise<void> {
@@ -771,7 +1280,13 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                             await this.rollbackMove({ ...operation, mode: "rename", authUser });
                         }
 
-                        throw this.moveError({ error, authUser, id, connectionLost: disconnected });
+                        throw DefaultFtpFacade.operationError({
+                            operation: "move",
+                            error,
+                            ownerId: authUser.id,
+                            id,
+                            connectionLost: disconnected
+                        });
                     });
                     await this.executeMove({
                         dir,
@@ -845,7 +1360,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         let atomicRolledBack = false;
         let connectionLost = false;
         const remaining = operation?.items.filter(({ status }) => status !== FTP_OPERATION_ITEM_STATUS.applied);
-        let tracking = remaining ? this.moveItemTracking({ items: remaining }) : undefined;
+        let tracking = remaining ? this.trackOperationItems({ items: remaining }) : undefined;
         try {
             pending = await ftpService.move({
                 dir,
@@ -892,7 +1407,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                               ...rest.map(toItem)
                           ];
                           current = await tx(async (clientTx) => {
-                              const created = await ftpOperationsFacade.create({
+                              const created = await this.startOperation({
                                   clientTx,
                                   operation: { type: FTP_OPERATION_TYPE.move, user_id: authUser.id },
                                   items: requested
@@ -915,12 +1430,13 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                               });
                               activeIds.push(created.id);
                               this.activeMoves.set(created.id, finished.promise);
-                              tracking = this.moveItemTracking({ items });
+                              tracking = this.trackOperationItems({ items });
                               return { id: created.id, items };
                           });
                           return current.id;
                       },
                 onStart: async (params) => {
+                    await this.activateOperation();
                     await tracking?.onStart(params);
                 },
                 onApplied: async ({ index }) => {
@@ -993,7 +1509,14 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             }
 
             if (connectionLost || (current && !ftpService.isSessionActive({ ownerId: authUser.id }))) {
-                throw this.moveError({ error, authUser, id: current?.id, connectionLost: true });
+                const queued = current ?? (await this.getQueuedOperation());
+                throw DefaultFtpFacade.operationError({
+                    operation: "move",
+                    error,
+                    ownerId: authUser.id,
+                    id: queued?.id,
+                    connectionLost: true
+                });
             }
 
             if (compound && error instanceof ApiError && error.code === API_ERROR.ftpMoveFailed) {
@@ -1009,7 +1532,13 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 });
             }
 
-            throw this.moveError({ error, authUser, id: current?.id, connectionLost: false });
+            throw DefaultFtpFacade.operationError({
+                operation: "move",
+                error,
+                ownerId: authUser.id,
+                id: current?.id,
+                connectionLost: false
+            });
         } finally {
             try {
                 if (pending) {
@@ -1053,7 +1582,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                                 resolveCollision: status !== applying
                             };
                         }),
-                        ...this.moveItemTracking({ items: remaining }),
+                        ...this.trackOperationItems({ items: remaining }),
                         onFailure: async (failure) => {
                             connectionLost = failure.connectionLost;
                         }
@@ -1122,7 +1651,13 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 });
             }
 
-            throw this.moveError({ error, authUser, id: move.id, connectionLost });
+            throw DefaultFtpFacade.operationError({
+                operation: "move",
+                error,
+                ownerId: authUser.id,
+                id: move.id,
+                connectionLost
+            });
         }
     }
 
@@ -1240,7 +1775,9 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         return restored;
     }
 
-    private moveItemTracking({ items }: FtpMoveItemTracking): Pick<FtpCopyTrackingCallbacks, "onStart" | "onApplied"> {
+    private trackOperationItems({
+        items
+    }: FtpTrackedOperationItems): Pick<FtpCopyTrackingCallbacks, "onStart" | "onApplied"> {
         return {
             onStart: async ({ index, destinationPath }) => {
                 const item = items[index];
@@ -1259,7 +1796,9 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 
     private async updateOperationItem({ item, status }: FtpTrackedItemStatusUpdate): Promise<void> {
         await this.dependencies.ftpOperationsFacade.updateItemStatus({ id: item.id, status });
-        item.status = status;
+        if ("status" in item) {
+            item.status = status;
+        }
     }
 
     private movePaths({ items }: FtpMoveItemTracking): FtpCopyPlan[] {
@@ -1308,33 +1847,60 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         });
     }
 
-    private moveError({ error, authUser, id, connectionLost }: FtpMoveFailure): ApiError {
+    private static operationError({ operation, error, ownerId, id, connectionLost }: FtpOperationFailure): ApiError {
+        if (error instanceof ApiError && error.code === ftpQueuePersistenceFailed) {
+            return error;
+        }
+
         DefaultFtpFacade.LOGGER.error({
             event: LOG_EVENT.sftpOperationFailed,
-            message: connectionLost ? "SFTP move connection closed" : "SFTP move failed",
-            context: `User: ${authUser.id}${id ? `\nOperation: ${id}` : ""}`,
+            message: `SFTP ${operation} ${connectionLost ? "connection closed" : "failed"}`,
+            context: `User: ${ownerId}${id ? `\nOperation: ${id}` : ""}`,
             error
         });
+
+        const copy = operation === "copy";
+        if (connectionLost) {
+            const interruptionCode = copy ? API_ERROR.ftpCopyInterrupted : API_ERROR.ftpMoveInterrupted;
+            return SftpErrors.disconnected({ interruptionCode: id ? interruptionCode : undefined, cause: error });
+        }
+
         return new ApiError({
-            message: connectionLost ? "Servidor desconectado" : "Error al mover los archivos",
-            apiError: connectionLost ? API_ERROR.ftpMoveInterrupted : API_ERROR.ftpMoveFailed,
+            message: copy ? "Error al copiar los archivos" : "Error al mover los archivos",
+            apiError: copy ? API_ERROR.ftpCopyFailed : API_ERROR.ftpMoveFailed,
             cause: error
         });
+    }
+
+    private async refreshDirectory({ dir, authUser }: FtpDirectoryParams): Promise<FtpDirectoryResponse> {
+        const result = await this.listDirectory({ dir, authUser });
+        this.notify({ authUser, dir, version: result.hash });
+        return result;
     }
 
     private async listDirectory({
         dir,
         authUser,
         thumbnail,
-        onConnectionFailure
-    }: FtpDirectoryListParams): Promise<FtpDirectoryResponse> {
-        const source = await this.dependencies.ftpService.dir({
-            dir,
-            authUser,
-            thumbnail,
-            ...(onConnectionFailure ? { onConnectionFailure } : {})
-        });
+        onConnectionFailure,
+        foreground
+    }: FtpFacadeDirectoryList): Promise<FtpDirectoryResponse> {
+        const list = () =>
+            this.dependencies.ftpService.dir({
+                dir,
+                authUser,
+                thumbnail,
+                ...(onConnectionFailure ? { onConnectionFailure } : {})
+            });
 
+        const source = foreground
+            ? await this.runQueued({
+                  authUser,
+                  type: FTP_OPERATION_TYPE.list,
+                  items: [{ source_path: dir, destination_path: null }],
+                  execute: list
+              })
+            : await list();
         const result = this.dependencies.ftpMapper.entriesFromSource(source);
         this.syncThumbnails({ dir, entries: result, authUser });
         const hash = await this.watchDirectory({ dir, authUser, entries: result });
@@ -1510,28 +2076,8 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     }
 
     private trackCopy({ id, items, authUser, recovering }: FtpCopyTrackingParams): FtpCopyTrackingCallbacks {
-        const started = new Set<number>();
         return {
-            onStart: async ({ index, destinationPath }) => {
-                const item = items[index];
-                const { id } = item;
-                await this.dependencies.ftpOperationsFacade.updateItemDestination({
-                    id,
-                    destination_path: destinationPath
-                });
-                item.destination_path = destinationPath;
-                await this.dependencies.ftpOperationsFacade.updateItemStatus({
-                    id,
-                    status: FTP_OPERATION_ITEM_STATUS.applying
-                });
-                started.add(index);
-            },
-            onApplied: async ({ index }) => {
-                await this.dependencies.ftpOperationsFacade.updateItemStatus({
-                    id: items[index].id,
-                    status: FTP_OPERATION_ITEM_STATUS.applied
-                });
-            },
+            ...this.trackOperationItems({ items }),
             onFailure: async (failure) => {
                 if (!failure.connectionLost) {
                     let recorded = true;
@@ -1540,12 +2086,12 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                             id,
                             status: FTP_OPERATION_STATUS.rollingBack
                         });
-                        for (const index of started) {
-                            await this.dependencies.ftpOperationsFacade.updateItemStatus({
-                                id: items[index].id,
+                        await failure.forStartedItems(async ({ index }) => {
+                            await this.updateOperationItem({
+                                item: items[index],
                                 status: FTP_OPERATION_ITEM_STATUS.restoring
                             });
-                        }
+                        });
                     } catch (error) {
                         recorded = false;
                         DefaultFtpFacade.LOGGER.warn({
@@ -1559,12 +2105,12 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     try {
                         const cleaned = await failure.cleanup();
                         if (recorded && cleaned) {
-                            for (const index of started) {
-                                await this.dependencies.ftpOperationsFacade.updateItemStatus({
-                                    id: items[index].id,
+                            await failure.forStartedItems(async ({ index }) => {
+                                await this.updateOperationItem({
+                                    item: items[index],
                                     status: FTP_OPERATION_ITEM_STATUS.restored
                                 });
-                            }
+                            });
                         }
 
                         if (recorded && !failure.connectionLost && (!recovering || !cleaned)) {
@@ -1583,7 +2129,13 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     }
                 }
 
-                this.throwCopyFailure({ ...failure, ownerId: authUser.id, id });
+                throw DefaultFtpFacade.operationError({
+                    operation: "copy",
+                    error: failure.error,
+                    connectionLost: failure.connectionLost,
+                    ownerId: authUser.id,
+                    id
+                });
             }
         };
     }
@@ -1635,20 +2187,6 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 }
             });
         }
-    }
-
-    private throwCopyFailure({ error, connectionLost, ownerId, id }: FtpCopyFailureContext): never {
-        DefaultFtpFacade.LOGGER.error({
-            event: LOG_EVENT.sftpOperationFailed,
-            message: connectionLost ? "SFTP copy connection closed" : "SFTP copy failed",
-            context: `User: ${ownerId}${id ? `\nOperation: ${id}` : ""}`,
-            error
-        });
-        throw new ApiError({
-            message: connectionLost && id ? "Servidor desconectado" : "Error al copiar los archivos",
-            apiError: connectionLost && id ? API_ERROR.ftpCopyInterrupted : API_ERROR.ftpCopyFailed,
-            cause: error
-        });
     }
 
     private async rollbackUpload({ id, authUser, cancelled }: FtpRollbackUploadParams): Promise<void> {
@@ -1976,7 +2514,12 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         });
     }
 
-    /** Retries affected cache entries after their destination has finished writing */
+    /**
+     * Retries thumbnails after the destination has finished writing
+     *
+     * @param params.authUser SFTP session user
+     * @param params.items Operation items with their destination paths
+     */
     private retryDestinationThumbnails({ authUser, items }: FtpThumbnailRetryParams): void {
         const { id: ownerId } = authUser;
         const { memoryCache } = this.dependencies;

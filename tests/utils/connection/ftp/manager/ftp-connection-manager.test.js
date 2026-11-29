@@ -1,5 +1,9 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import ApiError from "../../../../../src/utils/error/api-error.js";
+import FTP_QUEUE_CONTEXT from "../../../../../src/utils/connection/ftp/manager/ftp-queue-context.js";
+import DefaultFtpOperationsService from "../../../../../src/services/impl/default-ftp-operations-service.js";
+import DefaultSftpMonitorService from "../../../../../src/services/impl/default-sftp-monitor-service.js";
 import FtpPooledConnectionManager from "../../../../../src/utils/connection/ftp/manager/impl/ftp-pooled-connection-manager.js";
 
 const LOGGER = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
@@ -68,24 +72,159 @@ describe("FtpPooledConnectionManager", () => {
         expect(createClient).toHaveBeenCalledWith({ ownerId: authUser.id });
     });
 
+    it("waits for a blocked operation to be recorded while allowing directory navigation", async () => {
+        const release = await manager.lockTransfer({ authUser, paths: ["files/a"], sharedPaths: [], treePaths: [] });
+        const checkpoint = Promise.withResolvers();
+        const onWait = vi.fn(() => checkpoint.promise);
+        const mutation = vi.fn(async () => "written");
+        const pending = FTP_QUEUE_CONTEXT.run({ onWait, onDisconnect: vi.fn() }, () => {
+            return manager.execute({ authUser, pool: "transfer", paths: ["files/a"], callback: mutation });
+        });
+
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onWait).toHaveBeenCalledOnce();
+        await expect(
+            manager.execute({
+                authUser,
+                pool: "interactive",
+                callback: async () => ["a"]
+            })
+        ).resolves.toEqual(["a"]);
+        release();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(mutation).not.toHaveBeenCalled();
+
+        checkpoint.resolve();
+        await expect(pending).resolves.toBe("written");
+    });
+
+    it("removes a failed queue checkpoint without scaling the pool or reporting a disconnect", async () => {
+        const busy = Promise.withResolvers();
+        const serving = manager.execute({ authUser, pool: "transfer", callback: () => busy.promise });
+        await vi.advanceTimersByTimeAsync(0);
+        const cause = new Error("PostgreSQL unavailable");
+        const onConnectionFailure = vi.fn();
+        const operationsService = new DefaultFtpOperationsService({ ftpOperationsModel: {} });
+        const waiting = FTP_QUEUE_CONTEXT.run(
+            {
+                onWait: () => {
+                    return operationsService.persistQueued({
+                        userId: authUser.id,
+                        type: "COPY",
+                        persist: async () => {
+                            throw cause;
+                        }
+                    });
+                },
+                onDisconnect: vi.fn()
+            },
+            () => {
+                return manager.execute({ authUser, pool: "transfer", callback: vi.fn(), onConnectionFailure });
+            }
+        );
+
+        try {
+            await expect(waiting).rejects.toMatchObject({ code: "FTP_QUEUE_PERSISTENCE_FAILED", cause });
+            await vi.advanceTimersByTimeAsync(testEnvironment.ftpScaleWait);
+            expect(createClient).toHaveBeenCalledTimes(3);
+            expect(onConnectionFailure).not.toHaveBeenCalled();
+            expect(LOGGER.error).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    event: "database.operation.failed",
+                    context: `User: ${authUser.id}\nOperation: COPY`,
+                    error: cause
+                })
+            );
+        } finally {
+            busy.resolve();
+            await serving;
+        }
+    });
+
+    it("preserves the persistence error if the pool closes after assigning a connection", async () => {
+        const busy = Promise.withResolvers();
+        const first = manager.execute({ authUser, pool: "interactive", callback: () => busy.promise });
+        await vi.advanceTimersByTimeAsync(0);
+
+        const checkpoint = Promise.withResolvers();
+        const cause = new ApiError({
+            message: "No se pudo registrar la operación en cola",
+            apiError: "FTP_QUEUE_PERSISTENCE_FAILED"
+        });
+        const onConnectionFailure = vi.fn();
+        const onWait = vi.fn(() => checkpoint.promise);
+        const list = vi.fn();
+        const waiting = FTP_QUEUE_CONTEXT.run({ onWait, onDisconnect: vi.fn() }, () => {
+            return manager.execute({ authUser, pool: "interactive", callback: list, onConnectionFailure });
+        });
+        const rejection = expect(waiting).rejects.toBe(cause);
+
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onWait).toHaveBeenCalledOnce();
+        busy.resolve();
+        await first;
+        await manager.closeAll();
+        checkpoint.reject(cause);
+
+        await rejection;
+        expect(list).not.toHaveBeenCalled();
+        expect(onConnectionFailure).not.toHaveBeenCalled();
+    });
+
+    it("rejects queued locks when the user's last SFTP connection closes", async () => {
+        const release = await manager.lockTransfer({ authUser, paths: ["files/a"], sharedPaths: [], treePaths: [] });
+        const onWait = vi.fn(async () => {});
+        const onDisconnect = vi.fn();
+        const onConnectionFailure = vi.fn();
+        const pending = FTP_QUEUE_CONTEXT.run({ onWait, onDisconnect }, () => {
+            return manager.lockTransfer({
+                authUser,
+                paths: ["files/a"],
+                sharedPaths: [],
+                treePaths: [],
+                onConnectionFailure
+            });
+        });
+        const rejection = expect(pending).rejects.toMatchObject({ code: "FTP_POOL_RESTORE_FAILED" });
+
+        await vi.advanceTimersByTimeAsync(0);
+        expect(onWait).toHaveBeenCalledOnce();
+        for (const client of clients) {
+            client.emit("close");
+        }
+
+        await rejection;
+        expect(onDisconnect).toHaveBeenCalledOnce();
+        expect(onConnectionFailure).toHaveBeenCalledOnce();
+        release();
+    });
+
     it("reports connection failure when the initial pools cannot be opened", async () => {
         const error = new Error("connection refused");
         const onConnectionFailure = vi.fn();
         createClient.mockRejectedValue(error);
         await expect(
             manager.execute({ authUser, pool: "transfer", onConnectionFailure, callback: async () => {} })
-        ).rejects.toBe(error);
+        ).rejects.toMatchObject({ code: "FTP_POOL_RESTORE_FAILED", status: 503, cause: error });
         expect(onConnectionFailure).toHaveBeenCalledOnce();
     });
 
-    it("waits for the monitor before opening SFTP connections", async () => {
-        const ready = deferred();
-        sftpMonitorService.waitUntilReady.mockReturnValue(ready.promise);
-        const operation = manager.execute({ authUser, pool: "interactive", callback: async () => undefined });
-        await vi.waitFor(() => expect(sftpMonitorService.waitUntilReady).toHaveBeenCalled());
+    it("rejects an initial listing while the monitor is disconnected and opens the pools on retry", async () => {
+        const monitor = new DefaultSftpMonitorService();
+        manager = new FtpPooledConnectionManager({ createClient, closeClient, sftpMonitorService: monitor });
+        const callback = vi.fn(async () => ["files"]);
+        const request = { authUser, pool: "interactive", callback };
+
+        await expect(manager.execute(request)).rejects.toMatchObject({ code: "FTP_POOL_RESTORE_FAILED", status: 503 });
+        expect(callback).not.toHaveBeenCalled();
         expect(createClient).not.toHaveBeenCalled();
-        ready.resolve();
-        await operation;
+
+        monitor.setReady({ ready: true });
+        await expect(manager.execute(request)).resolves.toEqual(["files"]);
+        expect(createClient).toHaveBeenCalledTimes(3);
+
+        monitor.setReady({ ready: false });
+        await expect(manager.execute(request)).resolves.toEqual(["files"]);
         expect(createClient).toHaveBeenCalledTimes(3);
     });
 
@@ -116,7 +255,7 @@ describe("FtpPooledConnectionManager", () => {
                     throw error;
                 }
             })
-        ).rejects.toBe(error);
+        ).rejects.toMatchObject({ code: "FTP_POOL_RESTORE_FAILED", status: 503, cause: error });
         await vi.waitFor(() => expect(createClient).toHaveBeenCalledTimes(4));
         expect(onPoolsReady).toHaveBeenCalledOnce();
         restoring.resolve(client);
@@ -172,7 +311,7 @@ describe("FtpPooledConnectionManager", () => {
                     throw error;
                 }
             })
-        ).rejects.toBe(error);
+        ).rejects.toMatchObject({ code: "FTP_POOL_RESTORE_FAILED", status: 503, cause: error });
         expect(createClient).toHaveBeenCalledTimes(3);
         ready.resolve();
         await vi.waitFor(() => expect(createClient).toHaveBeenCalledTimes(4));
@@ -295,10 +434,12 @@ describe("FtpPooledConnectionManager", () => {
         });
         await vi.waitFor(() => expect(createClient).toHaveBeenCalledTimes(3));
         createClient.mockRejectedValueOnce(new Error("connection failed"));
+        const onConnectionFailure = vi.fn();
         const scaling = manager.execute({
             authUser,
             pool: "transfer",
             readOnly: true,
+            onConnectionFailure,
             callback: async () => undefined
         });
         const rejected = expect(scaling).rejects.toMatchObject({ code: "FTP_POOL_SCALE_FAILED" });
@@ -306,6 +447,7 @@ describe("FtpPooledConnectionManager", () => {
         await rejected;
         first.resolve();
         await firstOperation;
+        expect(onConnectionFailure).not.toHaveBeenCalled();
     });
 
     it("should scale concurrent transfers up to three connections after the configured wait", async () => {
@@ -753,7 +895,7 @@ describe("FtpPooledConnectionManager", () => {
                     throw error;
                 }
             })
-        ).rejects.toMatchObject({ code: "ECONNRESET" });
+        ).rejects.toMatchObject({ code: "FTP_POOL_RESTORE_FAILED", status: 503, cause: { code: "ECONNRESET" } });
         expect(createClient).toHaveBeenCalledTimes(4);
         await expect(
             manager.execute({
@@ -778,7 +920,7 @@ describe("FtpPooledConnectionManager", () => {
                     throw error;
                 }
             })
-        ).rejects.toMatchObject({ code: "ECONNRESET" });
+        ).rejects.toMatchObject({ code: "FTP_POOL_RESTORE_FAILED", status: 503, cause: { code: "ECONNRESET" } });
         await vi.waitFor(() => {
             expect(LOGGER.error).toHaveBeenCalledWith(
                 expect.objectContaining({ message: "SFTP pool restoration failed", error: restoreError })

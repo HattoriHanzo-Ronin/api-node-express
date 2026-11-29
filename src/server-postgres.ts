@@ -100,6 +100,7 @@ const ftpConnectionManager = new FtpPooledConnectionManager({
             ftpFacade.recoverCopies({ ownerId }),
             ftpFacade.recoverMoves({ ownerId })
         ]);
+        await ftpFacade.recoverQueued({ ownerId });
     }
 });
 const ftpService = new DefaultFtpService({ ftpConnectionManager, sftpMonitorService });

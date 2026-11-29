@@ -32,4 +32,6 @@ export type FtpOperationItemInsert<Transaction> = {
 
 export type FtpOperationItemStatusUpdate = FtpOperationItemId & Pick<FtpOperationItem, "status">;
 
-export type FtpOperationItemDestinationUpdate = FtpOperationItemId & Pick<FtpOperationItem, "destination_path">;
+export type FtpOperationItemDestinationUpdate = FtpOperationItemId &
+    Pick<FtpOperationItem, "destination_path"> &
+    Partial<Pick<FtpOperationItem, "status">>;

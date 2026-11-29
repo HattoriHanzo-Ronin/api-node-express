@@ -11,6 +11,6 @@ export type SftpMonitorReady = { ready: boolean };
 
 export type SftpMonitorMessage = { message: string };
 
-export type SftpMonitorWait = { signal?: AbortSignal };
+export type SftpMonitorWait = { signal?: AbortSignal; wait?: boolean };
 
 export type SftpMonitorSearch = Omit<SftpMonitorError, "type">;

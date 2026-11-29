@@ -38,7 +38,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      *
      * @param params.dir Directory path
      * @param params.authUser Authenticated user
-     * @param params.watcher Whether the request is a background watch
+     * @param [params.watcher] Whether the request is a background watch
      * @param [params.thumbnail] Whether the listing prepares thumbnail generation
      * @param [params.onConnectionFailure] Callback when the connection closes
      * @returns Directory entries or undefined if skipped
@@ -72,6 +72,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.dir Parent directory
      * @param params.name Directory name
      * @param params.authUser Authenticated user
+     * @param [params.onApplying] Checkpoint before creating the directory
      */
     makeDir(params: FtpMakeDirParams): Promise<void>;
 
@@ -101,7 +102,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.id Move identifier
      * @param params.authUser Authenticated user
      * @param params.rollback Whether to restore previously moved entries
-     * @param params.copied Copied entries to restore when needed
+     * @param [params.copied] Copied entries to restore when needed
      */
     finishMove(params: FtpFinishMoveParams): Promise<void>;
 
@@ -142,7 +143,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param [params.onPrepared] Callback before the first destination is modified
      * @param [params.onStart] Callback before writing an entry
      * @param [params.onApplied] Callback after writing an entry
-     * @param [params.onFailure] Callback before releasing locks on failure
+     * @param [params.onFailure] Callback with cleanup and started-item checkpoints before releasing locks
      */
     copy(params: FtpCopyParams): Promise<void>;
 
@@ -153,6 +154,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.entry Entry to rename
      * @param params.newName New entry name
      * @param params.authUser Authenticated user
+     * @param [params.onApplying] Checkpoint before renaming the entry
      * @returns Renamed entry
      */
     rename(params: FtpRenameParams): Promise<FtpEntry>;

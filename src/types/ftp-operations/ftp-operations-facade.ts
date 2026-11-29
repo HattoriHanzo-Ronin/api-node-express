@@ -1,9 +1,12 @@
+import type { FtpOperationInsert } from "./ftp-operations-model.js";
 import type { FtpOperationDetails } from "./ftp-operations-mapper.js";
 import type { FtpOperationItem, FtpOperationInsertedItem } from "./ftp-operation-items-model.js";
 
 export type FtpOperationCreate<Transaction> = {
     clientTx: Transaction;
-    operation: Pick<FtpOperationDetails, "user_id" | "type"> & { parent_id?: FtpOperationDetails["parent_id"] };
+    operation: Omit<FtpOperationInsert<Transaction>["operation"], "parent_id"> & {
+        parent_id?: FtpOperationDetails["parent_id"];
+    };
     items?: [
         Pick<FtpOperationItem, "source_path" | "destination_path">,
         ...Pick<FtpOperationItem, "source_path" | "destination_path">[]

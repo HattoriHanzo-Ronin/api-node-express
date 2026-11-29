@@ -22,10 +22,10 @@ export default interface SftpMonitorService {
     receive(params: SftpMonitorMessage): void;
 
     /**
-     * Waits for the monitor to become available
+     * Checks monitor readiness and waits by default
      *
-     * @param params.signal Optional cancellation signal
-     * @returns Promise resolved when the monitor is ready
+     * @param [params.signal] Cancellation signal
+     * @param [params.wait] Whether to wait for the monitor instead of failing immediately
      */
     waitUntilReady(params?: SftpMonitorWait): Promise<void>;
 
