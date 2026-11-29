@@ -23,6 +23,14 @@ export default interface Cache<T> {
     get(ownerId: string, key: string): T | undefined;
 
     /**
+     * Returns cached keys for an owner
+     *
+     * @param ownerId Cache owner identifier
+     * @returns Cached keys
+     */
+    keys(ownerId: string): string[];
+
+    /**
      * Checks whether a cached value exists
      *
      * @param ownerId Cache owner identifier

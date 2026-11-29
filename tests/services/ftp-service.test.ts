@@ -368,6 +368,44 @@ describe("FtpService", () => {
             expect(mockClient.createReadStream).toHaveBeenCalledWith("media/photo.PNG", { start: 0, end: 9 });
         });
 
+        it("aborts the media stream when the thumbnail connection closes", async () => {
+            const source = new PassThrough();
+            const output = new PassThrough() as PassThrough & import("node:http").ServerResponse;
+            output.writeHead = vi.fn();
+            mockClient.createReadStream.mockReturnValueOnce(source);
+            const streamed = Promise.withResolvers<void>();
+            vi.stubGlobal(
+                "fetch",
+                vi.fn(async (url: string) => {
+                    if (url.endsWith("/batches")) {
+                        return new Response(null, { status: 204 });
+                    }
+
+                    const id = url.split("/").at(-1)!;
+                    try {
+                        await ftpService.streamMedia({ id, method: "GET", stream: output });
+                    } catch (error) {
+                        streamed.resolve();
+                        throw error;
+                    }
+
+                    return new Response(null, { status: 204 });
+                })
+            );
+            const callback = vi.fn();
+            const rejected = expect(
+                ftpService.getThumbnails({ dir: "media", names: ["photo.PNG"], authUser, callback })
+            ).rejects.toMatchObject({ code: "FTP_THUMBNAIL_FAILED" });
+            await vi.waitFor(() => expect(mockClient.createReadStream).toHaveBeenCalled());
+            mockClient.on.mock.calls.findLast(([event]) => event === "close")?.[1]();
+            await rejected;
+            await streamed.promise;
+
+            expect(source.destroyed).toBe(true);
+            expect(output.destroyed).toBe(true);
+            expect(callback).not.toHaveBeenCalled();
+        });
+
         it("waits for all thumbnail requests when a callback fails", async () => {
             let releaseSecond = () => {};
             const secondPending = new Promise<void>((resolve) => {

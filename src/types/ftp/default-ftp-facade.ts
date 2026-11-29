@@ -20,6 +20,7 @@ import type {
     FtpCopyParams,
     FtpDeleteParams,
     FtpDirectoryListParams,
+    FtpDirectoryParams,
     FtpMoveExecutionParams,
     FtpRestoreMoveParams
 } from "./ftp-service.js";
@@ -36,14 +37,15 @@ export type FtpFacadeDependencies<Transaction = unknown> = {
 
 export type FtpThumbnailSyncParams = { dir: string; entries: FtpEntrySource[]; authUser: FtpSessionUser };
 
-export type FtpThumbnailQueueParams = {
-    dir: string;
-    names: string[];
-    authUser: FtpSessionUser;
-    thumbnailJobs?: Set<string>;
-};
+export type FtpThumbnailQueueParams = FtpDirectoryParams & { names: string[] };
 
-export type FtpThumbnailFetchParams = { dir: string; names: string[]; authUser: FtpSessionUser; jobKey: string };
+export type FtpThumbnailJob = { retryOnFailure: boolean };
+
+export type FtpThumbnailFetchParams = FtpDirectoryParams & { jobKey: string; jobs: Map<string, FtpThumbnailJob> };
+
+export type FtpThumbnailJobParams = Pick<FtpThumbnailFetchParams, "jobKey"> & { name: string; job: FtpThumbnailJob };
+
+export type FtpThumbnailRetryParams = Pick<FtpDirectoryParams, "authUser"> & Pick<FtpOperationCreated, "items">;
 
 export type FtpWatchDirectoryParams = { dir: string; authUser: FtpSessionUser } & (
     { entries: FtpEntrySource[]; hash?: string } | { entries?: FtpEntrySource[]; hash: string }

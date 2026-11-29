@@ -36,6 +36,10 @@ export default class DirectoryCache implements Cache<DirectoryHash> {
         return this.cache.get(ownerId)?.get(key);
     }
 
+    keys(ownerId: string) {
+        return [...(this.cache.get(ownerId)?.keys() ?? [])];
+    }
+
     has(ownerId: string, key: string) {
         return this.cache.get(ownerId)?.has(key) === true;
     }

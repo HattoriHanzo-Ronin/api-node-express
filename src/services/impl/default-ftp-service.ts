@@ -165,12 +165,17 @@ export default class DefaultFtpService implements FtpService<
 
     async getThumbnails({ dir, names, authUser, callback }: FtpThumbnailsParams<Buffer>) {
         const batchId = randomUUID();
+        const controller = new AbortController();
+        const { signal } = controller;
         try {
             await this.dependencies.ftpConnectionManager.execute({
                 authUser,
                 pool: "transfer",
                 readOnly: true,
                 transfer: true,
+                onConnectionFailure: () => {
+                    controller.abort();
+                },
                 callback: async ({ client }) => {
                     const entries = await Promise.all(
                         names.map(async (name) => {
@@ -179,6 +184,7 @@ export default class DefaultFtpService implements FtpService<
                                 const { size } = await client.stat(remotePath);
                                 return { id: randomUUID(), name, remotePath, size };
                             } catch (error) {
+                                signal.throwIfAborted();
                                 if (!(error instanceof ApiError)) {
                                     DefaultFtpService.LOGGER.warn({
                                         event: backgroundFailed,
@@ -191,6 +197,7 @@ export default class DefaultFtpService implements FtpService<
                             }
                         })
                     );
+                    signal.throwIfAborted();
                     const files = entries.filter(({ size }) => size > 0).map(({ id, size }) => ({ id, size }));
                     let registered = false;
                     if (files.length) {
@@ -199,7 +206,7 @@ export default class DefaultFtpService implements FtpService<
                                 method: "POST",
                                 headers: { "Content-Type": "application/json" },
                                 body: JSON.stringify({ id: batchId, userId: authUser.id, files }),
-                                signal: AbortSignal.timeout(ftpMediaSessionTimeout)
+                                signal: AbortSignal.any([signal, AbortSignal.timeout(ftpMediaSessionTimeout)])
                             });
                             registered = response.ok;
                             if (!registered) {
@@ -210,6 +217,7 @@ export default class DefaultFtpService implements FtpService<
                                 });
                             }
                         } catch (error) {
+                            signal.throwIfAborted();
                             DefaultFtpService.LOGGER.warn({
                                 event: backgroundFailed,
                                 message: "Thumbnail batch registration failed",
@@ -228,9 +236,11 @@ export default class DefaultFtpService implements FtpService<
                                     remotePath,
                                     size,
                                     id,
+                                    signal,
                                     batchId: registered ? batchId : undefined
                                 });
                             } catch (error) {
+                                signal.throwIfAborted();
                                 if (!(error instanceof ApiError)) {
                                     DefaultFtpService.LOGGER.warn({
                                         event: backgroundFailed,
@@ -243,6 +253,7 @@ export default class DefaultFtpService implements FtpService<
                                 thumbnail = null;
                             }
 
+                            signal.throwIfAborted();
                             await callback({ name, thumbnail });
                         })
                     );
@@ -270,7 +281,8 @@ export default class DefaultFtpService implements FtpService<
             return;
         }
 
-        const { size, createReadStream } = session;
+        const { size, createReadStream, signal } = session;
+        signal.throwIfAborted();
         const { start, end, partial } = DefaultFtpService.getRange({ source: range, size });
         if (start > end || start >= size) {
             stream.writeHead(416, { "Content-Range": `bytes */${size}` });
@@ -312,7 +324,7 @@ export default class DefaultFtpService implements FtpService<
         source.once("error", onSourceError);
         source.once("close", onSourceClose);
         try {
-            await pipeline(source, stream);
+            await pipeline(source, stream, { signal });
         } catch (error) {
             if (
                 responseClosed &&
@@ -1934,8 +1946,10 @@ export default class DefaultFtpService implements FtpService<
         remotePath,
         size,
         id,
+        signal,
         batchId
     }: FtpThumbnailParams): Promise<Buffer | null> {
+        signal.throwIfAborted();
         if (!size) {
             return null;
         }
@@ -1943,13 +1957,14 @@ export default class DefaultFtpService implements FtpService<
         const timeout = setTimeout(() => this.mediaSessions.delete(id), ftpMediaSessionTimeout);
         this.mediaSessions.set(id, {
             size,
+            signal,
             createReadStream: ({ start, end }) => client.createReadStream(remotePath, { start, end })
         });
         try {
             const response = await fetch(`${thumbnailGeneratorUrl}/thumbnail/${id}`, {
                 method: "POST",
                 headers: batchId ? { "X-Thumbnail-Batch-Id": batchId } : undefined,
-                signal: AbortSignal.timeout(ftpMediaSessionTimeout)
+                signal: AbortSignal.any([signal, AbortSignal.timeout(ftpMediaSessionTimeout)])
             });
             if (!response.ok) {
                 if (response.status >= 500) {

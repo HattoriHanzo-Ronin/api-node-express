@@ -1,5 +1,5 @@
 import type { Role } from "../../src/types/user-roles/user-roles-model.js";
-import type { FtpEntry } from "../../src/types/ftp/ftp-service.js";
+import type { FtpEntry, FtpThumbnailsParams } from "../../src/types/ftp/ftp-service.js";
 import type { FtpFacadeDependencies } from "../../src/types/ftp/default-ftp-facade.js";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -456,6 +456,40 @@ describe("FtpFacade", () => {
             expect(memoryCache.get("user-id", "files")!.has("notes.txt")).toBe(false);
         });
 
+        it("ignores an old thumbnail result when the same file is listed again in a new job", async () => {
+            const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+            const dir = "files";
+            const photo = { name: "photo.jpg", type: "FILE", supportsThumbnail: true };
+            const other = { name: "other.jpg", type: "FILE", supportsThumbnail: true };
+            ftpService.dir
+                .mockResolvedValueOnce([photo, other])
+                .mockResolvedValueOnce([other])
+                .mockResolvedValueOnce([photo, other]);
+            const first = Promise.withResolvers<FtpThumbnailsParams<Buffer>["callback"]>();
+            const second = Promise.withResolvers<FtpThumbnailsParams<Buffer>["callback"]>();
+            ftpService.getThumbnails
+                .mockImplementationOnce(async ({ callback }) => {
+                    first.resolve(callback);
+                })
+                .mockImplementationOnce(async ({ callback }) => {
+                    second.resolve(callback);
+                });
+
+            await ftpFacade.dir({ dir, authUser });
+            await ftpFacade.dir({ dir, authUser });
+            await ftpFacade.dir({ dir, authUser });
+            const originalCallback = await first.promise;
+            await originalCallback({ name: photo.name, thumbnail: Buffer.from("obsolete") });
+            await expect(ftpFacade.getThumbnail({ dir, authUser, name: photo.name })).rejects.toMatchObject({
+                code: "FTP_THUMBNAIL_PENDING"
+            });
+
+            const currentCallback = await second.promise;
+            const thumbnail = Buffer.from("current");
+            await currentCallback({ name: photo.name, thumbnail });
+            await expect(ftpFacade.getThumbnail({ dir, authUser, name: photo.name })).resolves.toEqual(thumbnail);
+        });
+
         it("should reuse the same thumbnail cache and regenerate it after deletion", async () => {
             const data = {
                 dir: "files",
@@ -879,6 +913,96 @@ describe("FtpFacade", () => {
             });
         });
 
+        it("retries only null thumbnails under the actual COPY destination after a collision", async () => {
+            const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+            const planned = "target/photos";
+            const copied = "target/photos (1)";
+            const directory = `${copied}/nested`;
+            const valid = Buffer.from("cached");
+            const generated = Buffer.from("generated");
+            memoryCache.set(
+                authUser.id,
+                directory,
+                new Map([
+                    ["partial.jpg", null],
+                    ["valid.jpg", valid]
+                ])
+            );
+            memoryCache.set(authUser.id, planned, new Map([["untouched.jpg", null]]));
+            ftpService.copy.mockImplementation(async ({ onPrepared, onStart, onApplied, onComplete }) => {
+                await onPrepared({ plans: [{ sourcePath: "source/photos", destinationPath: planned }] });
+                await onStart({ index: 0, destinationPath: copied });
+                await onApplied({ index: 0 });
+                expect(ftpService.getThumbnails).not.toHaveBeenCalled();
+                await onComplete({});
+            });
+            ftpService.getThumbnails.mockImplementation(async ({ callback }) => {
+                await callback({ name: "partial.jpg", thumbnail: generated });
+            });
+
+            await ftpFacade.copy({
+                dir: "source",
+                destination: "target",
+                authUser,
+                entries: [{ name: "photos", type: "DIR" }]
+            });
+
+            expect(ftpService.getThumbnails).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ dir: directory, names: ["partial.jpg"] })
+            );
+            expect(memoryCache.get(authUser.id, directory)).toEqual(
+                new Map([
+                    ["partial.jpg", generated],
+                    ["valid.jpg", valid]
+                ])
+            );
+            expect(memoryCache.get(authUser.id, planned)?.get("untouched.jpg")).toBeNull();
+        });
+
+        it.each([null, Buffer.from("ready"), new Error("thumbnail batch stopped")])(
+            "handles an in-flight thumbnail result of %s after MOVE",
+            async (thumbnail) => {
+                const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+                const directory = "target/photos";
+                const firstResult = Promise.withResolvers<Buffer | null>();
+                ftpService.dir.mockImplementation(async ({ dir }) => {
+                    return dir === directory ? [{ name: "view.jpg", type: "-", size: 1, modifyTime: 1 }] : [];
+                });
+                ftpService.getThumbnails.mockImplementationOnce(async ({ callback }) => {
+                    await callback({ name: "view.jpg", thumbnail: await firstResult.promise });
+                });
+                ftpService.move.mockImplementation(async ({ onPrepared, onStart, onApplied, onComplete }) => {
+                    await onPrepared({ plans: [{ sourcePath: "source/photos", destinationPath: directory }] });
+                    await onStart({ index: 0, destinationPath: directory });
+                    await onApplied({ index: 0 });
+                    await onComplete({});
+                });
+
+                await ftpFacade.dir({ dir: directory, authUser });
+                await ftpFacade.move({
+                    dir: "source",
+                    destination: "target",
+                    authUser,
+                    entries: [{ name: "photos", type: "DIR" }]
+                });
+                expect(ftpService.getThumbnails).toHaveBeenCalledTimes(1);
+
+                if (thumbnail instanceof Error) {
+                    firstResult.reject(thumbnail);
+                } else {
+                    firstResult.resolve(thumbnail);
+                }
+
+                await Promise.allSettled([firstResult.promise]);
+                await vi.waitFor(() => {
+                    expect(ftpService.getThumbnails).toHaveBeenCalledTimes(Buffer.isBuffer(thumbnail) ? 1 : 2);
+                });
+                if (Buffer.isBuffer(thumbnail)) {
+                    expect(memoryCache.get(authUser.id, directory)?.get("view.jpg")).toBe(thumbnail);
+                }
+            }
+        );
+
         it.each([true, false])("handles a copy failure with connectionLost=%s", async (connectionLost) => {
             const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
             const cleanup = vi.fn().mockResolvedValue(true);
@@ -1194,6 +1318,42 @@ describe("FtpFacade", () => {
             expect(ftpOperationsFacade.updateStatus).toHaveBeenLastCalledWith({ id: root.id, status: "FAILED" });
             expect(ftpOperationsFacade.getById).toHaveBeenCalledExactlyOnceWith({ id: root.id });
         });
+
+        it.each(["COPY", "MOVE"])(
+            "retries cached destination thumbnails when %s finishes after reconnecting",
+            async (type) => {
+                const ownerId = "user-id";
+                const directory = "target/photos";
+                memoryCache.set(ownerId, directory, new Map([["preview.jpg", null]]));
+                const operation = {
+                    id: "operation-id",
+                    type,
+                    parent_id: null,
+                    status: "PENDING",
+                    items: [
+                        { id: "item-0", source_path: "source/photos", destination_path: directory, status: "APPLIED" }
+                    ]
+                };
+                ftpOperationsFacade.getAll.mockResolvedValueOnce([operation]).mockResolvedValueOnce([]);
+                ftpOperationsFacade.getById.mockResolvedValue(operation);
+
+                if (type === "COPY") {
+                    await ftpFacade.recoverCopies({ ownerId });
+                } else {
+                    await ftpFacade.recoverMoves({ ownerId });
+                }
+
+                expect(ftpService.move).not.toHaveBeenCalled();
+                expect(ftpService.copy).not.toHaveBeenCalled();
+                expect(ftpService.getThumbnails).toHaveBeenCalledExactlyOnceWith(
+                    expect.objectContaining({ dir: directory, names: ["preview.jpg"], authUser: { id: ownerId } })
+                );
+                expect(ftpOperationsFacade.updateStatus).toHaveBeenLastCalledWith({
+                    id: operation.id,
+                    status: "COMPLETED"
+                });
+            }
+        );
 
         it("resumes only the parent's rollback when the child rollback already ended", async () => {
             const root = {
