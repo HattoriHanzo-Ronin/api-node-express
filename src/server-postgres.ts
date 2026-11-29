@@ -97,7 +97,8 @@ const ftpConnectionManager = new FtpPooledConnectionManager({
         await Promise.all([
             ftpFacade.recoverDeletes({ ownerId }),
             ftpFacade.recoverUploads({ ownerId }),
-            ftpFacade.recoverCopies({ ownerId })
+            ftpFacade.recoverCopies({ ownerId }),
+            ftpFacade.recoverMoves({ ownerId })
         ]);
     }
 });

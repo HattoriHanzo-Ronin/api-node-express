@@ -32,6 +32,8 @@ import type {
     FtpTransferLookup,
     FtpAvailablePathParams,
     FtpRenameAvailableParams,
+    FtpRestoreMovedEntryParams,
+    FtpRestoreCopiedEntryParams,
     FtpMissingDirectoriesParams
 } from "../../types/ftp/default-ftp-service.js";
 import type {
@@ -48,7 +50,9 @@ import type {
     FtpEntriesParams,
     FtpMakeDirParams,
     FtpMediaParams,
-    FtpMoveParams,
+    FtpMoveExecutionParams,
+    FtpRestoreMoveParams,
+    FtpMoveReservationParams,
     FtpFinishMoveParams,
     FtpMovePending,
     FtpMoveRollbackItem,
@@ -431,7 +435,7 @@ export default class DefaultFtpService implements FtpService<
                         operationId,
                         paths: [destinationPath],
                         sharedPaths: [],
-                        treePaths: entry.type === dirType ? [destinationPath] : []
+                        treePaths: operationId || entry.type === dirType ? [destinationPath] : []
                     });
                     let persisting: Promise<void> | undefined;
                     try {
@@ -492,7 +496,7 @@ export default class DefaultFtpService implements FtpService<
                                 authUser,
                                 operationId,
                                 paths: [destinationPath],
-                                treePaths: entry.type === dirType ? [destinationPath] : [],
+                                treePaths: operationId || entry.type === dirType ? [destinationPath] : [],
                                 release: releaseDestination
                             });
                         } else {
@@ -530,7 +534,7 @@ export default class DefaultFtpService implements FtpService<
 
                     ApiError.handle([
                         {
-                            condition: Boolean(recoveryTarget),
+                            condition: Boolean(recoveryTarget && !recoveryTarget.resolveCollision),
                             message: "El destino de la copia está ocupado",
                             apiError: ftpCopyFailed
                         }
@@ -555,7 +559,7 @@ export default class DefaultFtpService implements FtpService<
                 await onEntry?.(entry, path.posix.basename(destinationPath));
             }
 
-            await onComplete?.();
+            await onComplete?.({ onConnectionFailure });
         } catch (error) {
             if (onFailure && !this.dependencies.ftpConnectionManager.isActive({ ownerId: authUser.id })) {
                 controller.abort();
@@ -640,42 +644,102 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    async move({ dir, entries, destination, authUser, onEntry, onComplete = async () => {} }: FtpMoveParams) {
+    async move({
+        dir,
+        entries,
+        destination,
+        authUser,
+        onEntry,
+        onComplete,
+        onPrepared,
+        onStart,
+        onApplied,
+        onDeferred,
+        onFailure,
+        recoveryTargets,
+        operationId
+    }: FtpMoveExecutionParams) {
         let releaseSources: Release | undefined;
         const releaseDestinations: Release[] = [];
         const moved: FtpMoveRollbackItem[] = [];
         const pending: FtpMovePending["entries"] = [];
-        const lockedDestinations: { path: string; type: FtpEntry["type"] }[] = [];
-        const id = randomUUID();
+        const lockedDestinations: string[] = [];
+        let id = operationId;
         let retained = false;
+        const deferred: number[] = [];
+        let connectionLost = false;
+        const onConnectionFailure = () => {
+            connectionLost = true;
+        };
+        let persisting: Promise<void> | undefined;
+        const sources = entries.map(({ name }) => path.posix.join(dir, name));
+        const sharedPaths = [
+            ...DefaultFtpService.getParentPaths({ dir }),
+            ...DefaultFtpService.getParentPaths({ dir: destination })
+        ];
+        const reserve = (): string => {
+            id ??= randomUUID();
+            const paths = [...sources, ...lockedDestinations];
+            this.dependencies.ftpConnectionManager.holdTransfer({
+                authUser,
+                operationId: id,
+                paths,
+                sharedPaths,
+                treePaths: paths,
+                release: () => {
+                    releaseDestinations.forEach((release) => release());
+                    releaseSources?.();
+                }
+            });
+            return id;
+        };
         try {
             releaseSources = await this.dependencies.ftpConnectionManager.lockTransfer({
                 authUser,
-                paths: entries.map((entry) => path.posix.join(dir, entry.name)),
-                sharedPaths: [
-                    ...DefaultFtpService.getParentPaths({ dir }),
-                    ...DefaultFtpService.getParentPaths({ dir: destination })
-                ],
-                treePaths: entries
-                    .filter((entry) => entry.type === dirType)
-                    .map((entry) => path.posix.join(dir, entry.name))
+                paths: sources,
+                sharedPaths,
+                treePaths: sources
             });
-            const movedNames = [];
-            for (const item of entries) {
+            const plans: FtpCopyPlan[] = [];
+            const movedNames: string[] = [];
+            if (onPrepared) {
+                for (const { name } of entries) {
+                    const destinationPath = await this.getAvailableRemotePath({
+                        dir: destination,
+                        name,
+                        reservedNames: plans.map(({ destinationPath }) => path.posix.basename(destinationPath)),
+                        authUser,
+                        protectedPath: true,
+                        onConnectionFailure
+                    });
+                    plans.push({ sourcePath: path.posix.join(dir, name), destinationPath });
+                }
+
+                id = await onPrepared({ plans });
+            }
+
+            for (const [index, item] of entries.entries()) {
                 const sourcePath = path.posix.join(dir, item.name);
-                let destinationPath = await this.getAvailableRemotePath({
-                    dir: destination,
-                    name: item.name,
-                    reservedNames: movedNames,
-                    authUser
-                });
+                const recoveryTarget = recoveryTargets?.[index];
+                let destinationPath =
+                    recoveryTarget?.destinationPath ??
+                    plans[index]?.destinationPath ??
+                    (await this.getAvailableRemotePath({
+                        dir: destination,
+                        name: item.name,
+                        reservedNames: movedNames,
+                        authUser,
+                        protectedPath: true,
+                        onConnectionFailure
+                    }));
+                let reconciled = false;
                 let crossDevice = false;
                 while (true) {
                     const releaseDestination = await this.dependencies.ftpConnectionManager.lockTransfer({
                         authUser,
                         paths: [destinationPath],
                         sharedPaths: [],
-                        treePaths: item.type === dirType ? [destinationPath] : []
+                        treePaths: [destinationPath]
                     });
                     let collision;
                     try {
@@ -683,7 +747,34 @@ export default class DefaultFtpService implements FtpService<
                             authUser,
                             pool: "transfer",
                             transfer: true,
+                            onConnectionFailure,
                             callback: async ({ client }) => {
+                                if (recoveryTarget?.partial && !(await client.exists(sourcePath))) {
+                                    ApiError.handle([
+                                        {
+                                            condition: !(await client.exists(destinationPath)),
+                                            message: "No se encontró el origen ni el destino del movimiento",
+                                            apiError: ftpMoveFailed
+                                        }
+                                    ]);
+                                    reconciled = true;
+                                    return false;
+                                }
+
+                                if (onStart && (await client.exists(destinationPath))) {
+                                    return true;
+                                }
+
+                                if (connectionLost) {
+                                    throw new Error("SFTP connection closed");
+                                }
+
+                                persisting = onStart?.({ index, destinationPath });
+                                await persisting;
+                                if (connectionLost) {
+                                    throw new Error("SFTP connection closed");
+                                }
+
                                 let failedAt: number | undefined;
                                 try {
                                     return await DefaultFtpService.renameAvailable({
@@ -716,20 +807,17 @@ export default class DefaultFtpService implements FtpService<
                             }
                         });
                     } catch (error) {
-                        if (crossDevice) {
-                            releaseDestinations.push(releaseDestination);
-                        } else {
-                            releaseDestination();
-                        }
-
+                        releaseDestinations.push(releaseDestination);
+                        lockedDestinations.push(destinationPath);
                         throw error;
                     }
 
                     if (!collision) {
                         releaseDestinations.push(releaseDestination);
-                        lockedDestinations.push({ path: destinationPath, type: item.type });
+                        lockedDestinations.push(destinationPath);
                         if (crossDevice) {
                             pending.push(item);
+                            deferred.push(index);
                         } else {
                             moved.push({ sourcePath, destinationPath, type: item.type, copied: false });
                         }
@@ -741,47 +829,64 @@ export default class DefaultFtpService implements FtpService<
                     destinationPath = await this.getAvailableRemotePath({
                         dir: destination,
                         name: item.name,
-                        reservedNames: movedNames,
-                        authUser
+                        reservedNames: [
+                            ...movedNames,
+                            ...(recoveryTargets ?? plans)
+                                .slice(index + 1)
+                                .map(({ destinationPath }) => path.posix.basename(destinationPath))
+                        ],
+                        authUser,
+                        protectedPath: true,
+                        onConnectionFailure
                     });
                 }
 
                 const movedName = path.posix.basename(destinationPath);
                 movedNames.push(movedName);
-                if (!crossDevice) {
-                    await onEntry(item, movedName);
+                if (crossDevice) {
+                    await onDeferred?.({ index });
+                } else {
+                    await onApplied?.({ index });
+                    if (!reconciled) {
+                        await onEntry(item, movedName);
+                    }
                 }
             }
 
             if (pending.length) {
-                const paths = [
-                    ...entries.map((entry) => path.posix.join(dir, entry.name)),
-                    ...lockedDestinations.map(({ path }) => path)
-                ];
-                const treePaths = [
-                    ...entries
-                        .filter((entry) => entry.type === dirType)
-                        .map((entry) => path.posix.join(dir, entry.name)),
-                    ...lockedDestinations.filter(({ type }) => type === dirType).map(({ path }) => path)
-                ];
-                this.dependencies.ftpConnectionManager.holdTransfer({
-                    authUser,
-                    operationId: id,
-                    paths,
-                    treePaths,
-                    release: () => {
-                        releaseDestinations.forEach((release) => release());
-                        releaseSources?.();
-                    }
-                });
-                this.pendingMoves.set(id, { ownerId: authUser.id, moved });
+                const reservationId = reserve();
+                this.pendingMoves.set(reservationId, { ownerId: authUser.id, moved });
                 retained = true;
-                return { id, entries: pending };
+                return { id: reservationId, entries: pending, ...(onDeferred ? { deferred } : {}) };
             }
 
-            await onComplete();
+            await onComplete?.({ onConnectionFailure });
             return undefined;
         } catch (err) {
+            if (onFailure) {
+                connectionLost ||= !this.dependencies.ftpConnectionManager.isActive({ ownerId: authUser.id });
+                if (persisting) {
+                    await Promise.allSettled([persisting]);
+                }
+
+                if (connectionLost || !releaseSources) {
+                    await onFailure({ connectionLost });
+                } else {
+                    const reservationId = reserve();
+                    retained = true;
+                    try {
+                        await onFailure({ connectionLost, reservationId });
+                    } finally {
+                        this.dependencies.ftpConnectionManager.releaseReservation({
+                            authUser,
+                            operationId: reservationId
+                        });
+                    }
+                }
+
+                throw err;
+            }
+
             const failure = DefaultFtpService.ftpError({
                 message:
                     err instanceof ApiError && err.code === ftpMoveFailed ? err.message : "Error al mover los archivos",
@@ -816,6 +921,135 @@ export default class DefaultFtpService implements FtpService<
         } finally {
             this.pendingMoves.delete(id);
             this.dependencies.ftpConnectionManager.releaseReservation({ authUser, operationId: id });
+        }
+    }
+
+    async withMoveReservation({ id, authUser, paths, execute }: FtpMoveReservationParams) {
+        const roots = paths.flatMap(({ sourcePath, destinationPath }) => [sourcePath, destinationPath]);
+        const sharedPaths = roots.flatMap((remotePath) => {
+            return DefaultFtpService.getParentPaths({ dir: path.posix.dirname(remotePath) });
+        });
+        const release = await this.dependencies.ftpConnectionManager.lockTransfer({
+            authUser,
+            paths: roots,
+            sharedPaths,
+            treePaths: roots
+        });
+        try {
+            this.dependencies.ftpConnectionManager.holdTransfer({
+                authUser,
+                operationId: id,
+                paths: roots,
+                sharedPaths,
+                treePaths: roots,
+                release
+            });
+        } catch (error) {
+            release();
+            throw error;
+        }
+
+        try {
+            await execute();
+        } finally {
+            this.dependencies.ftpConnectionManager.releaseReservation({ authUser, operationId: id });
+        }
+    }
+
+    async restoreMove({
+        authUser,
+        paths,
+        mode,
+        operationId,
+        onRestoring,
+        onRestored,
+        onConnectionFailure
+    }: FtpRestoreMoveParams) {
+        const reserved = paths.flatMap(({ sourcePath, destinationPath }) => [sourcePath, destinationPath]);
+        const release = await this.dependencies.ftpConnectionManager.lockTransfer({
+            authUser,
+            operationId,
+            paths: reserved,
+            sharedPaths: reserved.flatMap((remotePath) => {
+                return DefaultFtpService.getParentPaths({ dir: path.posix.dirname(remotePath) });
+            }),
+            treePaths: reserved
+        });
+        const controller = new AbortController();
+        const { signal } = controller;
+        const onDisconnect = () => {
+            controller.abort();
+            onConnectionFailure();
+        };
+        const failed: Error[] = [];
+        try {
+            for (const [index, { sourcePath, destinationPath, partial }] of [...paths.entries()].reverse()) {
+                let checkpoint: Promise<void> | undefined;
+                try {
+                    await this.dependencies.ftpConnectionManager.execute({
+                        authUser,
+                        pool: "transfer",
+                        transfer: true,
+                        onConnectionFailure: onDisconnect,
+                        callback: async ({ client }) => {
+                            const destination = await client.exists(destinationPath);
+                            signal.throwIfAborted();
+                            if (mode === "rename" && partial && (await client.exists(sourcePath))) {
+                                return;
+                            }
+
+                            if (!destination) {
+                                ApiError.handle([
+                                    {
+                                        condition: !(await client.exists(sourcePath)),
+                                        message: "No se encontró el origen ni el destino del movimiento",
+                                        apiError: ftpMoveFailed
+                                    }
+                                ]);
+                                return;
+                            }
+
+                            ApiError.handle([
+                                {
+                                    condition: destination !== "d" && destination !== "-",
+                                    message: "Tipo de archivo no compatible",
+                                    apiError: ftpMoveFailed
+                                }
+                            ]);
+                            signal.throwIfAborted();
+                            checkpoint = onRestoring({ index });
+                            await checkpoint;
+                            signal.throwIfAborted();
+                            await DefaultFtpService.restoreMovedEntry({
+                                client,
+                                sourcePath,
+                                destinationPath,
+                                type: destination === "d" ? dirType : fileType,
+                                mode,
+                                signal,
+                                ownerId: authUser.id
+                            });
+                        }
+                    });
+                    await onRestored({ index });
+                } catch (error) {
+                    if (signal.aborted) {
+                        if (checkpoint) {
+                            await Promise.allSettled([checkpoint]);
+                        }
+
+                        throw error;
+                    }
+
+                    failed.push(new Error(`Could not restore ${sourcePath} from ${destinationPath}`, { cause: error }));
+                }
+            }
+
+            if (failed.length) {
+                throw new AggregateError(failed, failed.map(({ message }) => message).join("\n"), { cause: failed[0] });
+            }
+        } finally {
+            release();
         }
     }
 
@@ -1487,6 +1721,7 @@ export default class DefaultFtpService implements FtpService<
         onComplete
     }: FtpDeleteParams) {
         let connectionLost = false;
+        let persisting: Promise<void> | undefined;
         try {
             return await this.dependencies.ftpConnectionManager.execute({
                 authUser,
@@ -1507,7 +1742,8 @@ export default class DefaultFtpService implements FtpService<
                 callback: async ({ client }) => {
                     for (const entry of entries) {
                         const remotePath = `${dir}/${entry.name}`;
-                        await onStart?.(entry);
+                        persisting = onStart?.(entry);
+                        await persisting;
                         if (connectionLost) {
                             return;
                         }
@@ -1546,7 +1782,8 @@ export default class DefaultFtpService implements FtpService<
                             return;
                         }
 
-                        await onApplied?.(entry);
+                        persisting = onApplied?.(entry);
+                        await persisting;
                         if (connectionLost) {
                             return;
                         }
@@ -1556,6 +1793,10 @@ export default class DefaultFtpService implements FtpService<
                 }
             });
         } catch (err) {
+            if (connectionLost && persisting) {
+                await Promise.allSettled([persisting]);
+            }
+
             if (connectionLost || recovery) {
                 throw err;
             }
@@ -1576,44 +1817,21 @@ export default class DefaultFtpService implements FtpService<
         authUser: FtpSessionUser;
         moved: FtpMoveRollbackItem[];
     }): Promise<void> {
-        for (const { sourcePath, destinationPath, type, copied } of moved.reverse()) {
+        for (const { sourcePath, destinationPath, type, copied } of [...moved].reverse()) {
             try {
                 await this.dependencies.ftpConnectionManager.execute({
                     authUser,
                     pool: "transfer",
                     transfer: copied,
-                    callback: async ({ client }) => {
-                        if (!copied) {
-                            if (await client.exists(sourcePath)) {
-                                throw new Error("The original path is already occupied");
-                            }
-
-                            await client.rename(destinationPath, sourcePath);
-                            return;
-                        }
-
-                        const createdFiles: string[] = [];
-                        const createdDirs: string[] = [];
-                        try {
-                            await DefaultFtpService.restoreCopiedEntry({
-                                client,
-                                sourcePath: destinationPath,
-                                destinationPath: sourcePath,
-                                type,
-                                createdFiles,
-                                createdDirs
-                            });
-                        } catch (copyError) {
-                            await DefaultFtpService.cleanupCopiedEntries({
-                                client,
-                                ownerId: authUser.id,
-                                createdFiles,
-                                createdDirs
-                            });
-                            throw copyError;
-                        }
-
-                        await DefaultFtpService.deleteEntry({ client, remotePath: destinationPath, type });
+                    callback: ({ client }) => {
+                        return DefaultFtpService.restoreMovedEntry({
+                            client,
+                            sourcePath,
+                            destinationPath,
+                            type,
+                            mode: copied ? "delete" : "rename",
+                            ownerId: authUser.id
+                        });
                     }
                 });
             } catch (error) {
@@ -1627,8 +1845,53 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    private static async restoreCopiedEntry(params: FtpCopyEntryParams): Promise<void> {
-        const { client, sourcePath, destinationPath, type } = params;
+    private static async restoreMovedEntry({
+        client,
+        sourcePath,
+        destinationPath,
+        type,
+        mode,
+        ownerId,
+        signal
+    }: FtpRestoreMovedEntryParams): Promise<void> {
+        if (mode === "rename") {
+            if (await client.exists(sourcePath)) {
+                throw new Error("The original path is already occupied");
+            }
+
+            signal?.throwIfAborted();
+            await client.rename(destinationPath, sourcePath);
+            return;
+        }
+
+        const createdFiles: string[] = [];
+        const createdDirs: string[] = [];
+        try {
+            await DefaultFtpService.restoreCopiedEntry({
+                client,
+                sourcePath: destinationPath,
+                destinationPath: sourcePath,
+                type,
+                createdFiles,
+                createdDirs,
+                signal,
+                repairPartial: Boolean(signal)
+            });
+        } catch (error) {
+            if (!signal?.aborted) {
+                await DefaultFtpService.cleanupCopiedEntries({ client, ownerId, createdFiles, createdDirs });
+            }
+
+            throw error;
+        }
+
+        signal?.throwIfAborted();
+        await DefaultFtpService.deleteEntry({ client, remotePath: destinationPath, type });
+    }
+
+    private static async restoreCopiedEntry(params: FtpRestoreCopiedEntryParams): Promise<void> {
+        const { client, sourcePath, destinationPath, type, signal, repairPartial } = params;
+        signal?.throwIfAborted();
         const existing = await client.exists(destinationPath);
         if (!existing) {
             await DefaultFtpService.copyEntry(params);
@@ -1636,6 +1899,15 @@ export default class DefaultFtpService implements FtpService<
         }
 
         if (type === fileType && existing === "-") {
+            if (repairPartial) {
+                const [copied, original] = await Promise.all([client.stat(sourcePath), client.stat(destinationPath)]);
+                signal?.throwIfAborted();
+                if (copied.size !== original.size) {
+                    await client.delete(destinationPath);
+                    await DefaultFtpService.copyEntry(params);
+                }
+            }
+
             return;
         }
 

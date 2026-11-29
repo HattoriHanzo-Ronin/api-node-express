@@ -13,8 +13,16 @@ import type { UploadedFile } from "../middlewares/middlewares.js";
 import type FtpOperationsFacade from "../../facades/ftp-operations-facade.js";
 import type { FtpFacadeTransferParams } from "./ftp-facade.js";
 import type { FtpOperationDetails } from "../ftp-operations/ftp-operations-mapper.js";
+import type { FtpOperationItem, FtpOperationItemStatus } from "../ftp-operations/ftp-operation-items-model.js";
 import type { FtpOperationCreated } from "../ftp-operations/ftp-operations-facade.js";
-import type { FtpCopyFailure, FtpCopyParams } from "./ftp-service.js";
+import type {
+    FtpCopyFailure,
+    FtpCopyParams,
+    FtpDeleteParams,
+    FtpDirectoryListParams,
+    FtpMoveExecutionParams,
+    FtpRestoreMoveParams
+} from "./ftp-service.js";
 
 export type FtpFacadeDependencies<Transaction = unknown> = {
     ftpService: FtpService<ServerResponse, FtpDownloadStream, UploadedFile, Buffer, FtpSourceEntry>;
@@ -56,3 +64,50 @@ export type FtpCopyTrackingParams = Pick<FtpOperationCreated, "id" | "items"> &
 export type FtpCopyTrackingCallbacks = Required<Pick<FtpCopyParams, "onStart" | "onApplied" | "onFailure">>;
 
 export type FtpCopyFailureContext = Pick<FtpCopyFailure, "error" | "connectionLost"> & { ownerId: string; id?: string };
+
+export type FtpMoveOperation = Pick<FtpOperationDetails, "id" | "items">;
+
+export type FtpMoveExecution = Pick<
+    FtpMoveExecutionParams,
+    "dir" | "entries" | "destination" | "authUser" | "onEntry" | "onComplete"
+> & {
+    operation?: FtpMoveOperation;
+};
+
+export type FtpCompoundMove = Pick<FtpMoveExecution, "dir" | "destination" | "authUser"> & {
+    reservationId: string;
+    move: FtpMoveOperation;
+    parent?: FtpMoveOperation;
+    copy: Pick<FtpOperationDetails, "id" | "status">;
+    deletion?: Pick<FtpOperationDetails, "id" | "status">;
+    entries?: FtpMoveExecution["entries"];
+    onEntry?: FtpMoveExecution["onEntry"];
+    onComplete?: FtpMoveExecution["onComplete"];
+};
+
+export type FtpMoveRollback = FtpMoveOperation &
+    Pick<FtpRestoreMoveParams, "authUser" | "operationId"> & {
+        mode: FtpRestoreMoveParams["mode"] | "copy";
+        children?: string[];
+        parent?: FtpMoveOperation;
+    };
+
+export type FtpMoveItemTracking = Pick<FtpMoveOperation, "items">;
+
+export type FtpMoveDirectories = Pick<FtpMoveExecution, "dir" | "destination" | "authUser">;
+
+export type FtpMoveDirectoryRefresh = FtpMoveDirectories & Pick<FtpDirectoryListParams, "onConnectionFailure">;
+
+export type FtpTrackedItemStatusUpdate = { item: FtpOperationItem; status: FtpOperationItemStatus };
+
+export type FtpMoveFailure = Pick<FtpCopyFailure, "error" | "connectionLost"> &
+    Pick<FtpMoveExecution, "authUser"> & {
+        id?: string;
+    };
+
+export type FtpCopyTargetCleanup = Omit<FtpCopyCleanupParams, "id"> &
+    Pick<FtpDeleteParams, "operationId" | "onConnectionFailure">;
+
+export type FtpMoveEntryLookup = FtpMoveItemTracking &
+    Pick<FtpDirectoryListParams, "dir" | "authUser" | "onConnectionFailure"> &
+    Partial<Pick<FtpMoveDirectories, "destination">>;

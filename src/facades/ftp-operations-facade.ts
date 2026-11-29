@@ -47,7 +47,7 @@ export default interface FtpOperationsFacade<Transaction> {
     create(params: FtpOperationCreate<Transaction>): Promise<FtpOperationCreated>;
 
     /**
-     * Separates the remaining MOVE items into a compound operation
+     * Moves the cross-volume items into one child MOVE
      *
      * @param params.clientTx Transaction
      * @param params.sourceId Original MOVE identifier

@@ -9,6 +9,7 @@ import type {
     FtpDownloadManifestEntry,
     FtpEntry,
     FtpMoveRollbackItem,
+    FtpRestoreMoveParams,
     FtpUploadLifecycle,
     FtpTransferEntry
 } from "./ftp-service.js";
@@ -107,6 +108,16 @@ export type FtpDeleteEntryParams = Pick<FtpCopyEntryParams, "client" | "type"> &
     remotePath: string;
     recursive?: boolean;
 };
+
+export type FtpRestoreMovedEntryParams = Pick<
+    FtpCopyEntryParams,
+    "client" | "sourcePath" | "destinationPath" | "type" | "signal"
+> & {
+    mode: FtpRestoreMoveParams["mode"];
+    ownerId: string;
+};
+
+export type FtpRestoreCopiedEntryParams = FtpCopyEntryParams & { repairPartial?: boolean };
 
 export type FtpPendingMove = { ownerId: string; moved: FtpMoveRollbackItem[] };
 
