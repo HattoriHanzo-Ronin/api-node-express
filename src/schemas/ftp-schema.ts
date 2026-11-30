@@ -1,5 +1,6 @@
 import z, { type RefinementCtx } from "zod";
 import path from "node:path";
+import type { FtpEntry, FtpTransferEntry } from "../types/ftp/ftp-service.js";
 import type { FtpMoveSchemaData, FtpRenameSchemaData } from "../types/ftp/ftp-schema.js";
 import ZodUtils from "../utils/zod-utils.js";
 import { FILE_TYPE } from "../config/constants.js";
@@ -23,14 +24,12 @@ const ENTRY_SCHEMA = z.object({
     type: zodEnumIgnoreCase(z.enum(FILE_TYPES, invalidEnum(FILE_TYPES)), typeRequired),
     name: NAME_SCHEMA
 });
-const ENTRIES_SCHEMA = z.array(ENTRY_SCHEMA, typeRequired).min(1, emptyArray);
 const OFFSET_SCHEMA = z.coerce.number().int().nonnegative().optional();
 const TRANSFER_ENTRY_SCHEMA = z.object({
     type: zodEnumIgnoreCase(z.enum(FILE_TYPES, invalidEnum(FILE_TYPES)), typeRequired),
     path: PATH_SCHEMA,
     size: z.number().int().nonnegative().optional()
 });
-const TRANSFER_ENTRIES_SCHEMA = z.array(TRANSFER_ENTRY_SCHEMA, typeRequired).min(1, emptyArray);
 
 /**
  * Factory for FTP validation schemas
@@ -38,6 +37,11 @@ const TRANSFER_ENTRIES_SCHEMA = z.array(TRANSFER_ENTRY_SCHEMA, typeRequired).min
  * @author HattoriHanzo-Ronin
  */
 export default class FtpSchema {
+    private static readonly DUPLICATE_ENTRIES = "No se puede seleccionar la misma ruta más de una vez";
+    private static readonly ENTRIES_SCHEMA = FtpSchema.uniqueEntriesSchema(ENTRY_SCHEMA);
+    private static readonly COPY_MOVE_SCHEMA = z.object({ dir, entries: FtpSchema.ENTRIES_SCHEMA, destination: dir });
+    private static readonly TRANSFER_ENTRIES_SCHEMA = FtpSchema.uniqueEntriesSchema(TRANSFER_ENTRY_SCHEMA);
+
     /**
      * Returns the directory schema
      *
@@ -79,8 +83,8 @@ export default class FtpSchema {
      *
      * @returns Validation schema
      */
-    static getMoveSchema(): z.ZodObject<{ dir: typeof dir; entries: typeof ENTRIES_SCHEMA; destination: typeof dir }> {
-        return withSuperRefine(z.object({ dir, entries: ENTRIES_SCHEMA, destination: dir }), FtpSchema.moveCases);
+    static getMoveSchema(): typeof FtpSchema.COPY_MOVE_SCHEMA {
+        return withSuperRefine(FtpSchema.COPY_MOVE_SCHEMA, FtpSchema.moveCases);
     }
 
     /**
@@ -88,11 +92,8 @@ export default class FtpSchema {
      *
      * @returns Validation schema
      */
-    static getCopySchema(): z.ZodObject<{ dir: typeof dir; entries: typeof ENTRIES_SCHEMA; destination: typeof dir }> {
-        return withSuperRefine(
-            z.object({ dir, entries: ENTRIES_SCHEMA, destination: dir }),
-            FtpSchema.destinationCases
-        );
+    static getCopySchema(): typeof FtpSchema.COPY_MOVE_SCHEMA {
+        return withSuperRefine(FtpSchema.COPY_MOVE_SCHEMA, FtpSchema.destinationCases);
     }
 
     /**
@@ -113,8 +114,11 @@ export default class FtpSchema {
      *
      * @returns Validation schema
      */
-    static getCreateUploadSchema(): z.ZodObject<{ dir: typeof dir; entries: typeof TRANSFER_ENTRIES_SCHEMA }> {
-        return z.object({ dir, entries: TRANSFER_ENTRIES_SCHEMA });
+    static getCreateUploadSchema(): z.ZodObject<{
+        dir: typeof dir;
+        entries: typeof FtpSchema.TRANSFER_ENTRIES_SCHEMA;
+    }> {
+        return z.object({ dir, entries: FtpSchema.TRANSFER_ENTRIES_SCHEMA });
     }
 
     /**
@@ -144,8 +148,8 @@ export default class FtpSchema {
      *
      * @returns Validation schema
      */
-    static getCreateDownloadSchema(): z.ZodObject<{ dir: typeof dir; entries: typeof ENTRIES_SCHEMA }> {
-        return z.object({ dir, entries: ENTRIES_SCHEMA });
+    static getCreateDownloadSchema(): z.ZodObject<{ dir: typeof dir; entries: typeof FtpSchema.ENTRIES_SCHEMA }> {
+        return z.object({ dir, entries: FtpSchema.ENTRIES_SCHEMA });
     }
 
     /**
@@ -166,9 +170,21 @@ export default class FtpSchema {
      *
      * @returns Validation schema
      */
-    static getDeleteSchema(): z.ZodObject<{ dir: typeof dir; entries: typeof ENTRIES_SCHEMA }> {
+    static getDeleteSchema(): z.ZodObject<{ dir: typeof dir; entries: typeof FtpSchema.ENTRIES_SCHEMA }> {
         const name = NAME_SCHEMA.refine((value) => value !== "." && value !== "..", "Ruta no válida");
-        return z.object({ dir, entries: z.array(ENTRY_SCHEMA.extend({ name }), typeRequired).min(1, emptyArray) });
+        return z.object({ dir, entries: FtpSchema.uniqueEntriesSchema(ENTRY_SCHEMA.extend({ name })) });
+    }
+
+    private static uniqueEntriesSchema<EntrySchema extends z.ZodType<FtpEntry | FtpTransferEntry>>(
+        entrySchema: EntrySchema
+    ): z.ZodArray<EntrySchema> {
+        return z
+            .array(entrySchema, typeRequired)
+            .min(1, emptyArray)
+            .refine((entries) => {
+                const paths = entries.map((entry) => ("path" in entry ? entry.path : entry.name));
+                return new Set(paths).size === entries.length;
+            }, FtpSchema.DUPLICATE_ENTRIES);
     }
 
     private static renameCases({ entry, newName }: FtpRenameSchemaData, ctx: RefinementCtx): void {
