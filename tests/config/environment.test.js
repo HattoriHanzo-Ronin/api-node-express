@@ -23,6 +23,8 @@ const validEnvironment = {
     FTP_WATCHER_POOL_MAX: "1",
     FTP_INTERACTIVE_POOL_MIN: "1",
     FTP_INTERACTIVE_POOL_MAX: "1",
+    FTP_THUMBNAIL_POOL_MIN: "0",
+    FTP_THUMBNAIL_POOL_MAX: "1",
     FTP_TRANSFER_POOL_MIN: "1",
     FTP_TRANSFER_POOL_MAX: "4",
     FTP_MEDIA_SESSION_TIMEOUT: "60000",
@@ -53,6 +55,8 @@ describe("environment", () => {
         setEnvironment(validEnvironment);
         const { ENV } = await import("../../src/config/environment.js");
         expect(ENV).toMatchObject({
+            ftpThumbnailPoolMin: 0,
+            ftpThumbnailPoolMax: 1,
             ftpMaxUploadChunkSize: 0,
             ftpTransferPoolMax: 4,
             jwtAccessTokenExpiresIn: "30min",
@@ -73,6 +77,13 @@ describe("environment", () => {
     it.each(["LOG_LEVEL", "LOG_DIRECTORY", "LOG_RETENTION_WEEKS"])("should require %s", async (key) => {
         setEnvironment(validEnvironment);
         vi.stubEnv(key, undefined);
+        await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
+            code: "CONFIGURATION_INVALID"
+        });
+    });
+
+    it.each(["FTP_THUMBNAIL_POOL_MIN", "FTP_THUMBNAIL_POOL_MAX"])("rejects a blank %s", async (key) => {
+        setEnvironment({ ...validEnvironment, [key]: "" });
         await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
             code: "CONFIGURATION_INVALID"
         });

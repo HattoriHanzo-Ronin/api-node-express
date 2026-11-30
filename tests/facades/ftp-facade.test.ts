@@ -104,6 +104,41 @@ describe("FtpFacade", () => {
     });
 
     describe("queued operations", () => {
+        it("lists a directory without persisting the wait for an interactive connection", async () => {
+            const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+            ftpService.dir.mockImplementation(async () => {
+                await FTP_QUEUE_CONTEXT.getStore()?.onWait();
+                return [];
+            });
+
+            await expect(ftpFacade.dir({ dir: ".", authUser })).resolves.toEqual({
+                hash: expect.any(String),
+                data: []
+            });
+            expect(ftpOperationsFacade.persistQueued).not.toHaveBeenCalled();
+        });
+
+        it("returns a generic error when a queued mkdir cannot be persisted", async () => {
+            const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+            ftpOperationsFacade.persistQueued.mockRejectedValue(
+                new ApiError({
+                    message: "No se pudo registrar la operación en cola",
+                    apiError: "FTP_QUEUE_PERSISTENCE_FAILED"
+                })
+            );
+            ftpService.makeDir.mockImplementation(async () => {
+                await FTP_QUEUE_CONTEXT.getStore()?.onWait();
+            });
+
+            await expect(ftpFacade.makeDir({ dir: ".", name: "docs", authUser })).rejects.toMatchObject({
+                code: "INTERNAL_ERROR",
+                message: "Error inesperado",
+                status: 500,
+                cause: undefined
+            });
+            expect(ftpOperationsFacade.persistQueued).toHaveBeenCalledOnce();
+        });
+
         it("reuses the same operation when COPY queues after planning", async () => {
             const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
             const entries: FtpEntry[] = [{ name: "a.txt", type: "FILE" }];
@@ -816,7 +851,11 @@ describe("FtpFacade", () => {
             ).rejects.toMatchObject({
                 code: "FTP_THUMBNAIL_PENDING"
             });
-            expect(ftpService.dir).toHaveBeenCalledWith({ dir: data.dir, authUser: data.authUser });
+            expect(ftpService.dir).toHaveBeenCalledWith({
+                dir: data.dir,
+                authUser: data.authUser,
+                pool: "thumbnail"
+            });
             await resolveThumbnails!(Buffer.from("thumbnail"));
             await Promise.resolve();
             await Promise.resolve();
@@ -1233,6 +1272,7 @@ describe("FtpFacade", () => {
                 await onComplete({});
             });
             ftpService.getThumbnails.mockImplementation(async ({ callback }) => {
+                expect(FTP_QUEUE_CONTEXT.getStore()).toBeUndefined();
                 await callback({ name: "partial.jpg", thumbnail: generated });
             });
 

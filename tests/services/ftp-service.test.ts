@@ -49,6 +49,8 @@ vi.mock("../../src/config/environment.js", () => ({
         ftpWatcherPoolMax: 1,
         ftpInteractivePoolMin: 1,
         ftpInteractivePoolMax: 1,
+        ftpThumbnailPoolMin: 0,
+        ftpThumbnailPoolMax: 1,
         ftpTransferPoolMin: 1,
         ftpTransferPoolMax: 4,
         ftpMediaSessionTimeout: 60_000,
@@ -364,7 +366,7 @@ describe("FtpService", () => {
             await ftpService.streamMedia({ id, method: "GET", stream: expiredStream });
             expect(expiredStream.statusCode).toBe(204);
             expect(expiredStream.writableEnded).toBe(true);
-            expect(execute).toHaveBeenCalledWith(expect.objectContaining({ pool: "interactive", readOnly: true }));
+            expect(execute).toHaveBeenCalledWith(expect.objectContaining({ pool: "thumbnail", readOnly: true }));
         });
 
         it("streams registered media ranges while thumbnail generation is active", async () => {
@@ -426,7 +428,9 @@ describe("FtpService", () => {
                 ftpService.getThumbnails({ dir: "media", names: ["photo.PNG"], authUser, callback })
             ).rejects.toMatchObject({ code: "FTP_THUMBNAIL_FAILED" });
             await vi.waitFor(() => expect(mockClient.createReadStream).toHaveBeenCalled());
-            mockClient.on.mock.calls.filter(([event]) => event === "close")[1][1]();
+            const close = mockClient.on.mock.calls.filter(([event]) => event === "close").at(-1)?.[1];
+            expect(close).toBeDefined();
+            close();
             await rejected;
             await streamed.promise;
 
