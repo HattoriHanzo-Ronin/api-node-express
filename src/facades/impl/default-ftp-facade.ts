@@ -135,7 +135,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     async getThumbnail({ dir, name, authUser }: FtpThumbnailParams) {
         let bufferMap = this.dependencies.memoryCache.get(authUser.id, dir);
         if (!bufferMap) {
-            await this.listDirectory({ dir, authUser });
+            await this.listDirectory({ dir, authUser, pool: "thumbnail" });
             bufferMap = this.dependencies.memoryCache.get(authUser.id, dir);
         }
 

@@ -3,7 +3,7 @@ import type { UserId } from "../users/users-model.js";
 
 export type FtpSessionUser = VerifiedAccessToken | UserId;
 
-export type FtpPoolType = "watcher" | "interactive" | "transfer";
+export type FtpPoolType = "watcher" | "interactive" | "thumbnail" | "transfer";
 
 export type Release = () => void;
 
@@ -29,7 +29,7 @@ export type ExecuteFtpOperationParams<Client, Result> = {
 };
 
 export type ExecuteRequiredFtpOperationParams<Client, Result> = ExecuteFtpOperationParams<Client, Result> & {
-    pool: "interactive" | "transfer";
+    pool: Exclude<FtpPoolType, "watcher">;
     skipLocked?: false;
 };
 

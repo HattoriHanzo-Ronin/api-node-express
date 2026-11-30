@@ -27,6 +27,8 @@ export type Environment = Readonly<{
     ftpWatcherPoolMax: number;
     ftpInteractivePoolMin: number;
     ftpInteractivePoolMax: number;
+    ftpThumbnailPoolMin: number;
+    ftpThumbnailPoolMax: number;
     ftpTransferPoolMin: number;
     ftpTransferPoolMax: number;
     ftpMediaSessionTimeout: number;
