@@ -19,7 +19,7 @@ import type {
     FtpOperationItemStatus
 } from "../ftp-operations/ftp-operation-items-model.js";
 import type { FTP_OPERATION_TYPE } from "../../config/constants.js";
-import type { FtpOperationType } from "../ftp-operations/ftp-operations-model.js";
+import type { FtpPersistableOperationType } from "../ftp-operations/ftp-operations-model.js";
 import type { FtpOperationCreate, FtpOperationCreated } from "../ftp-operations/ftp-operations-facade.js";
 import type {
     FtpCopyFailure,
@@ -134,7 +134,7 @@ export type FtpMoveEntryLookup = FtpMoveItemTracking &
 
 export type FtpRunQueued<Result> = {
     authUser: FtpSessionUser;
-    type: FtpOperationType;
+    type: FtpPersistableOperationType;
     items?: FtpQueuedItems;
     execute: () => Promise<Result>;
     recovering?: FtpOperationDetails;
@@ -156,7 +156,6 @@ export type FtpQueuedMoveParams = Omit<FtpMoveParams, "onEntry" | "onComplete">;
 export type FtpQueuedDestination = Pick<FtpOperationItem, "destination_path">;
 
 export type FtpFacadeDirectoryList = Omit<FtpDirectoryListParams, "watcher"> & {
-    foreground?: boolean;
     list?: FtpDirectoryReader<FtpSourceEntry>;
 };
 

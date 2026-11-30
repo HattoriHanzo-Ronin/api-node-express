@@ -2,6 +2,8 @@ import type { FTP_OPERATION_TYPE, FTP_OPERATION_STATUS } from "../../config/cons
 
 export type FtpOperationType = (typeof FTP_OPERATION_TYPE)[keyof typeof FTP_OPERATION_TYPE];
 
+export type FtpPersistableOperationType = Exclude<FtpOperationType, (typeof FTP_OPERATION_TYPE)["list"]>;
+
 export type FtpOperationStatus = (typeof FTP_OPERATION_STATUS)[keyof typeof FTP_OPERATION_STATUS];
 
 export type FtpOperation = {
@@ -18,7 +20,7 @@ export type FtpOperationId = Pick<FtpOperation, "id">;
 
 export type FtpOperationInsert<Transaction> = {
     clientTx: Transaction;
-    operation: Pick<FtpOperation, "parent_id" | "user_id" | "type"> & { queued?: boolean };
+    operation: Pick<FtpOperation, "parent_id" | "user_id"> & { type: FtpPersistableOperationType; queued?: boolean };
 };
 
 export type FtpOperationStatusUpdate = FtpOperationId & Pick<FtpOperation, "status">;
