@@ -2726,6 +2726,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     this.dependencies.directoryCache.delete(ownerId, dir);
                 }
             }
+
             if (source && this.dependencies.directoryCache.get(ownerId, dir) === cachedDirectory) {
                 const entries = this.dependencies.ftpMapper.entriesFromSource(source);
                 const hash = DefaultFtpFacade.hashDirectory(entries);
@@ -2735,6 +2736,14 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 }
             }
         } catch (error) {
+            if (
+                error instanceof ApiError &&
+                error.code === API_ERROR.ftpPoolRestoreFailed &&
+                this.dependencies.directoryCache.get(ownerId, dir) === cachedDirectory
+            ) {
+                this.dependencies.directoryCache.delete(ownerId, dir);
+            }
+
             if (!(error instanceof ApiError)) {
                 DefaultFtpFacade.LOGGER.warn({
                     event: backgroundFailed,

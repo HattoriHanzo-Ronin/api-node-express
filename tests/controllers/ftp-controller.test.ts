@@ -41,6 +41,7 @@ describe("FtpController", () => {
             set: vi.fn().mockReturnThis(),
             type: vi.fn().mockReturnThis(),
             attachment: vi.fn().mockReturnThis(),
+            removeHeader: vi.fn(),
             json: vi.fn(),
             send: vi.fn()
         } as unknown as Response;
@@ -320,6 +321,19 @@ describe("FtpController", () => {
                 authUser: req.user,
                 stream: res
             });
+        });
+
+        it("clears attachment headers when a download fails before sending its response", async () => {
+            req.params.id = "550e8400-e29b-41d4-a716-446655440000";
+            req.query.path = "file.txt";
+            const failure = new Error("SFTP connection closed");
+            ftpFacade.downloadEntry.mockRejectedValue(failure);
+
+            await expect(controller.downloadEntry(req, res, NEXT)).rejects.toBe(failure);
+
+            expect(res.removeHeader).toHaveBeenCalledWith("Content-Disposition");
+            expect(res.removeHeader).toHaveBeenCalledWith("Content-Length");
+            expect(res.removeHeader).toHaveBeenCalledWith("Content-Type");
         });
 
         it("should fail with empty entries", async () => {

@@ -145,7 +145,17 @@ export default class FtpController {
         const { params, query, user: authUser } = req;
         const { id, path: entryPath, offset } = validateData({ ...params, ...query }, getDownloadEntrySchema());
         res.attachment(path.posix.basename(entryPath));
-        await this.ftpFacade.downloadEntry({ id, entryPath, offset, authUser, stream: res });
+        try {
+            await this.ftpFacade.downloadEntry({ id, entryPath, offset, authUser, stream: res });
+        } catch (error) {
+            if (!res.headersSent) {
+                res.removeHeader("Content-Disposition");
+                res.removeHeader("Content-Length");
+                res.removeHeader("Content-Type");
+            }
+
+            throw error;
+        }
     };
 
     delete: FtpDeleteHandler = async (req, res) => {

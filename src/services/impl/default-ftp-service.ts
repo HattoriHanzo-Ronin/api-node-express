@@ -65,7 +65,7 @@ import type {
     FtpUploadRollbackResult
 } from "../../types/ftp/ftp-service.js";
 import { randomUUID } from "node:crypto";
-import { Transform } from "node:stream";
+import { PassThrough, Transform } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
 import path from "node:path";
 import ApiError from "../../utils/error/api-error.js";
@@ -1571,32 +1571,31 @@ export default class DefaultFtpService implements FtpService<
                         resolvedEntries.push(resolvedEntry);
                     }
 
-                    const timeout = setTimeout(
-                        () => void this.expireTransfer({ id }).catch(DefaultFtpService.logBackgroundFailure),
-                        ftpTransferSessionTimeout
-                    );
-                    timeout.unref();
-                    const session: FtpDownloadState = {
-                        type: FTP_TRANSFER_TYPE.download,
-                        dir,
-                        ownerId: authUser.id,
-                        startedAt,
-                        timeout,
-                        releaseLocks,
-                        entries: resolvedEntries,
-                        completedEntries: new Set(),
-                        activeDownloads: 0,
-                        activeStreams: new Set()
-                    };
-                    this.transferSessions.set(id, session);
-                    if (!resolvedEntries.some((entry) => entry.type === fileType)) {
-                        releaseLocks!();
-                        session.releaseLocks = undefined;
-                    }
-
                     return { id, totalBytes, entries: resolvedEntries };
                 }
             });
+            const timeout = setTimeout(
+                () => void this.expireTransfer({ id }).catch(DefaultFtpService.logBackgroundFailure),
+                ftpTransferSessionTimeout
+            );
+            timeout.unref();
+            const session: FtpDownloadState = {
+                type: FTP_TRANSFER_TYPE.download,
+                dir,
+                ownerId: authUser.id,
+                startedAt,
+                timeout,
+                releaseLocks,
+                entries: downloadSession.entries,
+                completedEntries: new Set(),
+                activeDownloads: new Set()
+            };
+            this.transferSessions.set(id, session);
+            if (!downloadSession.entries.some((entry) => entry.type === fileType)) {
+                releaseLocks!();
+                session.releaseLocks = undefined;
+            }
+
             return downloadSession;
         } catch (err) {
             releaseLocks?.();
@@ -1632,6 +1631,8 @@ export default class DefaultFtpService implements FtpService<
         let source: ReturnType<SftpClient["createReadStream"]> | undefined;
         let responseClosed = false;
         let sourceFailed = false;
+        const controller = new AbortController();
+        const { signal } = controller;
         const onClose = () => {
             responseClosed = !stream.writableFinished;
         };
@@ -1646,7 +1647,7 @@ export default class DefaultFtpService implements FtpService<
             }
         };
         stream.once("close", onClose);
-        session.activeDownloads += 1;
+        session.activeDownloads.add(controller);
         try {
             await this.dependencies.ftpConnectionManager.execute({
                 authUser,
@@ -1654,17 +1655,36 @@ export default class DefaultFtpService implements FtpService<
                 readOnly: true,
                 transfer: true,
                 paths: session.releaseLocks ? [] : [path.posix.join(session.dir, entryPath)],
+                onConnectionFailure: () => {
+                    sourceFailed = true;
+                    controller.abort();
+                },
                 callback: async ({ client }) => {
                     const remotePath = path.posix.join(session.dir, entryPath);
                     let size;
                     try {
                         ({ size } = await client.stat(remotePath));
                     } catch (error) {
+                        signal.throwIfAborted();
+                        if (error instanceof Error && "code" in error && error.code !== 2 && error.code !== "ENOENT") {
+                            throw error;
+                        }
+
                         throw DefaultFtpService.createStaleDownloadError(
                             error,
                             `User: ${authUser.id}\nTransfer: ${id}\nFile: ${entryPath}`
                         );
                     }
+
+                    signal.throwIfAborted();
+                    ApiError.handle([
+                        {
+                            condition: Boolean(session.cancelled),
+                            message: "Sesión de transferencia no válida",
+                            status: 404,
+                            apiError: ftpDownloadFailed
+                        }
+                    ]);
 
                     if (size !== entry.size) {
                         throw DefaultFtpService.createStaleDownloadError();
@@ -1674,20 +1694,31 @@ export default class DefaultFtpService implements FtpService<
                     stream.setHeader?.("Content-Length", remainingSize);
                     if (!remainingSize) {
                         stream.end();
-                        await finished(stream, { readable: false });
+                        await finished(stream, { readable: false, cleanup: true, signal });
                         return;
                     }
 
                     source = client.createReadStream(remotePath, { start: offset });
                     source.once("error", onSourceError);
                     source.once("close", onSourceClose);
-                    session.activeStreams.add(source);
-                    session.activeStreams.add(stream);
-                    await pipeline(
-                        source,
-                        DefaultFtpService.createSizeValidator({ expectedSize: remainingSize }),
-                        stream
-                    );
+                    const body = new PassThrough();
+                    body.pipe(stream);
+                    try {
+                        await Promise.all([
+                            pipeline(
+                                source,
+                                DefaultFtpService.createSizeValidator({ expectedSize: remainingSize }),
+                                body,
+                                {
+                                    signal
+                                }
+                            ),
+                            finished(stream, { readable: false, cleanup: true, signal })
+                        ]);
+                    } finally {
+                        body.unpipe(stream);
+                        controller.abort();
+                    }
                 }
             });
             session.completedEntries.add(entryPath);
@@ -1703,6 +1734,10 @@ export default class DefaultFtpService implements FtpService<
             clearTimeout(session.timeout);
             this.transferSessions.delete(id);
             await this.cleanupTransfer({ session });
+            if (stream.headersSent !== false) {
+                stream.destroy();
+            }
+
             if (err instanceof ApiError && err.code === ftpDownloadStale) {
                 throw err;
             }
@@ -1726,16 +1761,14 @@ export default class DefaultFtpService implements FtpService<
             if (source) {
                 source.off("error", onSourceError);
                 source.off("close", onSourceClose);
-                session.activeStreams.delete(source);
             }
 
             stream.off("close", onClose);
-            session.activeStreams.delete(stream);
-            session.activeDownloads -= 1;
+            session.activeDownloads.delete(controller);
             const files = session.entries.filter((item) => item.type === fileType);
             const completed = files.every((item) => session.completedEntries.has(item.path));
             if (
-                !session.activeDownloads &&
+                !session.activeDownloads.size &&
                 !session.completionLogged &&
                 this.transferSessions.get(id) === session &&
                 completed
@@ -1749,7 +1782,7 @@ export default class DefaultFtpService implements FtpService<
                 });
             }
 
-            if (!session.activeDownloads && session.releaseLocks && completed) {
+            if (!session.activeDownloads.size && session.releaseLocks && completed) {
                 session.releaseLocks();
                 session.releaseLocks = undefined;
             }
@@ -2399,13 +2432,17 @@ export default class DefaultFtpService implements FtpService<
             return { failed: false, connectionLost: false };
         }
 
-        for (const stream of session.activeStreams) {
-            stream.destroy();
-        }
+        if (session.type === FTP_TRANSFER_TYPE.download) {
+            for (const controller of session.activeDownloads) {
+                controller.abort();
+            }
 
-        if (session.type !== FTP_TRANSFER_TYPE.upload) {
             session.releaseLocks?.();
             return { failed: false, connectionLost: false };
+        }
+
+        for (const stream of session.activeStreams) {
+            stream.destroy();
         }
 
         await Promise.all(session.activeUploads);
@@ -2580,7 +2617,10 @@ export default class DefaultFtpService implements FtpService<
 
         const disconnected = isApiError && cause.code === ftpPoolRestoreFailed;
         const cancelledStream =
-            cancelled && cause instanceof Error && "code" in cause && cause.code === "ERR_STREAM_PREMATURE_CLOSE";
+            cancelled &&
+            cause instanceof Error &&
+            "code" in cause &&
+            (cause.code === "ERR_STREAM_PREMATURE_CLOSE" || cause.code === "ABORT_ERR");
         if (!cancelledStream && (!isApiError || (disconnected && !cancelled))) {
             DefaultFtpService.LOGGER.error({
                 event: LOG_EVENT.sftpOperationFailed,
