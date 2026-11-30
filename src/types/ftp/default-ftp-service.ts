@@ -6,6 +6,7 @@ import type SftpMonitorService from "../../services/sftp-monitor-service.js";
 import type { FtpSessionUser, Release } from "./ftp-connection-manager.js";
 import type {
     FtpCompleteUploadParams,
+    FtpDirectoryListParams,
     FtpDownloadManifestEntry,
     FtpEntry,
     FtpMoveRollbackItem,
@@ -53,6 +54,7 @@ export type FtpUploadState = {
     onExpired?: (params: { id: string }) => Promise<void>;
     startedRoots: Set<string>;
     appliedRoots: Set<string>;
+    finalListing?: { entries?: FtpSourceEntry[] };
     cancelled?: boolean;
     connectionLost?: boolean;
     protectedDirs: string[];
@@ -75,8 +77,8 @@ export type FtpDownloadState = {
     cancelled?: boolean;
 };
 
-export type FtpCompleteUploadInput = Omit<FtpCompleteUploadParams<unknown>, "onComplete"> &
-    Partial<Pick<FtpCompleteUploadParams<unknown>, "onComplete">>;
+export type FtpCompleteUploadInput = Omit<FtpCompleteUploadParams<unknown, FtpSourceEntry>, "onComplete"> &
+    Partial<Pick<FtpCompleteUploadParams<unknown, FtpSourceEntry>, "onComplete">>;
 
 export type FtpTransferCleanupParams = { session?: FtpTransferState };
 
@@ -149,6 +151,8 @@ export type FtpRange = { start: number; end: number; partial: boolean };
 
 export type FtpAvailableNameParams = { name: string; list: Array<{ name: string }> };
 
+export type FtpUploadListingParams = { client: SftpClient; session: FtpUploadState };
+
 export type FtpChunkCounterParams = { entry: FtpUploadEntry; offset: number; maxSize: number };
 
 export type FtpTransferLookup = {
@@ -159,6 +163,7 @@ export type FtpTransferLookup = {
 
 export type FtpAvailablePathParams = {
     dir: string;
+    pool: NonNullable<FtpDirectoryListParams["pool"]>;
     name: string;
     reservedNames?: string[];
     protectedPath?: boolean;

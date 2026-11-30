@@ -39,7 +39,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.dir Directory path
      * @param params.authUser Authenticated user
      * @param [params.watcher] Whether the request is a background watch
-     * @param [params.thumbnail] Whether the listing prepares thumbnail generation
+     * @param [params.pool] Pool used by the operation requesting the listing
      * @param [params.onConnectionFailure] Callback when the connection closes
      * @returns Directory entries or undefined if skipped
      */
@@ -84,7 +84,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.destination Destination directory
      * @param params.authUser Authenticated user
      * @param params.onEntry Entry callback
-     * @param [params.onComplete] Completion callback with the connection failure observer
+     * @param [params.onComplete] Completion callback with the final operation listings when available
      * @param [params.recoveryTargets] Previously recorded destinations and whether a rename was in progress
      * @param [params.operationId] Previously recorded move identifier
      * @param [params.onPrepared] Records resolved paths and returns the move identifier before filesystem changes
@@ -94,7 +94,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param [params.onFailure] Failure and rollback callback
      * @returns Entries requiring a cross-volume move and their operation identifier
      */
-    move(params: FtpMoveExecutionParams): Promise<FtpMovePending | undefined>;
+    move(params: FtpMoveExecutionParams<SourceEntry>): Promise<FtpMovePending | undefined>;
 
     /**
      * Finishes a move and releases its reserved paths
@@ -138,14 +138,14 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param params.authUser Authenticated user
      * @param [params.operationId] Identifier of the operation holding a reservation
      * @param [params.onEntry] Entry callback
-     * @param [params.onComplete] Completion callback with the connection failure observer
+     * @param [params.onComplete] Completion callback with the final operation listings when available
      * @param [params.recoveryTargets] Exact destinations to resume in entry order
      * @param [params.onPrepared] Callback before the first destination is modified
      * @param [params.onStart] Callback before writing an entry
      * @param [params.onApplied] Callback after writing an entry
      * @param [params.onFailure] Callback with cleanup and started-item checkpoints before releasing locks
      */
-    copy(params: FtpCopyParams): Promise<void>;
+    copy(params: FtpCopyParams<SourceEntry>): Promise<void>;
 
     /**
      * Renames an entry
@@ -197,11 +197,11 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      *
      * @param params.id Session identifier
      * @param params.authUser Authenticated user
-     * @param params.onComplete Completion callback
+     * @param [params.onComplete] Completion callback with the saved destination listing
      * @returns Completion result
      */
     completeUpload(params: FtpTransferParams): Promise<{ dir: string }>;
-    completeUpload<Result>(params: FtpCompleteUploadParams<Result>): Promise<Result>;
+    completeUpload<Result>(params: FtpCompleteUploadParams<Result, SourceEntry>): Promise<Result>;
 
     /**
      * Cancels a transfer session
@@ -245,7 +245,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      * @param [params.onConnectionFailure] Callback when the connection closes
      * @param [params.recovery] Whether to resume an interrupted deletion
      * @param [params.recursive] Whether to delete directory contents
-     * @param [params.onComplete] Completion callback
+     * @param [params.onComplete] Completion callback with a listing on the current connection
      */
-    delete(params: FtpDeleteParams): Promise<void>;
+    delete(params: FtpDeleteParams<SourceEntry>): Promise<void>;
 }

@@ -1,5 +1,5 @@
 import type { FILE_TYPE } from "../../config/constants.js";
-import type { FtpSessionUser } from "./ftp-connection-manager.js";
+import type { FtpPoolType, FtpSessionUser } from "./ftp-connection-manager.js";
 
 export type FtpEntryType = (typeof FILE_TYPE)[keyof typeof FILE_TYPE];
 
@@ -11,7 +11,7 @@ export type FtpDirectoryParams = FtpAuthParams & { dir: string };
 
 export type FtpDirectoryListParams = FtpDirectoryParams & {
     watcher?: boolean;
-    thumbnail?: boolean;
+    pool?: Exclude<FtpPoolType, "watcher">;
     onConnectionFailure?: () => void;
 };
 
@@ -32,10 +32,16 @@ export type FtpMakeDirParams = FtpDirectoryParams & FtpMutationCheckpoint & { na
 
 export type FtpEntriesParams = FtpDirectoryParams & { entries: FtpEntry[] };
 
-export type FtpMoveParams = FtpEntriesParams & {
+export type FtpDirectoryReader<SourceEntry> = (dir: string) => Promise<SourceEntry[]>;
+
+export type FtpTransferCompletion<SourceEntry> = Pick<FtpDirectoryListParams, "onConnectionFailure"> & {
+    list?: FtpDirectoryReader<SourceEntry>;
+};
+
+export type FtpMoveParams<SourceEntry = unknown> = FtpEntriesParams & {
     destination: string;
     onEntry: (entry: FtpEntry, newName: string) => Promise<void>;
-    onComplete?: (params: Pick<FtpDirectoryListParams, "onConnectionFailure">) => Promise<void>;
+    onComplete?: (params: FtpTransferCompletion<SourceEntry>) => Promise<void>;
 };
 
 export type FtpMovePending = { id: string; entries: FtpEntry[]; deferred?: number[] };
@@ -58,7 +64,7 @@ export type FtpCopyFailure = {
     forStartedItems: (callback: (params: { index: number }) => Promise<void>) => Promise<void>;
 };
 
-export type FtpMoveExecutionParams = FtpMoveParams &
+export type FtpMoveExecutionParams<SourceEntry = unknown> = FtpMoveParams<SourceEntry> &
     Pick<FtpCopyParams, "recoveryTargets" | "onStart" | "onApplied"> & {
         operationId?: string;
         onPrepared?: (params: { plans: FtpCopyPlan[] }) => Promise<string>;
@@ -66,7 +72,7 @@ export type FtpMoveExecutionParams = FtpMoveParams &
         onFailure?: (params: { connectionLost: boolean; reservationId?: string }) => Promise<void>;
     };
 
-export type FtpCopyParams = Omit<FtpMoveParams, "onEntry"> & {
+export type FtpCopyParams<SourceEntry = unknown> = Omit<FtpMoveParams<SourceEntry>, "onEntry"> & {
     operationId?: string;
     onEntry?: FtpMoveParams["onEntry"];
     recoveryTargets?: FtpCopyRecoveryTarget[];
@@ -111,8 +117,8 @@ export type FtpTransferParams = FtpAuthParams & { id: string };
 
 export type FtpUploadRollbackResult = { failed: boolean; connectionLost: boolean };
 
-export type FtpCompleteUploadParams<Result> = FtpTransferParams & {
-    onComplete: (params: Pick<FtpDirectoryListParams, "dir" | "onConnectionFailure">) => Promise<Result>;
+export type FtpCompleteUploadParams<Result, SourceEntry> = FtpTransferParams & {
+    onComplete: (params: { dir: string; entries: SourceEntry[] }) => Promise<Result>;
 };
 
 export type FtpTransferFileParams = FtpTransferParams & { entryPath: string; offset?: number };
@@ -121,14 +127,14 @@ export type FtpUploadParams<File> = FtpTransferFileParams & { file?: File };
 
 export type FtpDownloadParams<Stream> = FtpTransferFileParams & { stream: Stream };
 
-export type FtpDeleteParams = FtpDirectoryParams &
+export type FtpDeleteParams<SourceEntry = unknown> = FtpDirectoryParams &
     ({ entries: FtpEntry[]; recovery?: false } | { entries: Pick<FtpEntry, "name">[]; recovery: true }) & {
         operationId?: string;
         onEntry?: (entry: FtpEntry) => Promise<void>;
         onStart?: (entry: Pick<FtpEntry, "name">) => Promise<void>;
         onApplied?: (entry: Pick<FtpEntry, "name">) => Promise<void>;
         onConnectionFailure?: () => void;
-        onComplete?: () => Promise<void>;
+        onComplete?: (params: { list: FtpDirectoryReader<SourceEntry> }) => Promise<void>;
         recursive?: boolean;
     };
 
