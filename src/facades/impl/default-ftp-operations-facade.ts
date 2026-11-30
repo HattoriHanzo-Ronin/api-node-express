@@ -133,7 +133,7 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
         return this.dependencies.ftpOperationItemsService.updateStatus({ id, status });
     }
 
-    async updateItemDestination(params: FtpOperationItemDestinationUpdate) {
+    async updateItemDestination(params: FtpOperationItemDestinationUpdate<Transaction>) {
         return this.dependencies.ftpOperationItemsService.updateDestination(params);
     }
 }

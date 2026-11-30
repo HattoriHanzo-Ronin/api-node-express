@@ -16,9 +16,9 @@ import type { FtpOperationDetails } from "../ftp-operations/ftp-operations-mappe
 import type {
     FtpOperationItem,
     FtpOperationInsertedItem,
-    FtpOperationItemDestinationUpdate,
     FtpOperationItemStatus
 } from "../ftp-operations/ftp-operation-items-model.js";
+import type { FTP_OPERATION_TYPE } from "../../config/constants.js";
 import type { FtpOperationType } from "../ftp-operations/ftp-operations-model.js";
 import type { FtpOperationCreate, FtpOperationCreated } from "../ftp-operations/ftp-operations-facade.js";
 import type {
@@ -66,7 +66,12 @@ export type FtpRollbackUploadParams = FtpFacadeTransferParams & { cancelled: boo
 
 export type FtpRecoverOperationParams = { operation: FtpOperationDetails; authUser: FtpSessionUser };
 
-export type FtpCopyCleanupParams = Pick<FtpOperationDetails, "id" | "items"> &
+export type FtpPendingRecoveryParams = FtpOwnerParams & {
+    type: (typeof FTP_OPERATION_TYPE)["copy" | "move" | "delete" | "upload"];
+    operations: FtpOperationDetails[];
+};
+
+export type FtpOperationCleanupParams = Pick<FtpOperationDetails, "id" | "items"> &
     Pick<FtpRecoverOperationParams, "authUser">;
 
 export type FtpCopyTrackingParams = Pick<FtpOperationCreated, "id" | "items"> &
@@ -119,7 +124,7 @@ export type FtpTrackedItemStatusUpdate = {
     status: FtpOperationItemStatus;
 };
 
-export type FtpCopyTargetCleanup = Omit<FtpCopyCleanupParams, "id"> &
+export type FtpRollbackTargetCleanup = Omit<FtpOperationCleanupParams, "id"> &
     Pick<FtpDeleteParams, "operationId" | "onConnectionFailure">;
 
 export type FtpMoveEntryLookup = FtpMoveItemTracking &
@@ -147,7 +152,7 @@ export type FtpQueuedRequest = {
 
 export type FtpQueuedMoveParams = Omit<FtpMoveParams, "onEntry" | "onComplete">;
 
-export type FtpQueuedDestination = Pick<FtpOperationItemDestinationUpdate, "destination_path">;
+export type FtpQueuedDestination = Pick<FtpOperationItem, "destination_path">;
 
 export type FtpFacadeDirectoryList = FtpDirectoryListParams & { foreground?: boolean };
 

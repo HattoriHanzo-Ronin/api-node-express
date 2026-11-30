@@ -530,6 +530,7 @@ export default class DefaultFtpService implements FtpService<
                         } else {
                             releaseDestinations.push(releaseDestination);
                         }
+
                         if (!collision) {
                             break;
                         }
@@ -612,10 +613,12 @@ export default class DefaultFtpService implements FtpService<
                 try {
                     await this.delete({
                         dir: destination,
-                        entries: [...createdRoots].map(([remotePath, type]) => ({
-                            name: path.posix.basename(remotePath),
-                            type
-                        })),
+                        entries: [...createdRoots].map(([remotePath, type]) => {
+                            return {
+                                name: path.posix.basename(remotePath),
+                                type
+                            };
+                        }),
                         authUser,
                         operationId: cleanupId,
                         onConnectionFailure: () => controller.abort()
@@ -999,6 +1002,12 @@ export default class DefaultFtpService implements FtpService<
         onRestored,
         onConnectionFailure
     }: FtpRestoreMoveParams) {
+        const controller = new AbortController();
+        const { signal } = controller;
+        const onDisconnect = () => {
+            controller.abort();
+            onConnectionFailure();
+        };
         const reserved = paths.flatMap(({ sourcePath, destinationPath }) => [sourcePath, destinationPath]);
         const release = await this.dependencies.ftpConnectionManager.lockTransfer({
             authUser,
@@ -1007,14 +1016,9 @@ export default class DefaultFtpService implements FtpService<
             sharedPaths: reserved.flatMap((remotePath) => {
                 return DefaultFtpService.getParentPaths({ dir: path.posix.dirname(remotePath) });
             }),
-            treePaths: reserved
+            treePaths: reserved,
+            onConnectionFailure: onDisconnect
         });
-        const controller = new AbortController();
-        const { signal } = controller;
-        const onDisconnect = () => {
-            controller.abort();
-            onConnectionFailure();
-        };
         const failed: Error[] = [];
         try {
             for (const [index, { sourcePath, destinationPath, partial }] of [...paths.entries()].reverse()) {
@@ -1271,6 +1275,7 @@ export default class DefaultFtpService implements FtpService<
                 this.transferSessions.delete(id);
                 await this.cleanupTransfer({ session });
             }
+
             throw DefaultFtpService.ftpError({
                 message: "Error al preparar la subida",
                 apiError: ftpUploadFailed,
@@ -1361,6 +1366,7 @@ export default class DefaultFtpService implements FtpService<
                                 await checkpoint;
                                 session.startedRoots.add(root);
                             }
+
                             DefaultFtpService.ensureUploadActive(session);
                             try {
                                 await client.put(Buffer.alloc(0), remotePath, {
@@ -1401,6 +1407,7 @@ export default class DefaultFtpService implements FtpService<
                             checkpoint = session.lifecycle?.applied({ root });
                             await checkpoint;
                         }
+
                         return { nextOffset: entry.receivedBytes };
                     }
                 });

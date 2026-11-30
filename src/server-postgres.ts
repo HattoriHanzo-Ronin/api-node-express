@@ -93,15 +93,7 @@ const directoryCache = new DirectoryCache();
 const sftpMonitorService = new DefaultSftpMonitorService();
 const ftpConnectionManager = new FtpPooledConnectionManager({
     sftpMonitorService,
-    onPoolsReady: async ({ ownerId }): Promise<void> => {
-        await Promise.all([
-            ftpFacade.recoverDeletes({ ownerId }),
-            ftpFacade.recoverUploads({ ownerId }),
-            ftpFacade.recoverCopies({ ownerId }),
-            ftpFacade.recoverMoves({ ownerId })
-        ]);
-        await ftpFacade.recoverQueued({ ownerId });
-    }
+    onPoolsReady: ({ ownerId }): Promise<void> => ftpFacade.recoverOperations({ ownerId })
 });
 const ftpService = new DefaultFtpService({ ftpConnectionManager, sftpMonitorService });
 const ftpOperationsService = new DefaultFtpOperationsService({ ftpOperationsModel: DefaultFtpOperationsModel });

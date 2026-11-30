@@ -114,7 +114,8 @@ export default interface FtpOperationsFacade<Transaction> {
      * @param params.id Item identifier
      * @param params.destination_path Destination path
      * @param [params.status] Item status to save with the destination
+     * @param [params.clientTx] Transaction for the update
      * @returns Updated item identifier or null
      */
-    updateItemDestination(params: FtpOperationItemDestinationUpdate): Promise<FtpOperationItemId | null>;
+    updateItemDestination(params: FtpOperationItemDestinationUpdate<Transaction>): Promise<FtpOperationItemId | null>;
 }

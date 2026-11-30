@@ -69,9 +69,11 @@ export default class DefaultFtpOperationItemsModel {
     static async updateDestination({
         id,
         destination_path,
-        status
-    }: FtpOperationItemDestinationUpdate): Promise<FtpOperationItemId | null> {
-        return DefaultFtpOperationItemsModel.CLIENT.oneOrNone<FtpOperationItemId>(
+        status,
+        clientTx
+    }: FtpOperationItemDestinationUpdate<ITask<unknown>>): Promise<FtpOperationItemId | null> {
+        const client = clientTx ?? DefaultFtpOperationItemsModel.CLIENT;
+        return client.oneOrNone<FtpOperationItemId>(
             "update ftp_operation_items set destination_path = $2, status = coalesce($3, status) where id = $1 returning id",
             [id, destination_path, status ?? null]
         );
