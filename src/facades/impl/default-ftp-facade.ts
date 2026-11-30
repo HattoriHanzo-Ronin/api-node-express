@@ -125,7 +125,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     constructor(private readonly dependencies: FtpFacadeDependencies<Transaction>) {}
 
     async dir({ dir, authUser }: FtpFacadeDirectoryParams) {
-        return this.listDirectory({ dir, authUser, foreground: true });
+        return this.listDirectory({ dir, authUser });
     }
 
     async streamMedia({ id, range, method, stream }: FtpMediaParams<ServerResponse>) {
@@ -922,6 +922,10 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 
             return result;
         } catch (error) {
+            if (error instanceof ApiError && error.code === ftpQueuePersistenceFailed) {
+                throw new ApiError({ message: "Error inesperado" });
+            }
+
             const queued = await request.checkpoint?.catch(() => undefined);
             await request.mutation?.catch(() => {});
             if (queued && !executed && !request.prepared && !request.connectionLost) {
@@ -1898,7 +1902,6 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         authUser,
         pool,
         onConnectionFailure,
-        foreground,
         list = (directory) => {
             return this.dependencies.ftpService.dir({
                 dir: directory,
@@ -1908,14 +1911,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             });
         }
     }: FtpFacadeDirectoryList): Promise<FtpDirectoryResponse> {
-        const source = foreground
-            ? await this.runQueued({
-                  authUser,
-                  type: FTP_OPERATION_TYPE.list,
-                  items: [{ source_path: dir, destination_path: null }],
-                  execute: () => list(dir)
-              })
-            : await list(dir);
+        const source = await list(dir);
         const result = this.dependencies.ftpMapper.entriesFromSource(source);
         this.syncThumbnails({ dir, entries: result, authUser });
         const hash = await this.watchDirectory({ dir, authUser, entries: result });
@@ -2525,7 +2521,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 
         if (jobs.size) {
             this.thumbnailJobs.set(jobKey, activeJobs);
-            void this.getThumbnails({ dir, authUser, jobKey, jobs });
+            void FTP_QUEUE_CONTEXT.exit(() => this.getThumbnails({ dir, authUser, jobKey, jobs }));
         }
     }
 
