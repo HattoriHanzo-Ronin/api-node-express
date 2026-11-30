@@ -35,6 +35,13 @@
 @destination = backup
 @uploadId = PASTE_UPLOAD_SESSION_ID
 @downloadId = PASTE_DOWNLOAD_SESSION_ID
+@recoveryDir = ftp-recovery-source
+@recoveryDestination = ftp-recovery-destination
+@recoveryFile = large.bin
+@recoveryFolder = many-files
+@recoveryUploadId = PASTE_RECOVERY_UPLOAD_SESSION_ID
+@recoveryUploadPath = large.bin
+@recoveryDownloadId = PASTE_RECOVERY_DOWNLOAD_SESSION_ID
 
 ############################################################
 # List directory
@@ -596,7 +603,7 @@ Content-Type: application/json
 #   "message": "Error al validar los datos",
 #   "details": [
 #       {
-#           "field": "name",
+#           "field": "entries.0.name",
 #           "message": "Error de formato"
 #       }
 #   ]
@@ -637,24 +644,302 @@ Content-Type: application/json
 ###
 
 ############################################################
-# Controlled service error
+# Validation Error - Duplicate paths
 #
-# How to reproduce:
-# - Stop FTP server.
-# - Use invalid FTP credentials.
-# - Use invalid FTP host.
-#
-# Expected:
-# Status: 500
-#
+# Expected for all five requests:
+# Status: 400
 # Response:
 # {
-#   "code": "FTP_DIR_FAILED",
-#   "message": "Error al listar la carpeta"
+#   "code": "VALIDATION_FAILED",
+#   "message": "Error al validar los datos",
+#   "details": [
+#       {
+#           "field": "entries",
+#           "message": "No se puede seleccionar la misma ruta más de una vez"
+#       }
+#   ]
+# }
+############################################################
+
+POST {{baseUrl}}/copy
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "destination": "{{destination}}",
+    "entries": [
+        { "name": "{{fileName}}", "type": "FILE" },
+        { "name": " {{fileName}} ", "type": "DIR" }
+    ]
+}
+
+###
+
+# Validation Error - Duplicate move entries
+POST {{baseUrl}}/move
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "destination": "{{destination}}",
+    "entries": [
+        { "name": "{{fileName}}", "type": "FILE" },
+        { "name": "{{fileName}}", "type": "FILE" }
+    ]
+}
+
+###
+
+# Validation Error - Duplicate deletion entries
+DELETE {{baseUrl}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "entries": [
+        { "name": "{{fileName}}", "type": "FILE" },
+        { "name": "{{fileName}}", "type": "FILE" }
+    ]
+}
+
+###
+
+# Validation Error - Duplicate download entries
+POST {{baseUrl}}/downloads
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "entries": [
+        { "name": "{{fileName}}", "type": "FILE" },
+        { "name": "{{fileName}}", "type": "FILE" }
+    ]
+}
+
+###
+
+# Validation Error - Duplicate upload paths
+POST {{baseUrl}}/uploads
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "entries": [
+        { "path": "photos/{{fileName}}", "type": "FILE" },
+        { "path": " photos/{{fileName}} ", "type": "FILE" }
+    ]
+}
+
+###
+
+############################################################
+# List a directory while SFTP is unavailable
+#
+# Stop SFTP before sending the request.
+#
+# Expected:
+# Status: 503
+# Response:
+# {
+#   "code": "FTP_POOL_RESTORE_FAILED",
+#   "message": "Servidor desconectado"
 # }
 ############################################################
 
 GET {{baseUrl}}
+Authorization: Bearer {{token}}
+
+###
+
+############################################################
+# Interrupted operations that resume after reconnecting
+#
+# Run each case with separate disposable data in the recovery directories.
+# For COPY, use a large file. For MOVE, put the source and destination on
+# different filesystems and run the local SFTP monitor. For DELETE, use a
+# directory with enough entries for the deletion to remain in progress.
+# Stop SFTP once the operation is recorded and still running or queued.
+# For MKDIR and RENAME, first hold a conflicting path with another operation,
+# send the request and stop SFTP while the request is queued.
+#
+# Expected while SFTP is stopped:
+# Status: 500 for an operation already recorded for recovery
+# Response:
+# {
+#   "code": "<FTP operation code shown below>",
+#   "message": "Servidor desconectado",
+#   "details": [{ "message": "La operación se reanudará al reconectar." }]
+# }
+#
+# Restart SFTP and list a directory as the same user to trigger recovery.
+# Check the resulting paths with the listings below after recovery finishes.
+# COPY preserves the source. MOVE leaves the file at the destination only.
+# DELETE removes the directory. MKDIR and RENAME leave the requested names.
+############################################################
+
+# FTP_COPY_INTERRUPTED
+POST {{baseUrl}}/copy
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "dir": "{{recoveryDir}}",
+    "destination": "{{recoveryDestination}}",
+    "entries": [{ "name": "{{recoveryFile}}", "type": "FILE" }]
+}
+
+###
+
+# FTP_MOVE_INTERRUPTED
+POST {{baseUrl}}/move
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "dir": "{{recoveryDir}}",
+    "destination": "{{recoveryDestination}}",
+    "entries": [{ "name": "{{recoveryFile}}", "type": "FILE" }]
+}
+
+###
+
+# FTP_DELETE_INTERRUPTED
+DELETE {{baseUrl}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "dir": "{{recoveryDir}}",
+    "entries": [{ "name": "{{recoveryFolder}}", "type": "DIR" }]
+}
+
+###
+
+# FTP_MKDIR_INTERRUPTED
+POST {{baseUrl}}/mkdir
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "dir": "{{recoveryDir}}",
+    "name": "queued-folder"
+}
+
+###
+
+# FTP_RENAME_INTERRUPTED
+POST {{baseUrl}}/rename
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "dir": "{{recoveryDir}}",
+    "entry": { "name": "{{recoveryFile}}", "type": "FILE" },
+    "newName": "renamed.bin"
+}
+
+###
+
+# Inspect the source directory after reconnecting
+GET {{baseUrl}}?dir={{recoveryDir}}
+Authorization: Bearer {{token}}
+
+###
+
+# Inspect the destination directory after reconnecting
+GET {{baseUrl}}?dir={{recoveryDestination}}
+Authorization: Bearer {{token}}
+
+###
+
+############################################################
+# Prepare an upload to interrupt during the file stream
+#
+# Prepare a local large.bin next to this file. Keep its size within
+# FTP_MAX_UPLOAD_CHUNK_SIZE when the limit is enabled.
+# Set recoveryUploadId and recoveryUploadPath from the response.
+#
+# Expected:
+# Status: 201
+############################################################
+
+POST {{baseUrl}}/uploads
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "dir": "{{recoveryDir}}",
+    "entries": [{ "path": "{{recoveryFile}}", "type": "FILE" }]
+}
+
+###
+
+############################################################
+# Interrupt an upload
+#
+# Stop SFTP once the server starts receiving file bytes.
+#
+# Expected:
+# Status: 503
+# Response:
+# {
+#   "code": "FTP_POOL_RESTORE_FAILED",
+#   "message": "Servidor desconectado"
+# }
+#
+# Restart SFTP and list the directory as the same user.
+# After recovery finishes, the partial upload must be gone.
+############################################################
+
+PUT {{baseUrl}}/uploads/{{recoveryUploadId}}/entries?path={{recoveryUploadPath}}&offset=0
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=Boundary
+
+--Boundary
+Content-Disposition: form-data; name="file"; filename="{{recoveryFile}}"
+Content-Type: application/octet-stream
+
+< ./large.bin
+--Boundary--
+
+###
+
+############################################################
+# Prepare a download to interrupt during the file stream
+#
+# The recovery source directory must already contain a large file.
+# Copy the returned ID into recoveryDownloadId.
+#
+# Expected:
+# Status: 201
+############################################################
+
+POST {{baseUrl}}/downloads
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "dir": "{{recoveryDir}}",
+    "entries": [{ "name": "{{recoveryFile}}", "type": "FILE" }]
+}
+
+###
+
+############################################################
+# Interrupt a download
+#
+# Stop SFTP after receiving the HTTP 200 headers and some file bytes.
+#
+# Expected:
+# The response stream closes before reaching Content-Length.
+# The HTTP client reports an incomplete download.
+#
+# If SFTP stops before the headers are sent, expect HTTP 503 with
+# FTP_POOL_RESTORE_FAILED and no attachment headers.
+# After restarting SFTP, recreate the download session for another attempt.
+############################################################
+
+GET {{baseUrl}}/downloads/{{recoveryDownloadId}}/entries?path={{recoveryFile}}&offset=0
 Authorization: Bearer {{token}}
 
 ###

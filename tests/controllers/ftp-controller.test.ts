@@ -347,6 +347,46 @@ describe("FtpController", () => {
         });
     });
 
+    describe("duplicate paths", () => {
+        const DUPLICATE_PATH_ERROR = {
+            status: 400,
+            code: "VALIDATION_FAILED",
+            details: [{ field: "entries", message: "No se puede seleccionar la misma ruta más de una vez" }]
+        };
+
+        it.each([
+            ["copy", { destination: "target" }],
+            ["move", { destination: "target" }],
+            ["delete", {}],
+            ["createDownload", {}]
+        ] as const)("rejects duplicate paths in %s even when their types differ", async (operation, options) => {
+            req.body = {
+                ...options,
+                dir: "files",
+                entries: [
+                    { name: "same", type: "FILE" },
+                    { name: " same ", type: "DIR" }
+                ]
+            };
+
+            await expect(controller[operation](req, res, NEXT)).rejects.toMatchObject(DUPLICATE_PATH_ERROR);
+            expect(ftpFacade[operation]).not.toHaveBeenCalled();
+        });
+
+        it("rejects duplicate upload paths after trimming", async () => {
+            req.body = {
+                dir: "files",
+                entries: [
+                    { path: "photos/dog.jpg", type: "FILE" },
+                    { path: " photos/dog.jpg ", type: "FILE" }
+                ]
+            };
+
+            await expect(controller.createUpload(req, res, NEXT)).rejects.toMatchObject(DUPLICATE_PATH_ERROR);
+            expect(ftpFacade.createUpload).not.toHaveBeenCalled();
+        });
+    });
+
     describe("delete", () => {
         it("should delete ftp entries", async () => {
             const entries = [{ name: "file.txt", type: "file" }];
