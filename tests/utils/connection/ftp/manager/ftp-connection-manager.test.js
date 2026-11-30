@@ -416,6 +416,32 @@ describe("FtpPooledConnectionManager", () => {
         expect(createClient).toHaveBeenCalledTimes(6);
     });
 
+    it("opens a second interactive connection only when a request outlasts the scale wait", async () => {
+        await manager.closeAll();
+        manager = await createConfiguredManager({
+            createClient,
+            closeClient,
+            environment: { ftpInteractivePoolMax: 2 }
+        });
+        await manager.touch({ authUser });
+        expect(createClient).toHaveBeenCalledTimes(3);
+
+        const busy = deferred();
+        const first = manager.execute({ authUser, pool: "interactive", callback: () => busy.promise });
+        await vi.advanceTimersByTimeAsync(0);
+        const callback = vi.fn(async () => "listed");
+        const waiting = manager.execute({ authUser, pool: "interactive", callback });
+        await vi.advanceTimersByTimeAsync(testEnvironment.ftpScaleWait - 1);
+        expect(callback).not.toHaveBeenCalled();
+        expect(createClient).toHaveBeenCalledTimes(3);
+
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(waiting).resolves.toBe("listed");
+        expect(createClient).toHaveBeenCalledTimes(4);
+        busy.resolve();
+        await first;
+    });
+
     it("opens the configured minimum connections for the transfer pool", async () => {
         await manager.closeAll();
         vi.clearAllMocks();
@@ -949,7 +975,7 @@ describe("FtpPooledConnectionManager", () => {
 
     it.each([
         ["ftpWatcherPoolMax", 2],
-        ["ftpInteractivePoolMax", 2],
+        ["ftpInteractivePoolMax", 3],
         ["ftpTransferPoolMax", 5]
     ])("rejects %s above the per-user limit", async (key, value) => {
         await manager.closeAll();
