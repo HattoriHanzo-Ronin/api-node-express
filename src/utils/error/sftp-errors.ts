@@ -11,6 +11,20 @@ export default class SftpErrors {
     private static readonly SERVICE_UNAVAILABLE = 503;
 
     /**
+     * Identifies a closed SFTP connection, session or manager
+     *
+     * @param error Reported error
+     * @returns Whether the SFTP interruption was reported by the connection manager
+     */
+    static isDisconnection(error: unknown): boolean {
+        const { ftpManagerClosed, ftpPoolRestoreFailed, ftpSessionClosed } = API_ERROR;
+        return (
+            error instanceof ApiError &&
+            (error.code === ftpPoolRestoreFailed || error.code === ftpSessionClosed || error.code === ftpManagerClosed)
+        );
+    }
+
+    /**
      * Creates the application error for a disconnected SFTP server
      *
      * @param [params.cause] Original failure

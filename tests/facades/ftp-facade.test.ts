@@ -133,6 +133,40 @@ describe("FtpFacade", () => {
             });
         });
 
+        it("updates distinct queued copy items in the preparation transaction for a repeated origin", async () => {
+            const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
+            const entry: FtpEntry = { name: "a.txt", type: "FILE" };
+            const plans = [1, 2].map((index) => ({
+                sourcePath: "source/a.txt",
+                destinationPath: `target/a (${index}).txt`
+            }));
+            ftpService.copy.mockImplementation(async ({ onPrepared, onStart, onApplied, onComplete }) => {
+                await FTP_QUEUE_CONTEXT.getStore()?.onWait();
+                await onPrepared({ plans });
+                for (const [index, { destinationPath }] of plans.entries()) {
+                    await onStart({ index, destinationPath });
+                    await onApplied({ index });
+                }
+
+                await onComplete({});
+            });
+
+            await ftpFacade.copy({ dir: "source", entries: [entry, entry], destination: "target", authUser });
+
+            expect(ftpOperationsFacade.updateItemDestination).toHaveBeenNthCalledWith(1, {
+                clientTx: {},
+                id: "item-0",
+                destination_path: "target/a (1).txt"
+            });
+            expect(ftpOperationsFacade.updateItemDestination).toHaveBeenNthCalledWith(2, {
+                clientTx: {},
+                id: "item-1",
+                destination_path: "target/a (2).txt"
+            });
+            expect(ftpOperationsFacade.updateItemStatus).toHaveBeenCalledWith({ id: "item-0", status: "APPLIED" });
+            expect(ftpOperationsFacade.updateItemStatus).toHaveBeenCalledWith({ id: "item-1", status: "APPLIED" });
+        });
+
         it("propagates a download connection failure without persisting the wait", async () => {
             const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
             const entries: FtpEntry[] = [{ name: "a.txt", type: "FILE" }];
@@ -207,7 +241,7 @@ describe("FtpFacade", () => {
             ftpOperationsFacade.getById.mockResolvedValue(operation);
             ftpService.dir.mockResolvedValue([{ name: "b.txt", type: "-", size: 10, modifyTime: 1 }]);
 
-            await ftpFacade.recoverQueued({ ownerId: "user-id" });
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
 
             expect(ftpService.rename).not.toHaveBeenCalled();
             expect(ftpOperationsFacade.updateItemStatus).toHaveBeenCalledExactlyOnceWith({
@@ -216,6 +250,35 @@ describe("FtpFacade", () => {
             });
             expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledExactlyOnceWith({
                 id: "rename",
+                status: "COMPLETED"
+            });
+        });
+
+        it("recovers a queued delete from its source path", async () => {
+            const operation = {
+                id: "delete-id",
+                type: "DELETE",
+                parent_id: null,
+                status: "QUEUED",
+                items: [{ id: "item-id", source_path: "files/a.txt", destination_path: null, status: "PENDING" }]
+            };
+            ftpOperationsFacade.getAll.mockResolvedValueOnce([]).mockResolvedValueOnce([operation]);
+            ftpOperationsFacade.getById.mockResolvedValue(operation);
+            ftpService.dir.mockResolvedValueOnce([{ name: "a.txt", type: "-", size: 10, modifyTime: 1 }]);
+            ftpService.delete.mockImplementation(async ({ entries, onStart, onApplied, onComplete }) => {
+                await onStart(entries[0]);
+                await onApplied(entries[0]);
+                await onComplete();
+            });
+
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
+
+            expect(ftpOperationsFacade.create).not.toHaveBeenCalled();
+            expect(ftpService.delete).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ dir: "files", entries: [{ name: "a.txt", type: "FILE" }] })
+            );
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenLastCalledWith({
+                id: operation.id,
                 status: "COMPLETED"
             });
         });
@@ -238,9 +301,13 @@ describe("FtpFacade", () => {
             ftpOperationsFacade.getById.mockImplementation(({ id }) => queued.find((operation) => operation.id === id));
             ftpService.makeDir.mockImplementation(async ({ name, onApplying }) => onApplying(`files/${name}`));
 
-            await ftpFacade.recoverQueued({ ownerId: "user-id" });
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
 
-            expect(ftpOperationsFacade.getAll).toHaveBeenCalledExactlyOnceWith({
+            expect(ftpOperationsFacade.getAll).toHaveBeenNthCalledWith(1, {
+                userId: "user-id",
+                statuses: ["PENDING", "ROLLING_BACK"]
+            });
+            expect(ftpOperationsFacade.getAll).toHaveBeenNthCalledWith(2, {
                 userId: "user-id",
                 statuses: ["QUEUED"],
                 orderBy: "queue_position"
@@ -261,6 +328,37 @@ describe("FtpFacade", () => {
     });
 
     describe("read operations", () => {
+        it.each([
+            ["COPY", false],
+            ["COPY", true],
+            ["UPLOAD", false],
+            ["UPLOAD", true]
+        ])("records the outcome of %s cleanup with disconnection=%s", async (type, disconnected) => {
+            const operation = {
+                id: "operation-id",
+                type,
+                parent_id: null,
+                status: "ROLLING_BACK",
+                items: [{ id: "item-id", destination_path: "target/a.txt", status: "APPLYING" }]
+            };
+            const error = disconnected
+                ? new ApiError({ message: "Servidor desconectado", apiError: "FTP_POOL_RESTORE_FAILED", status: 503 })
+                : new Error("Permission denied");
+            ftpOperationsFacade.getAll.mockResolvedValueOnce([operation]);
+            ftpOperationsFacade.getById.mockResolvedValueOnce(operation);
+            ftpService.delete.mockRejectedValueOnce(error);
+
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
+
+            expect(ftpService.delete).toHaveBeenCalledOnce();
+            const failure = { id: operation.id, status: "FAILED" };
+            if (disconnected) {
+                expect(ftpOperationsFacade.updateStatus).not.toHaveBeenCalledWith(failure);
+            } else {
+                expect(ftpOperationsFacade.updateStatus).toHaveBeenLastCalledWith(failure);
+            }
+        });
+
         it("cleans saved copy roots in one deletion per directory", async () => {
             const operation = {
                 id: "copy-id",
@@ -282,7 +380,7 @@ describe("FtpFacade", () => {
                 }
             });
 
-            await ftpFacade.recoverCopies({ ownerId: "user-id" });
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
 
             expect(ftpService.delete).toHaveBeenCalledExactlyOnceWith(
                 expect.objectContaining({
@@ -315,7 +413,10 @@ describe("FtpFacade", () => {
                     }
                 ]
             };
-            ftpOperationsFacade.getAll.mockResolvedValue([operation, { ...operation, id: "child", parent_id: "move" }]);
+            ftpOperationsFacade.getAll.mockResolvedValueOnce([
+                operation,
+                { ...operation, id: "child", parent_id: "move" }
+            ]);
             ftpOperationsFacade.getById.mockResolvedValue(operation);
             ftpService.dir.mockResolvedValueOnce([{ name: "b.txt", type: "-", size: 10, modifyTime: 1 }]);
             ftpService.copy.mockImplementation(async ({ onStart, onApplied, onComplete }) => {
@@ -323,7 +424,7 @@ describe("FtpFacade", () => {
                 await onApplied({ index: 0 });
                 await onComplete({});
             });
-            await ftpFacade.recoverCopies({ ownerId: "user-id" });
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
             expect(ftpService.copy).toHaveBeenCalledExactlyOnceWith(
                 expect.objectContaining({
                     dir: "source",
@@ -356,7 +457,7 @@ describe("FtpFacade", () => {
             });
             await ftpFacade.dir({ dir: "files", authUser });
             expect(ftpService.delete).not.toHaveBeenCalled();
-            await ftpFacade.recoverDeletes({ ownerId: authUser.id });
+            await ftpFacade.recoverOperations({ ownerId: authUser.id });
             expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledWith({ id: "delete-id", status: "COMPLETED" });
             expect(ftpService.delete).toHaveBeenCalledWith(
                 expect.objectContaining({
@@ -380,7 +481,7 @@ describe("FtpFacade", () => {
             const operation = { id: "delete-id", type: "DELETE", parent_id: null, status: "PENDING" };
             ftpOperationsFacade.getAll.mockResolvedValue([operation]);
             ftpOperationsFacade.getById.mockResolvedValue({ ...operation, status: "COMPLETED" });
-            await ftpFacade.recoverDeletes({ ownerId: "user-id" });
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
             expect(ftpService.delete).not.toHaveBeenCalled();
         });
         it("recovers interrupted uploads after the user connects", async () => {
@@ -388,6 +489,7 @@ describe("FtpFacade", () => {
             const operation = {
                 id: "operation-id",
                 type: "UPLOAD",
+                parent_id: null,
                 status: "PENDING",
                 items: [{ id: "item-id", destination_path: "files/a.txt", status: "APPLYING" }]
             };
@@ -399,7 +501,7 @@ describe("FtpFacade", () => {
             });
             await ftpFacade.dir({ dir: "files", authUser });
             expect(ftpService.delete).not.toHaveBeenCalled();
-            await ftpFacade.recoverUploads({ ownerId: authUser.id });
+            await ftpFacade.recoverOperations({ ownerId: authUser.id });
             expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledWith({ id: "operation-id", status: "FAILED" });
             expect(ftpService.delete).toHaveBeenCalledWith(
                 expect.objectContaining({
@@ -1018,6 +1120,7 @@ describe("FtpFacade", () => {
             const operation = {
                 id: "operation-id",
                 type: "UPLOAD",
+                parent_id: null,
                 status: "ROLLING_BACK",
                 items: [{ id: "item-0", destination_path: "files/a.txt", status: "APPLYING" }]
             };
@@ -1033,7 +1136,7 @@ describe("FtpFacade", () => {
             const cancellation = ftpFacade.cancelTransfer({ id: "upload-id", authUser });
             await vi.waitFor(() => expect(ftpService.rollbackUpload).toHaveBeenCalledOnce());
 
-            const recovery = ftpFacade.recoverUploads({ ownerId: authUser.id });
+            const recovery = ftpFacade.recoverOperations({ ownerId: authUser.id });
             await vi.waitFor(() => expect(ftpOperationsFacade.getAll).toHaveBeenCalledOnce());
             expect(ftpService.delete).not.toHaveBeenCalled();
             cleanup.resolve({ failed: false, connectionLost: true });
@@ -1391,7 +1494,7 @@ describe("FtpFacade", () => {
                     await onApplied(entries[0]);
                 });
 
-                await ftpFacade.recoverMoves({ ownerId: authUser.id });
+                await ftpFacade.recoverOperations({ ownerId: authUser.id });
 
                 expect(ftpService.copy).not.toHaveBeenCalled();
                 expect(ftpService.restoreMove).not.toHaveBeenCalled();
@@ -1437,6 +1540,7 @@ describe("FtpFacade", () => {
             ftpOperationsFacade.getAll
                 .mockResolvedValueOnce([move])
                 .mockResolvedValueOnce([copy, deletion])
+                .mockResolvedValueOnce([])
                 .mockResolvedValueOnce([move])
                 .mockResolvedValueOnce([copy, deletion]);
             ftpOperationsFacade.getById.mockResolvedValue(move);
@@ -1445,12 +1549,12 @@ describe("FtpFacade", () => {
                 throw new Error("Connection closed");
             });
 
-            await ftpFacade.recoverMoves({ ownerId: "user-id" });
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
 
             expect(ftpOperationsFacade.updateStatus).not.toHaveBeenCalled();
             expect(ftpService.restoreMove).not.toHaveBeenCalled();
 
-            await ftpFacade.recoverMoves({ ownerId: "user-id" });
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
 
             expect(ftpService.copy).not.toHaveBeenCalled();
             expect(ftpOperationsFacade.startMoveDelete).not.toHaveBeenCalled();
@@ -1503,7 +1607,7 @@ describe("FtpFacade", () => {
             ftpOperationsFacade.getById.mockResolvedValue(root);
             ftpService.delete.mockRejectedValueOnce(new Error("Permission denied"));
 
-            await ftpFacade.recoverMoves({ ownerId: "user-id" });
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
 
             expect(ftpService.restoreMove).toHaveBeenNthCalledWith(
                 1,
@@ -1547,11 +1651,7 @@ describe("FtpFacade", () => {
                 ftpOperationsFacade.getAll.mockResolvedValueOnce([operation]).mockResolvedValueOnce([]);
                 ftpOperationsFacade.getById.mockResolvedValue(operation);
 
-                if (type === "COPY") {
-                    await ftpFacade.recoverCopies({ ownerId });
-                } else {
-                    await ftpFacade.recoverMoves({ ownerId });
-                }
+                await ftpFacade.recoverOperations({ ownerId });
 
                 expect(ftpService.move).not.toHaveBeenCalled();
                 expect(ftpService.copy).not.toHaveBeenCalled();
@@ -1564,6 +1664,36 @@ describe("FtpFacade", () => {
                 });
             }
         );
+
+        it("leaves move rollback recoverable when SFTP disconnects before the restore callback runs", async () => {
+            const operation = {
+                id: "move-id",
+                type: "MOVE",
+                parent_id: null,
+                status: "ROLLING_BACK",
+                items: [
+                    {
+                        id: "item-id",
+                        source_path: "source/a.txt",
+                        destination_path: "target/a.txt",
+                        status: "APPLIED"
+                    }
+                ]
+            };
+            ftpOperationsFacade.getAll.mockResolvedValueOnce([operation]);
+            ftpOperationsFacade.getById.mockResolvedValue(operation);
+            ftpService.restoreMove.mockRejectedValueOnce(
+                new ApiError({ message: "Servidor desconectado", apiError: "FTP_POOL_RESTORE_FAILED", status: 503 })
+            );
+
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
+
+            expect(ftpService.restoreMove).toHaveBeenCalledOnce();
+            expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledExactlyOnceWith({
+                id: operation.id,
+                status: "ROLLING_BACK"
+            });
+        });
 
         it("resumes only the parent's rollback when the child rollback already ended", async () => {
             const root = {
@@ -1584,7 +1714,7 @@ describe("FtpFacade", () => {
             ftpOperationsFacade.getAll.mockResolvedValueOnce([root]).mockResolvedValueOnce([child]);
             ftpOperationsFacade.getById.mockResolvedValue(root);
 
-            await ftpFacade.recoverMoves({ ownerId: "user-id" });
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
 
             expect(ftpService.restoreMove).toHaveBeenCalledExactlyOnceWith(
                 expect.objectContaining({
@@ -1609,7 +1739,7 @@ describe("FtpFacade", () => {
                 .mockResolvedValueOnce([{ id: "copy-id", type: "COPY", parent_id: move.id, status: "PENDING" }]);
             ftpOperationsFacade.getById.mockResolvedValue(move);
 
-            await ftpFacade.recoverMoves({ ownerId: "user-id" });
+            await ftpFacade.recoverOperations({ ownerId: "user-id" });
 
             expect(ftpService.restoreMove).not.toHaveBeenCalled();
             expect(ftpService.copy).not.toHaveBeenCalled();

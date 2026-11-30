@@ -41,7 +41,7 @@ export default class DefaultFtpOperationItemsService<Transaction> implements Ftp
         return this.ftpOperationItemsModel.updateStatus({ id, status });
     }
 
-    async updateDestination(params: FtpOperationItemDestinationUpdate) {
+    async updateDestination(params: FtpOperationItemDestinationUpdate<Transaction>) {
         return this.ftpOperationItemsModel.updateDestination(params);
     }
 }
