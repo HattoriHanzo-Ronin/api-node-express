@@ -27,11 +27,13 @@ import type {
     FtpEntriesParams,
     FtpDeleteParams,
     FtpDirectoryListParams,
+    FtpDirectoryReader,
     FtpDirectoryParams,
     FtpMoveExecutionParams,
     FtpMoveParams,
     FtpOwnerParams,
-    FtpRestoreMoveParams
+    FtpRestoreMoveParams,
+    FtpTransferCompletion
 } from "./ftp-service.js";
 
 export type FtpFacadeDependencies<Transaction = unknown> = {
@@ -87,7 +89,7 @@ export type FtpOperationFailure = Pick<FtpCopyFailure, "error" | "connectionLost
 export type FtpMoveOperation = Pick<FtpOperationDetails, "id" | "items">;
 
 export type FtpMoveExecution = Pick<
-    FtpMoveExecutionParams,
+    FtpMoveExecutionParams<FtpSourceEntry>,
     "dir" | "entries" | "destination" | "authUser" | "onEntry" | "onComplete"
 > & {
     operation?: FtpMoveOperation;
@@ -115,7 +117,7 @@ export type FtpMoveItemTracking = Pick<FtpMoveOperation, "items">;
 
 export type FtpMoveDirectories = Pick<FtpMoveExecution, "dir" | "destination" | "authUser">;
 
-export type FtpMoveDirectoryRefresh = FtpMoveDirectories & Pick<FtpDirectoryListParams, "onConnectionFailure">;
+export type FtpMoveDirectoryRefresh = FtpMoveDirectories & FtpTransferCompletion<FtpSourceEntry>;
 
 export type FtpTrackedOperationItems = { items: (FtpOperationItem | FtpOperationInsertedItem)[] };
 
@@ -154,7 +156,10 @@ export type FtpQueuedMoveParams = Omit<FtpMoveParams, "onEntry" | "onComplete">;
 
 export type FtpQueuedDestination = Pick<FtpOperationItem, "destination_path">;
 
-export type FtpFacadeDirectoryList = FtpDirectoryListParams & { foreground?: boolean };
+export type FtpFacadeDirectoryList = FtpDirectoryListParams & {
+    foreground?: boolean;
+    list?: FtpDirectoryReader<FtpSourceEntry>;
+};
 
 export type FtpQueuedEntries = Pick<FtpEntriesParams, "dir" | "entries"> & {
     destination?: FtpMoveParams["destination"];

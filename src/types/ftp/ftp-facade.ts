@@ -3,7 +3,6 @@ import type { FtpDomainEntry } from "./ftp-mapper.js";
 import type {
     FtpCreateUploadParams,
     FtpDirectoryParams,
-    FtpDirectoryListParams,
     FtpDownloadParams,
     FtpEntriesParams,
     FtpMakeDirParams,
@@ -13,9 +12,7 @@ import type {
     FtpUploadParams
 } from "./ftp-service.js";
 
-export type FtpFacadeDirectoryParams = Omit<FtpDirectoryParams, "authUser"> &
-    AuthUserParams &
-    Pick<FtpDirectoryListParams, "thumbnail">;
+export type FtpFacadeDirectoryParams = Omit<FtpDirectoryParams, "authUser"> & AuthUserParams;
 
 export type FtpDirectoryResponse = { hash: string; data: FtpDomainEntry[] };
 

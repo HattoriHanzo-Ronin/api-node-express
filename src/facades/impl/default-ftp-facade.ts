@@ -8,7 +8,6 @@ import type { FtpEntrySource } from "../../types/ftp/ftp-mapper.js";
 import type {
     FtpMediaParams,
     FtpDirectoryParams,
-    FtpDirectoryListParams,
     FtpDeleteParams,
     FtpCopyPlan,
     FtpEntry,
@@ -125,8 +124,8 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 
     constructor(private readonly dependencies: FtpFacadeDependencies<Transaction>) {}
 
-    async dir({ dir, authUser, thumbnail }: FtpFacadeDirectoryParams) {
-        return this.listDirectory({ dir, authUser, thumbnail, foreground: true });
+    async dir({ dir, authUser }: FtpFacadeDirectoryParams) {
+        return this.listDirectory({ dir, authUser, foreground: true });
     }
 
     async streamMedia({ id, range, method, stream }: FtpMediaParams<ServerResponse>) {
@@ -136,7 +135,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     async getThumbnail({ dir, name, authUser }: FtpThumbnailParams) {
         let bufferMap = this.dependencies.memoryCache.get(authUser.id, dir);
         if (!bufferMap) {
-            await this.listDirectory({ dir, authUser, thumbnail: true });
+            await this.listDirectory({ dir, authUser });
             bufferMap = this.dependencies.memoryCache.get(authUser.id, dir);
         }
 
@@ -255,13 +254,14 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         id: queued?.id
                     });
                 },
-                onComplete: async ({ onConnectionFailure }) => {
-                    result = await this.listDirectory({
+                onComplete: async ({ list, onConnectionFailure }) => {
+                    result = await this.refreshDirectory({
                         dir: destination,
                         authUser,
+                        pool: "transfer",
+                        list,
                         onConnectionFailure
                     });
-                    this.notify({ authUser, dir: destination, version: result.hash });
                     if (operation) {
                         await this.dependencies.ftpOperationsFacade.updateStatus({
                             id: operation.id,
@@ -327,8 +327,14 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         await this.moveCachedDirectory(authUser.id, source, target);
                     }
                 },
-                onComplete: async ({ onConnectionFailure }) => {
-                    result = await this.refreshMoveDirectories({ dir, destination, authUser, onConnectionFailure });
+                onComplete: async ({ list, onConnectionFailure }) => {
+                    result = await this.refreshMoveDirectories({
+                        dir,
+                        destination,
+                        authUser,
+                        list,
+                        onConnectionFailure
+                    });
                 }
             });
             if (!this.queuedRequest.getStore()?.recovering) {
@@ -498,13 +504,10 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     async completeUpload({ id, authUser }: FtpFacadeTransferParams) {
         let completing = false;
         try {
-            return await this.dependencies.ftpService.completeUpload({
+            return await this.dependencies.ftpService.completeUpload<FtpDirectoryResponse>({
                 id,
                 authUser,
-                onComplete: async ({
-                    dir,
-                    onConnectionFailure
-                }: Pick<FtpDirectoryListParams, "dir" | "onConnectionFailure">) => {
+                onComplete: async ({ dir, entries }) => {
                     ApiError.handle([
                         {
                             condition: this.completingUploads.has(id) || this.uploadRollbacks.has(id),
@@ -515,7 +518,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     ]);
                     completing = true;
                     this.completingUploads.add(id);
-                    const result = await this.listDirectory({ dir, authUser, onConnectionFailure });
+                    const result = await this.listDirectory({ dir, authUser, list: async () => entries });
                     const operation = this.uploadOperations.get(id);
                     if (operation && operation.ownerId === authUser.id) {
                         await this.dependencies.ftpOperationsFacade.updateStatus({
@@ -624,7 +627,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 },
                 onEntry: async (entry) => callbacks?.onEntry(entry),
                 onApplied: async (entry) => callbacks?.onApplied(entry),
-                onComplete: async () => {
+                onComplete: async ({ list }) => {
                     deleted = true;
                     if (operation) {
                         await this.dependencies.ftpOperationsFacade.updateStatus({
@@ -634,8 +637,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     }
 
                     this.clearDirectoryCache(authUser.id, dir);
-                    result = await this.listDirectory({ dir, authUser });
-                    this.notify({ authUser, dir, version: result.hash });
+                    result = await this.refreshDirectory({ dir, authUser, list });
                 }
             });
             if (!this.queuedRequest.getStore()?.recovering) {
@@ -1236,8 +1238,8 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 
             const dir = path.posix.dirname(first.sourcePath);
             const destination = path.posix.dirname(first.destinationPath);
-            const onComplete: FtpMoveExecution["onComplete"] = async ({ onConnectionFailure }) => {
-                await this.refreshMoveDirectories({ dir, destination, authUser, onConnectionFailure });
+            const onComplete: FtpMoveExecution["onComplete"] = async ({ list, onConnectionFailure }) => {
+                await this.refreshMoveDirectories({ dir, destination, authUser, list, onConnectionFailure });
             };
             if (copy) {
                 await ftpService.withMoveReservation({
@@ -1329,13 +1331,18 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         dir,
         destination,
         authUser,
+        list,
         onConnectionFailure
     }: FtpMoveDirectoryRefresh): Promise<FtpMoveResponse> {
         this.clearDirectoryCache(authUser.id, dir);
-        const [origin, target] = await Promise.all([
-            this.listDirectory({ dir, authUser, onConnectionFailure }),
-            this.listDirectory({ dir: destination, authUser, onConnectionFailure })
-        ]);
+        const origin = await this.listDirectory({ dir, authUser, pool: "transfer", list, onConnectionFailure });
+        const target = await this.listDirectory({
+            dir: destination,
+            authUser,
+            pool: "transfer",
+            list,
+            onConnectionFailure
+        });
         this.notify({ authUser, dir, version: origin.hash });
         this.notify({ authUser, dir: destination, version: target.hash });
         return { origin, destination: target };
@@ -1627,11 +1634,15 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                             await onEntry?.(entry, path.posix.basename(PATH_SCHEMA.parse(item.destination_path)));
                         }
                     },
-                    onConnectionFailure
+                    onConnectionFailure,
+                    onComplete: async ({ list }) => {
+                        await onComplete?.({ list, onConnectionFailure });
+                    }
                 });
+            } else {
+                await onComplete?.({ onConnectionFailure });
             }
 
-            await onComplete?.({ onConnectionFailure });
             await ftpOperationsFacade.updateStatus({ id: deletion.id, status: FTP_OPERATION_STATUS.completed });
             await ftpOperationsFacade.updateStatus({ id: move.id, status: FTP_OPERATION_STATUS.completed });
             if (parent) {
@@ -1817,7 +1828,9 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         onConnectionFailure
     }: FtpMoveEntryLookup): Promise<FtpEntry[]> {
         const { ftpService, ftpMapper } = this.dependencies;
-        const source = ftpMapper.entriesFromSource(await ftpService.dir({ dir, authUser, onConnectionFailure }));
+        const source = ftpMapper.entriesFromSource(
+            await ftpService.dir({ dir, authUser, pool: "transfer", onConnectionFailure })
+        );
         const origins = new Map(source.map(({ name, type }) => [name, type]));
         const destinations = new Map<string, FtpEntry["type"]>();
         if (
@@ -1825,7 +1838,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             items.some(({ source_path }) => !origins.has(path.posix.basename(PATH_SCHEMA.parse(source_path))))
         ) {
             const target = ftpMapper.entriesFromSource(
-                await ftpService.dir({ dir: destination, authUser, onConnectionFailure })
+                await ftpService.dir({ dir: destination, authUser, pool: "transfer", onConnectionFailure })
             );
             for (const { name, type } of target) {
                 destinations.set(name, type);
@@ -1873,8 +1886,9 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         });
     }
 
-    private async refreshDirectory({ dir, authUser }: FtpDirectoryParams): Promise<FtpDirectoryResponse> {
-        const result = await this.listDirectory({ dir, authUser });
+    private async refreshDirectory(params: FtpFacadeDirectoryList): Promise<FtpDirectoryResponse> {
+        const { dir, authUser } = params;
+        const result = await this.listDirectory(params);
         this.notify({ authUser, dir, version: result.hash });
         return result;
     }
@@ -1882,27 +1896,26 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     private async listDirectory({
         dir,
         authUser,
-        thumbnail,
+        pool,
         onConnectionFailure,
-        foreground
-    }: FtpFacadeDirectoryList): Promise<FtpDirectoryResponse> {
-        const list = () => {
+        foreground,
+        list = (directory) => {
             return this.dependencies.ftpService.dir({
-                dir,
+                dir: directory,
                 authUser,
-                thumbnail,
+                ...(pool ? { pool } : {}),
                 ...(onConnectionFailure ? { onConnectionFailure } : {})
             });
-        };
-
+        }
+    }: FtpFacadeDirectoryList): Promise<FtpDirectoryResponse> {
         const source = foreground
             ? await this.runQueued({
                   authUser,
                   type: FTP_OPERATION_TYPE.list,
                   items: [{ source_path: dir, destination_path: null }],
-                  execute: list
+                  execute: () => list(dir)
               })
-            : await list();
+            : await list(dir);
         const result = this.dependencies.ftpMapper.entriesFromSource(source);
         this.syncThumbnails({ dir, entries: result, authUser });
         const hash = await this.watchDirectory({ dir, authUser, entries: result });
@@ -1949,6 +1962,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     const source = await this.dependencies.ftpService.dir({
                         dir,
                         authUser,
+                        pool: "transfer",
                         onConnectionFailure: () => {
                             connectionLost = true;
                         }
@@ -1982,13 +1996,14 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                             };
                         }),
                         ...this.trackCopy({ id, items: remaining, authUser, recovering: true }),
-                        onComplete: async ({ onConnectionFailure }) => {
-                            const result = await this.listDirectory({
+                        onComplete: async ({ list, onConnectionFailure }) => {
+                            await this.refreshDirectory({
                                 dir: destination,
                                 authUser,
+                                pool: "transfer",
+                                list,
                                 onConnectionFailure
                             });
-                            this.notify({ authUser, dir: destination, version: result.hash });
                         }
                     });
                 }
