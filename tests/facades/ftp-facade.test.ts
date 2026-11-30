@@ -268,7 +268,7 @@ describe("FtpFacade", () => {
             ftpService.delete.mockImplementation(async ({ entries, onStart, onApplied, onComplete }) => {
                 await onStart(entries[0]);
                 await onApplied(entries[0]);
-                await onComplete();
+                await onComplete({ list: async () => [] });
             });
 
             await ftpFacade.recoverOperations({ ownerId: "user-id" });
@@ -816,7 +816,7 @@ describe("FtpFacade", () => {
             ).rejects.toMatchObject({
                 code: "FTP_THUMBNAIL_PENDING"
             });
-            expect(ftpService.dir).toHaveBeenCalledWith({ dir: data.dir, authUser: data.authUser, thumbnail: true });
+            expect(ftpService.dir).toHaveBeenCalledWith({ dir: data.dir, authUser: data.authUser });
             await resolveThumbnails!(Buffer.from("thumbnail"));
             await Promise.resolve();
             await Promise.resolve();
@@ -892,7 +892,7 @@ describe("FtpFacade", () => {
                 await onStart(entries[0]);
                 await onEntry(entries[0]);
                 await onApplied(entries[0]);
-                await onComplete();
+                await onComplete({ list: async () => [] });
             });
             await ftpFacade.delete({ dir: "files", entries, authUser });
             expect(ftpOperationsFacade.create).toHaveBeenCalledWith({
@@ -915,10 +915,9 @@ describe("FtpFacade", () => {
             const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
             const entries: FtpEntry[] = [{ name: "a.txt", type: "FILE" }];
             const error = new Error("directory unavailable");
-            ftpService.dir.mockRejectedValue(error);
             ftpService.delete.mockImplementation(async ({ onStart, onComplete }) => {
                 await onStart(entries[0]);
-                await onComplete();
+                await onComplete({ list: vi.fn().mockRejectedValue(error) });
             });
             await expect(ftpFacade.delete({ dir: "files", entries, authUser })).rejects.toBe(error);
             expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledExactlyOnceWith({
@@ -964,7 +963,7 @@ describe("FtpFacade", () => {
                     : ftpFacade.rename({ ...methodData, authUser });
             await expect(operation).resolves.toEqual({ hash: expect.any(String), data: [] });
             expect(ftpService[method]).toHaveBeenCalledWith({ ...data, onApplying: expect.any(Function) });
-            expect(ftpService.dir).toHaveBeenCalledWith({ dir: "files", authUser, thumbnail: undefined });
+            expect(ftpService.dir).toHaveBeenCalledWith({ dir: "files", authUser });
             expect(socketSessionsFacade.notify).toHaveBeenCalledWith({
                 entity: "ftp",
                 data: { dir: "files", version: expect.any(String) },
@@ -985,12 +984,12 @@ describe("FtpFacade", () => {
 
         it("should synchronize the directory when an upload completes", async () => {
             const authUser = { iat: 1_800_000_000, exp: 1_900_000_000, id: "user-id", roles: ["FTP"] as Role[] };
-            ftpService.completeUpload.mockImplementation(({ onComplete }) => onComplete({ dir: "files" }));
+            ftpService.completeUpload.mockImplementation(({ onComplete }) => onComplete({ dir: "files", entries: [] }));
             await expect(ftpFacade.completeUpload({ id: "upload-id", authUser })).resolves.toEqual({
                 hash: expect.any(String),
                 data: []
             });
-            expect(ftpService.dir).toHaveBeenCalledWith({ dir: "files", authUser, thumbnail: undefined });
+            expect(ftpService.dir).not.toHaveBeenCalled();
             expect(socketSessionsFacade.notify).toHaveBeenCalledWith({
                 entity: "ftp",
                 data: { dir: "files", version: expect.any(String) },
@@ -1029,7 +1028,7 @@ describe("FtpFacade", () => {
                 id: "item-id",
                 status: "APPLIED"
             });
-            ftpService.completeUpload.mockImplementation(({ onComplete }) => onComplete({ dir: "files" }));
+            ftpService.completeUpload.mockImplementation(({ onComplete }) => onComplete({ dir: "files", entries: [] }));
             await ftpFacade.completeUpload({ id: "upload-id", authUser });
             expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledWith({ id: "operation-id", status: "COMPLETED" });
         });
@@ -1075,7 +1074,7 @@ describe("FtpFacade", () => {
                 await onPrepared({ id: "upload-id", entries });
                 return { id: "upload-id", entries };
             });
-            ftpService.completeUpload.mockImplementation(({ onComplete }) => onComplete({ dir: "files" }));
+            ftpService.completeUpload.mockImplementation(({ onComplete }) => onComplete({ dir: "files", entries: [] }));
             ftpOperationsFacade.updateStatus.mockReturnValue(recording.promise);
             await ftpFacade.createUpload({ dir: "files", entries, authUser });
             const completion = ftpFacade.completeUpload({ id: "upload-id", authUser });
@@ -1453,10 +1452,12 @@ describe("FtpFacade", () => {
                 await onStart({ index: 0, destinationPath: "target/file (1).txt" });
                 await onApplied({ index: 0 });
             });
-            ftpService.delete.mockImplementation(async ({ onEntry, onStart, onApplied }) => {
+            const list = vi.fn().mockResolvedValue([]);
+            ftpService.delete.mockImplementation(async ({ onEntry, onStart, onApplied, onComplete }) => {
                 await onStart(entries[0]);
                 await onEntry(entries[0]);
                 await onApplied(entries[0]);
+                await onComplete({ list });
             });
             await expect(ftpFacade.move({ dir: "source", destination: "target", entries, authUser })).resolves.toEqual({
                 origin: { hash: expect.any(String), data: [] },
@@ -1468,6 +1469,8 @@ describe("FtpFacade", () => {
             expect(ftpService.delete).toHaveBeenCalledWith(
                 expect.objectContaining({ operationId: "operation-id", entries })
             );
+            expect(list.mock.calls).toEqual([["source"], ["target"]]);
+            expect(ftpService.dir).not.toHaveBeenCalled();
             expect(ftpService.finishMove).toHaveBeenCalledWith({ id: "operation-id", authUser, rollback: false });
             expect(ftpService.copy.mock.invocationCallOrder[0]).toBeLessThan(
                 ftpService.delete.mock.invocationCallOrder[0]
@@ -1825,12 +1828,12 @@ describe("FtpFacade", () => {
                 await onStart({ index: 0, destinationPath: "target/file (1).txt" });
                 await onApplied({ index: 0 });
             });
-            ftpService.delete.mockImplementation(async ({ onEntry, onStart, onApplied }) => {
+            ftpService.delete.mockImplementation(async ({ onEntry, onStart, onApplied, onComplete }) => {
                 await onStart(entries[0]);
                 await onEntry(entries[0]);
                 await onApplied(entries[0]);
+                await onComplete({ list: vi.fn().mockRejectedValue(new Error("listing failed")) });
             });
-            ftpService.dir.mockRejectedValue(new Error("listing failed"));
             await expect(
                 ftpFacade.move({ dir: "source", destination: "target", entries, authUser })
             ).rejects.toMatchObject({
@@ -1869,7 +1872,7 @@ describe("FtpFacade", () => {
             expect(memoryCache.get("user-id", "files/renamed")).toBe(bufferMap);
             expect(directoryCache.has("user-id", "files/photos")).toBe(false);
             expect(directoryCache.get("user-id", "files/renamed")).toEqual(directory);
-            expect(ftpService.dir).toHaveBeenCalledWith({ dir: "files", authUser, thumbnail: undefined });
+            expect(ftpService.dir).toHaveBeenCalledWith({ dir: "files", authUser });
         });
 
         it("should return the updated directory and clear folder caches", async () => {
@@ -1878,17 +1881,18 @@ describe("FtpFacade", () => {
             memoryCache.set("user-id", "files/photos", new Map());
             directoryCache.set("user-id", "files/photos", directory);
             const entries: FtpEntry[] = [{ name: "photos", type: "DIR" }];
+            const list = vi.fn().mockResolvedValue([]);
             ftpService.delete.mockImplementation(async ({ onStart, onEntry, onComplete }) => {
                 await onStart(entries[0]);
                 await onEntry(entries[0]);
-                await onComplete();
-                expect(ftpService.dir).toHaveBeenCalledOnce();
+                await onComplete({ list });
             });
             await expect(ftpFacade.delete({ dir: "files", entries, authUser })).resolves.toEqual({
                 hash: expect.any(String),
                 data: []
             });
-            expect(ftpService.dir).toHaveBeenCalledWith({ dir: "files", authUser, thumbnail: undefined });
+            expect(list).toHaveBeenCalledOnce();
+            expect(ftpService.dir).not.toHaveBeenCalled();
             expect(memoryCache.has("user-id", "files/photos")).toBe(false);
             expect(directoryCache.has("user-id", "files/photos")).toBe(false);
         });
