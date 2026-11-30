@@ -65,7 +65,6 @@ const {
 const { getClient, closeClient: ftpCloseClient } = FtpClient;
 
 const FTP_POOL_TYPES: FtpPoolType[] = ["watcher", "interactive", "transfer"];
-const SCALABLE_FTP_POOL_TYPES: FtpPoolType[] = ["transfer"];
 
 /**
  * Manages isolated SFTP connection pools per authenticated user
@@ -74,6 +73,7 @@ const SCALABLE_FTP_POOL_TYPES: FtpPoolType[] = ["transfer"];
  */
 export default class FtpPooledConnectionManager implements FtpConnectionManager<SftpClient> {
     private static readonly LOGGER = Logger.getLogger(FtpPooledConnectionManager);
+    private static readonly SCALABLE_FTP_POOL_TYPES: readonly FtpPoolType[] = ["interactive", "transfer"];
     private static readonly POOL_CONFIG: FtpPoolConfiguration = Object.freeze({
         watcher: { min: ftpWatcherPoolMin, max: ftpWatcherPoolMax },
         interactive: { min: ftpInteractivePoolMin, max: ftpInteractivePoolMax },
@@ -583,7 +583,10 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             FtpPooledConnectionManager.logSaturatedPool(session, type);
         }
 
-        if (type === "transfer" && pool.connections.length < FtpPooledConnectionManager.POOL_CONFIG.transfer.max) {
+        if (
+            FtpPooledConnectionManager.SCALABLE_FTP_POOL_TYPES.includes(type) &&
+            pool.connections.length < FtpPooledConnectionManager.POOL_CONFIG[type].max
+        ) {
             pending.scaleTimeout = setTimeout(() => {
                 void FTP_QUEUE_CONTEXT.exit(() => this.scale(session, type));
             }, ftpScaleWait);
@@ -826,7 +829,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
     private getEvictionCandidate(excludedOwnerId: string): FtpEvictionCandidate | undefined {
         const sessions = [...this.sessions.values()];
         for (const session of sessions.sort((a, b) => a.lastActivity - b.lastActivity)) {
-            for (const type of SCALABLE_FTP_POOL_TYPES) {
+            for (const type of FtpPooledConnectionManager.SCALABLE_FTP_POOL_TYPES) {
                 const pool = session.pools[type];
                 const minimum = FtpPooledConnectionManager.POOL_CONFIG[type].min;
                 const connection = pool.connections.find((item, index) => index >= minimum && !item.busy);
@@ -976,7 +979,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
     }
 
     private async trimProtectedSession(session: FtpSession): Promise<void> {
-        for (const type of SCALABLE_FTP_POOL_TYPES) {
+        for (const type of FtpPooledConnectionManager.SCALABLE_FTP_POOL_TYPES) {
             const pool = session.pools[type];
             while (pool.connections.length > FtpPooledConnectionManager.POOL_CONFIG[type].min) {
                 const connection = pool.connections.at(-1);
@@ -1249,7 +1252,8 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         if (
             !validPools ||
             watcher.max > 1 ||
-            interactive.max > 1 ||
+            interactive.min > 1 ||
+            interactive.max > 2 ||
             transfer.max > 4 ||
             FtpPooledConnectionManager.MIN_CONNECTIONS_PER_USER > ftpMaxConnections
         ) {
