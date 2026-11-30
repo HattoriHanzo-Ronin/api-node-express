@@ -19,6 +19,8 @@ const testEnvironment = vi.hoisted(() => ({
     ftpWatcherPoolMax: 1,
     ftpInteractivePoolMin: 1,
     ftpInteractivePoolMax: 1,
+    ftpThumbnailPoolMin: 0,
+    ftpThumbnailPoolMax: 1,
     ftpTransferPoolMin: 1,
     ftpTransferPoolMax: 4
 }));
@@ -47,6 +49,8 @@ describe("FtpPooledConnectionManager", () => {
             ftpWatcherPoolMax: 1,
             ftpInteractivePoolMin: 1,
             ftpInteractivePoolMax: 1,
+            ftpThumbnailPoolMin: 0,
+            ftpThumbnailPoolMax: 1,
             ftpTransferPoolMin: 1,
             ftpTransferPoolMax: 4
         });
@@ -416,30 +420,43 @@ describe("FtpPooledConnectionManager", () => {
         expect(createClient).toHaveBeenCalledTimes(6);
     });
 
-    it("opens a second interactive connection only when a request outlasts the scale wait", async () => {
-        await manager.closeAll();
-        manager = await createConfiguredManager({
-            createClient,
-            closeClient,
-            environment: { ftpInteractivePoolMax: 2 }
-        });
+    it("opens one thumbnail connection on demand and keeps it separate from navigation", async () => {
         await manager.touch({ authUser });
         expect(createClient).toHaveBeenCalledTimes(3);
 
         const busy = deferred();
-        const first = manager.execute({ authUser, pool: "interactive", callback: () => busy.promise });
+        const first = manager.execute({ authUser, pool: "thumbnail", callback: () => busy.promise });
         await vi.advanceTimersByTimeAsync(0);
-        const callback = vi.fn(async () => "listed");
-        const waiting = manager.execute({ authUser, pool: "interactive", callback });
-        await vi.advanceTimersByTimeAsync(testEnvironment.ftpScaleWait - 1);
-        expect(callback).not.toHaveBeenCalled();
-        expect(createClient).toHaveBeenCalledTimes(3);
-
-        await vi.advanceTimersByTimeAsync(1);
-        await expect(waiting).resolves.toBe("listed");
         expect(createClient).toHaveBeenCalledTimes(4);
+        const callback = vi.fn(async () => "thumbnail");
+        const waiting = manager.execute({ authUser, pool: "thumbnail", callback });
+        await vi.advanceTimersByTimeAsync(testEnvironment.ftpScaleWait);
+        expect(callback).not.toHaveBeenCalled();
+        expect(createClient).toHaveBeenCalledTimes(4);
+        await expect(manager.execute({ authUser, pool: "interactive", callback: async () => "listed" })).resolves.toBe(
+            "listed"
+        );
+
         busy.resolve();
+        await expect(waiting).resolves.toBe("thumbnail");
         await first;
+        expect(createClient).toHaveBeenCalledTimes(4);
+    });
+
+    it("reopens a disconnected idle thumbnail connection on the next request", async () => {
+        const onPoolsReady = vi.fn();
+        manager = new FtpPooledConnectionManager({ createClient, closeClient, sftpMonitorService, onPoolsReady });
+        const thumbnail = () => {
+            return manager.execute({ authUser, pool: "thumbnail", callback: async ({ client }) => client });
+        };
+        const first = await thumbnail();
+        first.emit("close");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(createClient).toHaveBeenCalledTimes(4);
+
+        await expect(thumbnail()).resolves.not.toBe(first);
+        expect(createClient).toHaveBeenCalledTimes(5);
+        expect(onPoolsReady).toHaveBeenCalledOnce();
     });
 
     it("opens the configured minimum connections for the transfer pool", async () => {
@@ -975,11 +992,21 @@ describe("FtpPooledConnectionManager", () => {
 
     it.each([
         ["ftpWatcherPoolMax", 2],
-        ["ftpInteractivePoolMax", 3],
+        ["ftpInteractivePoolMax", 2],
+        ["ftpThumbnailPoolMax", 2],
         ["ftpTransferPoolMax", 5]
     ])("rejects %s above the per-user limit", async (key, value) => {
         await manager.closeAll();
         testEnvironment[key] = value;
+        vi.resetModules();
+        await expect(
+            import("../../../../../src/utils/connection/ftp/manager/impl/ftp-pooled-connection-manager.js")
+        ).rejects.toMatchObject({ code: "FTP_CONFIGURATION_INVALID" });
+    });
+
+    it("rejects opening a thumbnail connection at session startup", async () => {
+        await manager.closeAll();
+        testEnvironment.ftpThumbnailPoolMin = 1;
         vi.resetModules();
         await expect(
             import("../../../../../src/utils/connection/ftp/manager/impl/ftp-pooled-connection-manager.js")
