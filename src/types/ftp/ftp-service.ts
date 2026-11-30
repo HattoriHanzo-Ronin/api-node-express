@@ -10,10 +10,8 @@ export type FtpAuthParams = { authUser: FtpSessionUser };
 export type FtpDirectoryParams = FtpAuthParams & { dir: string };
 
 export type FtpDirectoryListParams = FtpDirectoryParams & {
-    watcher?: boolean;
-    pool?: Exclude<FtpPoolType, "watcher">;
     onConnectionFailure?: () => void;
-};
+} & ({ watcher: true; pool?: never } | { watcher?: false; pool?: Exclude<FtpPoolType, "watcher"> });
 
 export type FtpOwnerParams = { ownerId: string };
 
@@ -48,7 +46,9 @@ export type FtpMovePending = { id: string; entries: FtpEntry[]; deferred?: numbe
 
 export type FtpMoveRollbackItem = { sourcePath: string; destinationPath: string; type: FtpEntryType; copied: boolean };
 
-export type FtpFinishMoveParams = FtpAuthParams & { id: string; rollback: boolean; copied?: FtpMoveRollbackItem[] };
+export type FtpFinishMoveParams = FtpAuthParams & { id: string } & (
+        { rollback: true; copied?: FtpMoveRollbackItem[] } | { rollback: false; copied?: never }
+    );
 
 export type FtpCopyPlan = { sourcePath: string; destinationPath: string };
 

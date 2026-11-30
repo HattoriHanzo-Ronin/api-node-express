@@ -58,9 +58,8 @@ export type FtpThumbnailJobParams = Pick<FtpThumbnailFetchParams, "jobKey"> & { 
 
 export type FtpThumbnailRetryParams = Pick<FtpDirectoryParams, "authUser"> & Pick<FtpOperationCreated, "items">;
 
-export type FtpWatchDirectoryParams = { dir: string; authUser: FtpSessionUser } & (
-    { entries: FtpEntrySource[]; hash?: string } | { entries?: FtpEntrySource[]; hash: string }
-);
+export type FtpWatchDirectoryParams = FtpDirectoryParams &
+    ({ entries: FtpEntrySource[]; hash?: never } | { entries?: never; hash: string });
 
 export type FtpNotificationParams = { authUser: FtpSessionUser; dir: string; version: string };
 
@@ -156,7 +155,7 @@ export type FtpQueuedMoveParams = Omit<FtpMoveParams, "onEntry" | "onComplete">;
 
 export type FtpQueuedDestination = Pick<FtpOperationItem, "destination_path">;
 
-export type FtpFacadeDirectoryList = FtpDirectoryListParams & {
+export type FtpFacadeDirectoryList = Omit<FtpDirectoryListParams, "watcher"> & {
     foreground?: boolean;
     list?: FtpDirectoryReader<FtpSourceEntry>;
 };
