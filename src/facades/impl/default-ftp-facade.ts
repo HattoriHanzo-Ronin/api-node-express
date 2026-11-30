@@ -2598,7 +2598,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     private async watchDirectory({ dir, authUser, entries, hash }: FtpWatchDirectoryParams): Promise<string> {
         const ownerId = authUser.id;
         const watcherKey = DefaultFtpFacade.getDirectoryKey(ownerId, dir);
-        const directoryHash = hash ?? DefaultFtpFacade.hashDirectory(entries!);
+        const directoryHash = hash === undefined ? DefaultFtpFacade.hashDirectory(entries) : hash;
         this.dependencies.directoryCache.set(ownerId, dir, { hash: directoryHash });
         if (!this.watchedDirectories.has(watcherKey)) {
             this.watchedDirectories.add(watcherKey);

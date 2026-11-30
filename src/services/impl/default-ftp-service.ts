@@ -15,7 +15,6 @@ import type {
     FtpMediaState,
     FtpUploadState,
     FtpUploadEntry,
-    FtpUploadFileEntry,
     FtpUploadListingParams,
     FtpDownloadState,
     FtpChunkCounter,
@@ -1326,29 +1325,28 @@ export default class DefaultFtpService implements FtpService<
         ]);
         const session = this.getTransferSession({ id, type: FTP_TRANSFER_TYPE.upload, ownerId: authUser.id });
         const sourceEntry = session.entries.get(entryPath);
+        const uploadEntry = sourceEntry?.type === fileType ? sourceEntry : undefined;
         ApiError.handle([
             {
-                condition: !sourceEntry || sourceEntry.type !== fileType,
+                condition: !uploadEntry,
                 message: "El archivo no pertenece a la subida",
                 status: 400,
                 apiError: ftpUploadFailed
             },
             {
-                condition: Boolean(sourceEntry && sourceEntry.type === fileType && sourceEntry.uploading),
+                condition: Boolean(uploadEntry?.uploading),
                 message: "Ya se está subiendo un fragmento del archivo",
                 status: 409,
                 apiError: ftpUploadFailed
             },
             {
-                condition: Boolean(
-                    sourceEntry && sourceEntry.type === fileType && offset !== sourceEntry.receivedBytes
-                ),
-                message: `Offset no válido, se esperaba ${sourceEntry?.type === fileType ? sourceEntry.receivedBytes : undefined}`,
+                condition: Boolean(uploadEntry && offset !== uploadEntry.receivedBytes),
+                message: `Offset no válido, se esperaba ${uploadEntry?.receivedBytes}`,
                 status: 409,
                 apiError: ftpUploadFailed
             }
         ]);
-        const entry = sourceEntry as FtpUploadFileEntry;
+        const entry = uploadEntry!;
         const uploadedFile = file!;
         let destination: ReturnType<SftpClient["createWriteStream"]> | undefined;
         let checkpoint: Promise<void> | undefined;
