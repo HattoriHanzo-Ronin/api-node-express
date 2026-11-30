@@ -3,6 +3,7 @@ import type { FtpCopyFailure, FtpEntry, FtpThumbnailsParams } from "../../src/ty
 import type { FtpFacadeDependencies } from "../../src/types/ftp/default-ftp-facade.js";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import ApiError from "../../src/utils/error/api-error.js";
 import MemoryCache from "../../src/utils/cache/impl/memory-cache.js";
 import DirectoryCache from "../../src/utils/cache/impl/directory-cache.js";
 import FtpFacade from "../../src/facades/impl/default-ftp-facade.js";
@@ -456,6 +457,31 @@ describe("FtpFacade", () => {
             expect(socketSessionsFacade.notify).not.toHaveBeenCalled();
             await vi.advanceTimersByTimeAsync(5000);
             expect(ftpService.dir).toHaveBeenCalledTimes(1);
+        });
+
+        it("stops polling after an SFTP disconnect and watches again when the directory is listed", async () => {
+            const data = {
+                dir: "files",
+                authUser: { id: "user-id", iat: 1_800_000_000, exp: 1_900_000_000, roles: ["FTP"] as Role[] }
+            };
+            await ftpFacade.dir(data);
+            ftpService.dir.mockClear();
+            ftpService.dir.mockRejectedValueOnce(
+                new ApiError({ message: "Servidor desconectado", apiError: "FTP_POOL_RESTORE_FAILED", status: 503 })
+            );
+
+            await vi.advanceTimersByTimeAsync(10000);
+            expect(ftpService.dir).toHaveBeenCalledExactlyOnceWith({
+                dir: "files",
+                authUser: { id: "user-id" },
+                watcher: true
+            });
+            expect(directoryCache.has("user-id", "files")).toBe(false);
+
+            await ftpFacade.dir(data);
+            ftpService.dir.mockClear();
+            await vi.advanceTimersByTimeAsync(5000);
+            expect(ftpService.dir).toHaveBeenCalledOnce();
         });
 
         it("stops watching a directory removed from the cache", async () => {

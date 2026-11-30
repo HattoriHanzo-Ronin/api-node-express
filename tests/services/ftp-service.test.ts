@@ -2120,6 +2120,28 @@ describe("FtpService", () => {
     });
 
     describe("download", () => {
+        it.each([false, true])("rejects a disconnected download with headersSent=%s", async (headersSent) => {
+            mockClient.stat.mockResolvedValue({ size: 10 });
+            const source = new PassThrough();
+            const output = Object.assign(new PassThrough(), { headersSent });
+            mockClient.createReadStream.mockReturnValueOnce(source);
+            const { id } = await ftpService.createDownload({
+                dir: "files",
+                entries: [{ name: "file.txt", type: "FILE" }],
+                authUser
+            });
+
+            const rejection = expect(
+                ftpService.download({ id, entryPath: "file.txt", authUser, stream: output })
+            ).rejects.toMatchObject({ code: "FTP_POOL_RESTORE_FAILED", status: 503 });
+            await vi.waitFor(() => expect(mockClient.createReadStream).toHaveBeenCalled());
+            mockClient.on.mock.calls.findLast(([event]) => event === "close")?.[1]();
+            await rejection;
+
+            expect(source.destroyed).toBe(true);
+            expect(output.destroyed).toBe(headersSent);
+        });
+
         it("prepares files in nested directories using their remote paths", async () => {
             mockClient.list.mockImplementation(async (remotePath) => {
                 if (remotePath === "files/docs") {
@@ -2578,6 +2600,36 @@ describe("FtpService", () => {
                 expect.objectContaining({ message: "SFTP transfer completed" })
             );
             expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ event: "sftp.operation.cancelled" }));
+        });
+
+        it("cancels a download while the HTTP response is still finishing", async () => {
+            mockClient.stat.mockResolvedValue({ size: 4 });
+            const source = new PassThrough();
+            mockClient.createReadStream.mockReturnValue(source);
+            const finishing = Promise.withResolvers<void>();
+            const stream = new Writable({
+                write(_chunk, _encoding, callback) {
+                    callback();
+                },
+                final() {
+                    finishing.resolve();
+                }
+            });
+            const { id } = await ftpService.createDownload({
+                dir: "files",
+                entries: [{ name: "file.txt", type: "FILE" }],
+                authUser
+            });
+            const rejected = expect(
+                ftpService.download({ id, entryPath: "file.txt", authUser, stream })
+            ).rejects.toThrow("Error al descargar");
+            source.end("abcd");
+            await finishing.promise;
+            await ftpService.cancelTransfer({ id, authUser });
+
+            await rejected;
+            expect(stream.destroyed).toBe(true);
+            expect(logger.error).not.toHaveBeenCalledWith(expect.objectContaining({ event: "sftp.operation.failed" }));
         });
 
         it("does not log a client-closed download as a server failure", async () => {

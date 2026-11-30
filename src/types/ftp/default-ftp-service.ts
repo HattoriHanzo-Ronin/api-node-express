@@ -16,7 +16,10 @@ import type {
 
 export type FtpSourceEntry = Awaited<ReturnType<SftpClient["list"]>>[number];
 
-export type FtpDownloadStream = Writable & { setHeader?: (name: string, value: number) => unknown };
+export type FtpDownloadStream = Writable & {
+    readonly headersSent?: boolean;
+    setHeader?: (name: string, value: number) => unknown;
+};
 
 export type FtpServiceDependencies<Client> = {
     ftpConnectionManager: FtpConnectionManager<Client>;
@@ -67,9 +70,8 @@ export type FtpDownloadState = {
     releaseLocks?: Release;
     entries: FtpDownloadManifestEntry[];
     completedEntries: Set<string>;
-    activeDownloads: number;
+    activeDownloads: Set<AbortController>;
     completionLogged?: boolean;
-    activeStreams: Set<Readable | Writable>;
     cancelled?: boolean;
 };
 
