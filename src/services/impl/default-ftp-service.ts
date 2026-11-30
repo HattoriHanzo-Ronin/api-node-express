@@ -171,7 +171,7 @@ export default class DefaultFtpService implements FtpService<
         try {
             await this.dependencies.ftpConnectionManager.execute({
                 authUser,
-                pool: "interactive",
+                pool: "thumbnail",
                 readOnly: true,
                 onConnectionFailure: () => {
                     controller.abort();

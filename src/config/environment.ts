@@ -30,6 +30,8 @@ const {
     FTP_WATCHER_POOL_MAX,
     FTP_INTERACTIVE_POOL_MIN,
     FTP_INTERACTIVE_POOL_MAX,
+    FTP_THUMBNAIL_POOL_MIN,
+    FTP_THUMBNAIL_POOL_MAX,
     FTP_TRANSFER_POOL_MAX,
     FTP_TRANSFER_POOL_MIN,
     FTP_MEDIA_SESSION_TIMEOUT,
@@ -74,6 +76,8 @@ const ENV: Environment = Object.freeze(
         ftpWatcherPoolMax: Number(FTP_WATCHER_POOL_MAX),
         ftpInteractivePoolMin: Number(FTP_INTERACTIVE_POOL_MIN),
         ftpInteractivePoolMax: Number(FTP_INTERACTIVE_POOL_MAX),
+        ftpThumbnailPoolMin: Number(FTP_THUMBNAIL_POOL_MIN?.trim() || undefined),
+        ftpThumbnailPoolMax: Number(FTP_THUMBNAIL_POOL_MAX),
         ftpTransferPoolMin: Number(FTP_TRANSFER_POOL_MIN),
         ftpTransferPoolMax: Number(FTP_TRANSFER_POOL_MAX),
         ftpMediaSessionTimeout: Number(FTP_MEDIA_SESSION_TIMEOUT),
@@ -119,8 +123,8 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
         invalidConfig(value === undefined);
         switch (typeof value) {
             case "number": {
-                const validNumber =
-                    Number.isInteger(value) && (key === "ftpMaxUploadChunkSize" ? value >= 0 : value > 0);
+                const allowsZero = key === "ftpMaxUploadChunkSize" || key === "ftpThumbnailPoolMin";
+                const validNumber = Number.isInteger(value) && (allowsZero ? value >= 0 : value > 0);
                 invalidConfig(!validNumber);
                 if (key === "memoryCacheMaxSizePerOwner") {
                     memoryCacheMaxSizePerOwner = value;
