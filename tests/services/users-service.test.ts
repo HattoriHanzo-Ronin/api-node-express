@@ -1,3 +1,4 @@
+import { DatabaseError } from "pg-protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }));
@@ -97,7 +98,9 @@ describe("UsersService", () => {
         });
 
         it("should fail if username already exists", async () => {
-            usersModel.insert.mockRejectedValue({ code: "23505" });
+            usersModel.insert.mockRejectedValue(
+                Object.assign(new DatabaseError("database failure", 0, "error"), { code: "23505" })
+            );
             await expect(usersService.create({ clientTx: CLIENT_TX, user: USER })).rejects.toThrow(
                 "El nombre de usuario ya está en uso"
             );
@@ -117,7 +120,9 @@ describe("UsersService", () => {
         });
 
         it("should fail if username already exists", async () => {
-            usersModel.update.mockRejectedValue({ code: "23505" });
+            usersModel.update.mockRejectedValue(
+                Object.assign(new DatabaseError("database failure", 0, "error"), { code: "23505" })
+            );
             await expect(
                 usersService.update({ clientTx: CLIENT_TX, id: "1", data: { username: "updated" } })
             ).rejects.toThrow("El nombre de usuario ya está en uso");

@@ -1,3 +1,4 @@
+import { DatabaseError } from "pg-protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../src/utils/logger/logger.js", () => {
@@ -117,7 +118,10 @@ describe("DevicesService", () => {
         });
 
         it("should translate duplicated device name errors", async () => {
-            const error = Object.assign(new Error("duplicate"), { code: "23505", constraint: "devices_name_unique" });
+            const error = Object.assign(new DatabaseError("duplicate", 0, "error"), {
+                code: "23505",
+                constraint: "devices_name_unique"
+            });
             devicesModel.insert.mockRejectedValue(error);
             await expect(devicesService.create({ clientTx: {}, device: {} as DeviceInsert })).rejects.toMatchObject({
                 code: "DEVICE_NAME_ALREADY_EXISTS"
@@ -136,7 +140,10 @@ describe("DevicesService", () => {
         });
 
         it("should translate duplicated device ip errors", async () => {
-            const error = Object.assign(new Error("duplicate"), { code: "23505", constraint: "devices_ip_unique" });
+            const error = Object.assign(new DatabaseError("duplicate", 0, "error"), {
+                code: "23505",
+                constraint: "devices_ip_unique"
+            });
             devicesModel.update.mockRejectedValue(error);
             await expect(
                 devicesService.update({ clientTx: {}, id: "device-1", data: { ip: "192.168.1.10" } })

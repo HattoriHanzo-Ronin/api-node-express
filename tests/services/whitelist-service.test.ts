@@ -1,3 +1,4 @@
+import { DatabaseError } from "pg-protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }));
@@ -40,7 +41,10 @@ describe("WhitelistService", () => {
         });
 
         it("should fail if device is already authorized", async () => {
-            const error = Object.assign(new Error("duplicate"), { code: "23505", constraint: "whitelist_pk" });
+            const error = Object.assign(new DatabaseError("duplicate", 0, "error"), {
+                code: "23505",
+                constraint: "whitelist_pk"
+            });
             whitelistModel.insert.mockRejectedValue(error);
             await expect(whitelistService.create({ clientTx: {}, whitelist: {} as Whitelist })).rejects.toThrow(
                 "El dispositivo ya se encuentra autorizado"
@@ -49,7 +53,7 @@ describe("WhitelistService", () => {
         });
 
         it("should fail if router whitelist key is duplicated", async () => {
-            const error = Object.assign(new Error("duplicate"), {
+            const error = Object.assign(new DatabaseError("duplicate", 0, "error"), {
                 code: "23505",
                 constraint: "whitelist_router_id_key_unique"
             });

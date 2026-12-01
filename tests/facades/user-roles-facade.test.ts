@@ -6,6 +6,7 @@ vi.mock("../../src/utils/logger/logger.js", () => {
     };
 });
 import type { ITask } from "pg-promise";
+import type { Role } from "../../src/types/user-roles/user-roles-model.js";
 import UserRolesFacade from "../../src/facades/impl/default-user-roles-facade.js";
 import UserRolesService from "../../src/services/impl/default-user-roles-service.js";
 import UserRolesMapper from "../../src/mappers/impl/default-user-roles-mapper.js";
@@ -43,16 +44,19 @@ describe("UserRolesFacade", () => {
         expect(userRolesService.createMany).toHaveBeenCalledWith({ clientTx: CLIENT_TX, userRoles: source });
     });
 
-    it("validates missing roles in the service before inserting", async () => {
-        const model = { getByUsers: vi.fn(), insertMany: vi.fn(), deleteByUser: vi.fn() };
-        const service = new UserRolesService({ userRolesModel: model });
-        const facade = new UserRolesFacade({ userRolesService: service, userRolesMapper: UserRolesMapper });
+    it.each([undefined, ["FTP"] satisfies Role[]])(
+        "validates missing roles in the service with scope %s",
+        async (scope) => {
+            const model = { getByUsers: vi.fn(), insertMany: vi.fn(), deleteByUser: vi.fn() };
+            const service = new UserRolesService({ userRolesModel: model });
+            const facade = new UserRolesFacade({ userRolesService: service, userRolesMapper: UserRolesMapper });
 
-        await expect(facade.createMany({ clientTx: CLIENT_TX, userId: "user-1" })).rejects.toMatchObject({
-            code: "ACL_ROLE_REQUIRED"
-        });
-        expect(model.insertMany).not.toHaveBeenCalled();
-    });
+            await expect(facade.createMany({ clientTx: CLIENT_TX, userId: "user-1", scope })).rejects.toMatchObject({
+                code: "ACL_ROLE_REQUIRED"
+            });
+            expect(model.insertMany).not.toHaveBeenCalled();
+        }
+    );
 
     it("should map domain roles before replacing them", async () => {
         const source = [{ user_id: "user-1", role: "ADMIN", scope: "FTP" }];

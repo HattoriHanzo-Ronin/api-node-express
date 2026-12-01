@@ -1,3 +1,4 @@
+import { DatabaseError } from "pg-protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../src/utils/logger/logger.js", () => {
@@ -47,7 +48,9 @@ describe("RefreshTokensService", () => {
         });
 
         it("should fail if user does not exist", async () => {
-            refreshTokensModel.insert.mockRejectedValue({ code: "23503" });
+            refreshTokensModel.insert.mockRejectedValue(
+                Object.assign(new DatabaseError("database failure", 0, "error"), { code: "23503" })
+            );
             await expect(refreshTokensService.create({ userId: "1", token: "refresh-token" })).rejects.toThrow(
                 "El usuario no existe"
             );

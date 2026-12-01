@@ -1,3 +1,4 @@
+import { DatabaseError } from "pg-protocol";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../src/utils/logger/logger.js", () => {
@@ -51,7 +52,7 @@ describe("ConnectionsService createMany", () => {
 
     it("should translate duplicated mac errors", async () => {
         const { connectionsModel, connectionsService } = setup();
-        const error = Object.assign(new Error("duplicate"), { code: "23505" });
+        const error = Object.assign(new DatabaseError("duplicate", 0, "error"), { code: "23505" });
         connectionsModel.insertMany.mockRejectedValue(error);
         await expect(connectionsService.createMany(createParams())).rejects.toMatchObject({
             code: "CONNECTION_MAC_ALREADY_EXISTS"
@@ -130,7 +131,7 @@ describe("ConnectionsService update combined operations and errors", () => {
 
     it("should translate duplicated mac errors", async () => {
         const { connectionsModel, connectionsService } = setup();
-        const error = Object.assign(new Error("duplicate"), { code: "23505" });
+        const error = Object.assign(new DatabaseError("duplicate", 0, "error"), { code: "23505" });
         connectionsModel.updateMany.mockRejectedValue(error);
         await expect(connectionsService.update(updateParams())).rejects.toMatchObject({
             code: "CONNECTION_MAC_ALREADY_EXISTS"
