@@ -30,127 +30,139 @@ export default class ArcherAX53Router extends AbstractRouter {
     }
 
     async addAllow({ name, mac }: AddAllowParams) {
-        try {
-            mac = mac.replaceAll(":", "-");
-            const page = await this.openAccessControl();
-            await this.delay({ ms: 5000 });
-            const buttons = await page.$$('div[role="button"]');
-            for (const button of buttons) {
-                const text = await page.evaluate((el) => el.textContent, button);
-                if (text?.includes("Añadir")) {
-                    await page.evaluate((el) => el.click(), button);
-                    break;
+        return this.executeAutomation({
+            mac,
+            operation: "add",
+            execute: async () => {
+                mac = mac.replaceAll(":", "-");
+                const page = await this.openAccessControl();
+                await this.delay({ ms: 5000 });
+                const buttons = await page.$$('div[role="button"]');
+                for (const button of buttons) {
+                    const text = await page.evaluate((el) => el.textContent, button);
+                    if (text?.includes("Añadir")) {
+                        await page.evaluate((el) => el.click(), button);
+                        break;
+                    }
                 }
-            }
-            await page.waitForSelector("span");
-            const spans = await page.$$("span");
-            for (const span of spans) {
-                const text = await page.evaluate((el) => el.textContent, span);
-                if (text?.includes("Agregar manualmente")) {
-                    await page.evaluate((el) => el.click(), span);
-                    break;
+                await page.waitForSelector("span");
+                const spans = await page.$$("span");
+                for (const span of spans) {
+                    const text = await page.evaluate((el) => el.textContent, span);
+                    if (text?.includes("Agregar manualmente")) {
+                        await page.evaluate((el) => el.click(), span);
+                        break;
+                    }
                 }
-            }
-            await page.waitForSelector("input.su-input__content");
-            const nameInput = await page.$("input.su-input__content");
-            if (!nameInput) {
-                throw new Error("Router device name input was not found");
-            }
-
-            await nameInput.click({
-                count: 3
-            });
-            await nameInput.type(name);
-            let macInputs = await page.$$("input.su-mac-input__partition");
-            if (macInputs.length < 6) {
-                await this.delay({ ms: 3500 });
-                macInputs = await page.$$("input.su-mac-input__partition");
-            }
-
-            if (macInputs.length < 6) {
-                await page.waitForSelector("input.su-mac-input__partition");
-                macInputs = await page.$$("input.su-mac-input__partition");
-            }
-
-            const macParts = mac.split("-");
-            for (let i = 0; i < 6; i++) {
-                await macInputs[i].click();
-                await macInputs[i].type(macParts[i]);
-            }
-            await page.waitForSelector('div[role="button"], button');
-            const confirmButtons = await page.$$('div[role="button"], button');
-            for (const button of confirmButtons) {
-                const text = await page.evaluate((el) => el.textContent, button);
-                if (text?.trim() === "AÑADIR") {
-                    await page.evaluate((el) => el.click(), button);
-                    return true;
+                await page.waitForSelector("input.su-input__content");
+                const nameInput = await page.$("input.su-input__content");
+                if (!nameInput) {
+                    throw new Error("Router device name input was not found");
                 }
+
+                await nameInput.click({
+                    count: 3
+                });
+                await nameInput.type(name);
+                let macInputs = await page.$$("input.su-mac-input__partition");
+                if (macInputs.length < 6) {
+                    await this.delay({ ms: 3500 });
+                    macInputs = await page.$$("input.su-mac-input__partition");
+                }
+
+                if (macInputs.length < 6) {
+                    await page.waitForSelector("input.su-mac-input__partition");
+                    macInputs = await page.$$("input.su-mac-input__partition");
+                }
+
+                const macParts = mac.split("-");
+                for (let i = 0; i < 6; i++) {
+                    await macInputs[i].click();
+                    await macInputs[i].type(macParts[i]);
+                }
+                await this.confirmAction({ page, text: "AÑADIR" });
             }
-            throw new Error("Router add confirmation was not found");
-        } catch (error) {
-            const { id, admin_pass, ip } = this.getRouter();
-            ArcherAX53Router.LOGGER.warn({
-                event: LOG_EVENT.routerAutomationError,
-                message: "Router automation failed",
-                context: `Router: ${id}\nDevice MAC: ${mac}\nOperation: add`,
-                error,
-                redact: [admin_pass, ip]
-            });
-            return false;
-        } finally {
-            await this.closePuppeteerBrowser(this.browser);
-        }
+        });
     }
 
     async deleteAllow({ mac }: DeleteAllowParams) {
-        try {
-            mac = mac.replaceAll(":", "-");
-            const page = await this.openAccessControl();
-            await page.waitForSelector("tr.su-table__row");
-            const rows = await page.$$("tr.su-table__row");
-            for (const row of rows) {
-                const rowText = await page.evaluate((el) => el.innerText, row);
-                if (!rowText.includes(mac)) {
-                    continue;
-                }
-                await page.waitForSelector('div[role="button"]');
-                const buttons = await row.$$('div[role="button"]');
-                let deleteButton = null;
-                for (const button of buttons) {
-                    const html = await page.evaluate((el) => el.innerHTML, button);
-                    if (html.includes("fill-rule") && html.includes("currentColor")) {
-                        deleteButton = button;
+        return this.executeAutomation({
+            mac,
+            operation: "delete",
+            execute: async () => {
+                mac = mac.replaceAll(":", "-");
+                const page = await this.openAccessControl();
+                await page.waitForSelector("tr.su-table__row");
+                const rows = await page.$$("tr.su-table__row");
+                for (const row of rows) {
+                    const rowText = await page.evaluate((el) => el.innerText, row);
+                    if (!rowText.includes(mac)) {
+                        continue;
                     }
-                }
-                if (!deleteButton) {
-                    throw new Error("Router delete button was not found");
-                }
 
-                await page.evaluate((el) => el.click(), deleteButton);
-                await page.waitForSelector('div[role="button"], button');
-                const confirmButtons = await page.$$('div[role="button"], button');
-                for (const button of confirmButtons) {
-                    const text = await page.evaluate((el) => el.textContent, button);
-                    if (text?.trim() === "OK") {
-                        await page.evaluate((el) => el.click(), button);
-                        return true;
+                    await page.waitForSelector('div[role="button"]');
+                    const buttons = await row.$$('div[role="button"]');
+                    let deleteButton = null;
+                    for (const button of buttons) {
+                        const html = await page.evaluate((el) => el.innerHTML, button);
+                        if (html.includes("fill-rule") && html.includes("currentColor")) {
+                            deleteButton = button;
+                        }
                     }
+                    if (!deleteButton) {
+                        throw new Error("Router delete button was not found");
+                    }
+
+                    await page.evaluate((el) => el.click(), deleteButton);
+                    await this.confirmAction({ page, text: "OK" });
+                    return;
                 }
+                throw new Error("Router device or delete confirmation was not found");
             }
-            throw new Error("Router device or delete confirmation was not found");
+        });
+    }
+
+    private async executeAutomation({
+        mac,
+        operation,
+        execute
+    }: {
+        mac: string;
+        operation: "add" | "delete";
+        execute: () => Promise<void>;
+    }): Promise<boolean> {
+        let succeeded = false;
+        try {
+            await execute();
+            succeeded = true;
         } catch (error) {
             const { id, admin_pass, ip } = this.getRouter();
             ArcherAX53Router.LOGGER.warn({
                 event: LOG_EVENT.routerAutomationError,
                 message: "Router automation failed",
-                context: `Router: ${id}\nDevice MAC: ${mac}\nOperation: delete`,
+                context: `Router: ${id}\nDevice MAC: ${mac}\nOperation: ${operation}`,
                 error,
                 redact: [admin_pass, ip]
             });
-            return false;
         } finally {
-            await this.closePuppeteerBrowser(this.browser);
+            const closed = await this.closePuppeteerBrowser(this.browser);
+            this.browser = undefined;
+            succeeded = closed && succeeded;
         }
+        return succeeded;
+    }
+
+    private async confirmAction({ page, text }: { page: Page; text: string }): Promise<void> {
+        await page.waitForSelector('div[role="button"], button');
+        const buttons = await page.$$('div[role="button"], button');
+        for (const button of buttons) {
+            const content = await page.evaluate((el) => el.textContent, button);
+            if (content?.trim() === text) {
+                await page.evaluate((el) => el.click(), button);
+                return;
+            }
+        }
+        throw new Error(`Router confirmation was not found: ${text}`);
     }
 
     /**
