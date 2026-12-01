@@ -34,4 +34,4 @@ const LOG_EVENT = Object.freeze({
     backgroundFailed: "background.failed"
 } as const);
 
-export { LOG_EVENT };
+export default LOG_EVENT;

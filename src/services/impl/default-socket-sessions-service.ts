@@ -22,11 +22,11 @@ import type {
 } from "../../types/socket-sessions/default-socket-sessions-service.js";
 import { randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
-import { ENV } from "../../config/environment.js";
-import { API_ERROR } from "../../config/errors.js";
+import ENV from "../../config/environment.js";
+import API_ERROR from "../../config/errors.js";
 import ApiError from "../../utils/error/api-error.js";
 import Logger from "../../utils/logger/logger.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import LOG_EVENT from "../../config/log-events.js";
 
 const { socketConnectionFailed } = LOG_EVENT;
 
@@ -60,9 +60,9 @@ export default class DefaultSocketSessionsService implements SocketSessionsServi
 
     constructor() {
         this.protectedUserIds = new Map(
-            Object.entries(protectedUsers).flatMap(([ownerId, { socket }]) =>
-                socket === undefined ? [] : [[ownerId, socket]]
-            )
+            Object.entries(protectedUsers).flatMap(([ownerId, { socket }]) => {
+                return socket === undefined ? [] : [[ownerId, socket]];
+            })
         );
         ApiError.handle([
             {
@@ -234,6 +234,7 @@ export default class DefaultSocketSessionsService implements SocketSessionsServi
             ) {
                 await this.releaseInactiveConnections({ ownerId });
             }
+
             ApiError.handle([
                 {
                     condition:
@@ -254,6 +255,7 @@ export default class DefaultSocketSessionsService implements SocketSessionsServi
             if (!this.hasGlobalCapacity()) {
                 await this.releaseInactiveConnections({});
             }
+
             ApiError.handle([
                 {
                     condition: !this.hasGlobalCapacity(),
@@ -277,10 +279,9 @@ export default class DefaultSocketSessionsService implements SocketSessionsServi
     }
 
     private async releaseInactiveConnections({ ownerId }: SocketSessionOwnerParams): Promise<void> {
-        const sessions = [...this.sessions.values()].filter(
-            (session): session is ConnectedSocketSession =>
-                session.webSocket !== null && (ownerId === undefined || session.ownerId === ownerId)
-        );
+        const sessions = [...this.sessions.values()].filter((session): session is ConnectedSocketSession => {
+            return session.webSocket !== null && (ownerId === undefined || session.ownerId === ownerId);
+        });
         const active = await Promise.all(
             sessions.map(async (session) => {
                 const webSocket = session.webSocket;
@@ -289,13 +290,13 @@ export default class DefaultSocketSessionsService implements SocketSessionsServi
         );
         active
             .filter(({ active }) => !active)
-            .forEach(({ session, webSocket }) =>
-                this.disconnectSession({
+            .forEach(({ session, webSocket }) => {
+                return this.disconnectSession({
                     session,
                     webSocket,
                     terminate: true
-                })
-            );
+                });
+            });
     }
 
     private hasGlobalCapacity(): boolean {

@@ -1,6 +1,6 @@
 import type { Browser, Page } from "puppeteer-core";
 import AbstractRouter from "../abstract-router.js";
-import { LOG_EVENT } from "../../../../../config/log-events.js";
+import LOG_EVENT from "../../../../../config/log-events.js";
 import Logger from "../../../../logger/logger.js";
 import {
     AddAllowParams,

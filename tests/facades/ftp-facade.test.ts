@@ -17,7 +17,7 @@ import FTP_QUEUE_CONTEXT from "../../src/utils/connection/ftp/manager/ftp-queue-
 import FtpMapper from "../../src/mappers/impl/default-ftp-mapper.js";
 
 vi.mock("../../src/config/environment.js", () => ({
-    ENV: {
+    default: {
         memoryCacheMaxSize: 2 * 1024 ** 3,
         memoryCacheMaxSizePerOwner: 400 * 1024 ** 2,
         memoryCacheInactivityTimeout: 10 * 60 * 1000,

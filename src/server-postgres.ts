@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
-import { createApp } from "./app.js";
+import createApp from "./app.js";
 import Logger from "./utils/logger/logger.js";
-import { LOG_EVENT } from "./config/log-events.js";
+import LOG_EVENT from "./config/log-events.js";
 
 import PostgresClient from "./utils/connection/postgres/postgres-client.js";
 import PostgresErrors from "./utils/error/postgres/postgres-errors.js";
@@ -54,8 +54,8 @@ import DefaultRefreshTokensModel from "./models/impl/postgres/refresh-tokens/def
 import DefaultRefreshTokensService from "./services/impl/default-refresh-tokens-service.js";
 import DefaultAuthFacade from "./facades/impl/default-auth-facade.js";
 import AuthController from "./controllers/auth-controller.js";
-import { ENV } from "./config/environment.js";
-import { SECRETS } from "./config/secrets.js";
+import ENV from "./config/environment.js";
+import SECRETS from "./config/secrets.js";
 import JwtProvider from "./utils/token-providers/impl/jwt-token-provider.js";
 import DefaultSocketSessionsService from "./services/impl/default-socket-sessions-service.js";
 import SocketSessionsController from "./controllers/socket-sessions-controller.js";

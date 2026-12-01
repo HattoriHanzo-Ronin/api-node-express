@@ -25,4 +25,4 @@ function getSecret(key: string, secretFile: string | undefined): string {
     return (secretCache[key] ??= fs.readFileSync(secretFile, "utf8").trim());
 }
 
-export { SECRETS };
+export default SECRETS;

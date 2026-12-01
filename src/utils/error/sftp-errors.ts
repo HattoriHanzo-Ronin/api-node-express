@@ -1,4 +1,4 @@
-import { API_ERROR } from "../../config/errors.js";
+import API_ERROR from "../../config/errors.js";
 import type { SftpDisconnectionErrorParams } from "../../types/ftp/sftp-errors.js";
 import ApiError from "./api-error.js";
 

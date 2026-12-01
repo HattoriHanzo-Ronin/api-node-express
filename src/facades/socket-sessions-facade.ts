@@ -43,11 +43,15 @@ export default interface SocketSessionsFacade<Socket> {
      * Notifies subscribed sockets about an entity change
      *
      * @param params.entities Changed entities whose versions must be queried
+     */
+    notify(params: SocketSessionsVersionsNotification): Promise<void>;
+    /**
+     * Notifies subscribed sockets with supplied event data
+     *
      * @param params.entity Changed entity
      * @param params.data Event data
      * @param params.ownerId Owner identifier
      */
-    notify(params: SocketSessionsVersionsNotification): Promise<void>;
     notify(params: SocketSessionNotification): void;
 
     /**

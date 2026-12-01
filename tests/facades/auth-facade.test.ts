@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import AuthFacade from "../../src/facades/impl/default-auth-facade.js";
 import type { AuthFacadeDependencies } from "../../src/types/auth/default-auth-facade.js";
 import ApiError from "../../src/utils/error/api-error.js";
-import { API_ERROR } from "../../src/config/errors.js";
+import API_ERROR from "../../src/config/errors.js";
 const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
 

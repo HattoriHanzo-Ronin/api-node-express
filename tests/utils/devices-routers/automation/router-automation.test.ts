@@ -7,7 +7,7 @@ import type { Browser } from "puppeteer-core";
 const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 vi.mock("../../../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
 
-vi.mock("../../../../src/config/environment.js", () => ({ ENV: { chromePath: "/usr/bin/chromium" } }));
+vi.mock("../../../../src/config/environment.js", () => ({ default: { chromePath: "/usr/bin/chromium" } }));
 
 describe("RouterAutomation", () => {
     it("records browser cleanup failures without replacing the router operation result", async () => {

@@ -7,7 +7,7 @@ vi.mock("node:fs", async (importOriginal) => {
     return { ...original, openSync: vi.fn(original.openSync), closeSync: vi.fn(original.closeSync) };
 });
 const environment = vi.hoisted(() => ({ logLevel: "info", logDirectory: "", logRetentionWeeks: 8 }));
-vi.mock("../../../src/config/environment.js", () => ({ ENV: environment }));
+vi.mock("../../../src/config/environment.js", () => ({ default: environment }));
 import ApiError from "../../../src/utils/error/api-error.js";
 
 describe("Logger", () => {

@@ -39,7 +39,7 @@ vi.mock("../../src/utils/connection/ftp/ftp-client.js", () => ({
 }));
 
 vi.mock("../../src/config/environment.js", () => ({
-    ENV: {
+    default: {
         thumbnailGeneratorUrl: "http://thumbnail-generator:3000",
         ftpMaxConnections: 100,
         ftpMaxTransfers: 16,

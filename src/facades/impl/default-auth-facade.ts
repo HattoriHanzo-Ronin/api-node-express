@@ -4,8 +4,8 @@ import type { AuthRefreshParams, AuthSession } from "../../types/auth/auth-facad
 import type { UserCredentials } from "../../types/users/users-model.js";
 import type { MappedUserIdentity } from "../../types/users/users-mapper.js";
 import ApiError from "../../utils/error/api-error.js";
-import { API_ERROR } from "../../config/errors.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
 const { authLoginSucceeded, authRefreshSucceeded, authLogoutSucceeded } = LOG_EVENT;

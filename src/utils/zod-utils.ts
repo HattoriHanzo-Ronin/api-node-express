@@ -1,6 +1,6 @@
 import z, { output, RefinementCtx, ZodEnum, ZodObject, ZodRawShape } from "zod";
 import ApiError from "./error/api-error.js";
-import { API_ERROR } from "../config/errors.js";
+import API_ERROR from "../config/errors.js";
 import type { ValidationIssue, ZodErrorMessages } from "../types/utils/zod-utils.js";
 import { $ZodObjectConfig, $ZodStringParams, util } from "zod/v4/core";
 
@@ -16,8 +16,9 @@ export default class ZodUtils {
         },
         typeNotRequired: { error: "Tipo no válido" },
         format: "Error de formato",
-        length: (num: number, mode: "min" | "max") =>
-            `Longitud ${mode === "min" ? "mínima" : "máxima"} ${num} ${num > 1 ? "caracteres" : "caracter"}`,
+        length: (num: number, mode: "min" | "max") => {
+            return `Longitud ${mode === "min" ? "mínima" : "máxima"} ${num} ${num > 1 ? "caracteres" : "caracter"}`;
+        },
         invalidEnum: (values) => ({ error: `Valores permitidos: ${values.join(", ")}` }),
         emptyArray: "Debe contener al menos un elemento",
         emptyString: "No puede estar vacío"

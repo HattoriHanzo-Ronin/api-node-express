@@ -1,6 +1,6 @@
 import jwt from "jsonwebtoken";
 import type { SignOptions } from "jsonwebtoken";
-import { API_ERROR } from "../../../config/errors.js";
+import API_ERROR from "../../../config/errors.js";
 import ApiError from "../../error/api-error.js";
 import type TokenProvider from "../token-provider.js";
 import type { CreateTokenParams, VerifyTokenParams } from "../../../types/utils/token-provider.js";

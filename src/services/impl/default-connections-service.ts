@@ -5,8 +5,8 @@ import type { ConnectionsUpdateResult, UpdateConnectionsParams } from "../../typ
 import type { PostgresError } from "../../types/utils/postgres-error.js";
 import ApiError from "../../utils/error/api-error.js";
 import Logger from "../../utils/logger/logger.js";
-import { LOG_EVENT } from "../../config/log-events.js";
-import { API_ERROR } from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
 
 const { connectionRequired, connectionCreateFailed, connectionUpdateFailed } = API_ERROR;
 

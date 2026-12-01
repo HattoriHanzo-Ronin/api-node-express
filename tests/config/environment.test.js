@@ -53,7 +53,7 @@ describe("environment", () => {
 
     it("should load externally supplied runtime configuration", async () => {
         setEnvironment(validEnvironment);
-        const { ENV } = await import("../../src/config/environment.js");
+        const { default: ENV } = await import("../../src/config/environment.js");
         expect(ENV).toMatchObject({
             ftpThumbnailPoolMin: 0,
             ftpThumbnailPoolMax: 1,

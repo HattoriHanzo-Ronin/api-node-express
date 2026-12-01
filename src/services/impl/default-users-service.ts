@@ -1,4 +1,3 @@
-import type { GetAllUsersParams } from "../../types/users/users-service.js";
 import type UsersService from "../users-service.js";
 import type { UsersServiceDependencies } from "../../types/users/default-users-service.js";
 import type {
@@ -11,8 +10,8 @@ import type {
 import type { PostgresError } from "../../types/utils/postgres-error.js";
 import ApiError from "../../utils/error/api-error.js";
 import ValidateUtils from "../../utils/validate-utils.js";
-import { API_ERROR } from "../../config/errors.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
 const { userNotFound, userInvalidCredentials, userIncorrectPassword, userEmptyUpdate } = API_ERROR;
@@ -27,7 +26,7 @@ export default class DefaultUsersService<Transaction> implements UsersService<Tr
 
     constructor(private readonly dependencies: UsersServiceDependencies<Transaction>) {}
 
-    async getAll({}: GetAllUsersParams = {}) {
+    async getAll() {
         return this.dependencies.usersModel.getAll();
     }
 

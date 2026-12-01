@@ -25,7 +25,7 @@ const testEnvironment = vi.hoisted(() => ({
     ftpTransferPoolMax: 4
 }));
 
-vi.mock("../../../../../src/config/environment.js", () => ({ ENV: testEnvironment }));
+vi.mock("../../../../../src/config/environment.js", () => ({ default: testEnvironment }));
 
 const authUser = { id: "user-id", username: "ronin" };
 const sftpMonitorService = { waitUntilReady: vi.fn(async () => {}) };

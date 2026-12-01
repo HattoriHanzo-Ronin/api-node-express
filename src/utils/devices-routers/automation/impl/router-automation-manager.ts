@@ -1,6 +1,6 @@
 import ApiError from "../../../error/api-error.js";
-import { API_ERROR } from "../../../../config/errors.js";
-import { LOG_EVENT } from "../../../../config/log-events.js";
+import API_ERROR from "../../../../config/errors.js";
+import LOG_EVENT from "../../../../config/log-events.js";
 import Logger from "../../../logger/logger.js";
 import ArcherAX53Router from "../routers/tp-link/archer-ax53.js";
 import TLWDR5620GigabitEditionRouter from "../routers/tp-link/tl-wdr5620-gigabit-edition.js";

@@ -1,4 +1,3 @@
-import type { GetAllDevicesParams } from "../types/devices/devices-service.js";
 import type {
     AllowedDevice,
     AllowedDeviceIdParams,
@@ -16,7 +15,7 @@ export default interface DevicesService<Transaction> {
      *
      * @returns Devices
      */
-    getAll(params: GetAllDevicesParams): Promise<Device[]>;
+    getAll(): Promise<Device[]>;
 
     /**
      * Returns a device by identifier

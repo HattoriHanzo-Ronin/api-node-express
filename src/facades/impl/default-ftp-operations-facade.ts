@@ -18,7 +18,7 @@ import type {
 } from "../../types/ftp-operations/ftp-operations-facade.js";
 
 import ApiError from "../../utils/error/api-error.js";
-import { API_ERROR } from "../../config/errors.js";
+import API_ERROR from "../../config/errors.js";
 import { FTP_OPERATION_STATUS, FTP_OPERATION_TYPE } from "../../config/constants.js";
 
 /**

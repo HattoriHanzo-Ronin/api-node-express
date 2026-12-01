@@ -69,8 +69,8 @@ export default class DefaultDevicesMapper implements DevicesMapper {
     }
 
     devicesToDomain({ devices, connectionsByDevice }: DevicesMapperParams) {
-        return devices.map((device) =>
-            this.deviceToDomain({ source: device, connections: connectionsByDevice.get(device.id) ?? [] })
-        );
+        return devices.map((device) => {
+            return this.deviceToDomain({ source: device, connections: connectionsByDevice.get(device.id) ?? [] });
+        });
     }
 }

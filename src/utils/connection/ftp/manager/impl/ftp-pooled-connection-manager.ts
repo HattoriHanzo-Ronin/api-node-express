@@ -1,10 +1,10 @@
 import FTP_QUEUE_CONTEXT from "../ftp-queue-context.js";
 import FtpClient from "../../ftp-client.js";
 import type SftpClient from "ssh2-sftp-client";
-import { ENV } from "../../../../../config/environment.js";
-import { LOG_EVENT } from "../../../../../config/log-events.js";
+import ENV from "../../../../../config/environment.js";
+import LOG_EVENT from "../../../../../config/log-events.js";
 import Logger from "../../../../logger/logger.js";
-import { API_ERROR } from "../../../../../config/errors.js";
+import API_ERROR from "../../../../../config/errors.js";
 import ApiError from "../../../../error/api-error.js";
 import SftpErrors from "../../../../error/sftp-errors.js";
 import type FtpConnectionManager from "../ftp-connection-manager.js";

@@ -1,6 +1,6 @@
 import pgPromise, { IDatabase, IHelpers, ITask } from "pg-promise";
-import { ENV } from "../../../config/environment.js";
-import { SECRETS } from "../../../config/secrets.js";
+import ENV from "../../../config/environment.js";
+import SECRETS from "../../../config/secrets.js";
 
 const pgp = pgPromise();
 const { dbHost, dbPort, dbUser, dbName } = ENV;

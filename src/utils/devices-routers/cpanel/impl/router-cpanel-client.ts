@@ -1,8 +1,8 @@
-import { API_ERROR } from "../../../../config/errors.js";
+import API_ERROR from "../../../../config/errors.js";
 import type RouterCpanel from "../router-cpanel.js";
 import ApiError from "../../../error/api-error.js";
 import Logger from "../../../logger/logger.js";
-import { LOG_EVENT } from "../../../../config/log-events.js";
+import LOG_EVENT from "../../../../config/log-events.js";
 import type {
     CloseRouterCpanelParams,
     CreateRouterCpanelParams,

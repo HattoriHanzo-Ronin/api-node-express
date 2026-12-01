@@ -1,8 +1,8 @@
 import type { WebSocket } from "ws";
 import { WebSocketServer } from "ws";
 import type { Server } from "node:http";
-import { API_ERROR } from "../../../config/errors.js";
-import { LOG_EVENT } from "../../../config/log-events.js";
+import API_ERROR from "../../../config/errors.js";
+import LOG_EVENT from "../../../config/log-events.js";
 import { SOCKET_SUBSCRIPTION_SCHEMA } from "../../../schemas/socket-sessions-schema.js";
 import ApiError from "../../error/api-error.js";
 import ZodUtils from "../../zod-utils.js";

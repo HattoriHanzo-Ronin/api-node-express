@@ -1,7 +1,7 @@
-import { API_ERROR } from "../../../config/errors.js";
+import API_ERROR from "../../../config/errors.js";
 import ApiError from "../api-error.js";
 import Logger from "../../logger/logger.js";
-import { LOG_EVENT } from "../../../config/log-events.js";
+import LOG_EVENT from "../../../config/log-events.js";
 import type { PostgresError } from "../../../types/utils/postgres-error.js";
 
 const {

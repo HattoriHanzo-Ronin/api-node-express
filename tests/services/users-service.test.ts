@@ -31,7 +31,7 @@ describe("UsersService", () => {
         it("should return all users", async () => {
             const users = [{ id: "1", username: "user" }];
             usersModel.getAll.mockResolvedValue(users);
-            const result = await usersService.getAll({});
+            const result = await usersService.getAll();
             expect(result).toEqual(users);
         });
     });
