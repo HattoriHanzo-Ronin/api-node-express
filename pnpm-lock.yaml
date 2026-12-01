@@ -187,6 +187,9 @@ importers:
       pg-promise:
         specifier: ^12.7.1
         version: 12.7.1(pg-query-stream@4.17.0(pg@8.23.0))
+      pg-protocol:
+        specifier: ^1.16.0
+        version: 1.16.0
       puppeteer-core:
         specifier: ^25.12.0
         version: 25.12.0
