@@ -2,7 +2,7 @@ import API_ERROR from "../../../config/errors.js";
 import ApiError from "../api-error.js";
 import Logger from "../../logger/logger.js";
 import LOG_EVENT from "../../../config/log-events.js";
-import type { PostgresError } from "../../../types/utils/postgres-error.js";
+import { DatabaseError } from "pg-protocol";
 
 const {
     whitelistAlreadyAllowed,
@@ -27,9 +27,13 @@ export default class PostgresErrors {
     /**
      * Translates whitelist PostgreSQL errors
      *
-     * @param error PostgreSQL error
+     * @param error Caught error to translate
      */
-    static whitelist(error: PostgresError): void {
+    static whitelist(error: unknown): void {
+        if (!(error instanceof DatabaseError)) {
+            return;
+        }
+
         const { code, constraint } = error;
         ApiError.handle([
             {
@@ -65,9 +69,13 @@ export default class PostgresErrors {
     /**
      * Translates device PostgreSQL errors
      *
-     * @param error PostgreSQL error
+     * @param error Caught error to translate
      */
-    static devices(error: PostgresError): void {
+    static devices(error: unknown): void {
+        if (!(error instanceof DatabaseError)) {
+            return;
+        }
+
         const { code, constraint } = error;
         ApiError.handle([
             {
@@ -97,9 +105,13 @@ export default class PostgresErrors {
     /**
      * Translates connection PostgreSQL errors
      *
-     * @param error PostgreSQL error
+     * @param error Caught error to translate
      */
-    static connections(error: PostgresError): void {
+    static connections(error: unknown): void {
+        if (!(error instanceof DatabaseError)) {
+            return;
+        }
+
         const { code } = error;
         ApiError.handle([
             {
@@ -115,9 +127,13 @@ export default class PostgresErrors {
     /**
      * Translates user PostgreSQL errors
      *
-     * @param error PostgreSQL error
+     * @param error Caught error to translate
      */
-    static users(error: PostgresError): void {
+    static users(error: unknown): void {
+        if (!(error instanceof DatabaseError)) {
+            return;
+        }
+
         const { code } = error;
         ApiError.handle([
             {
@@ -133,9 +149,13 @@ export default class PostgresErrors {
     /**
      * Translates refresh token PostgreSQL errors
      *
-     * @param error PostgreSQL error
+     * @param error Caught error to translate
      */
-    static refreshTokens(error: PostgresError): void {
+    static refreshTokens(error: unknown): void {
+        if (!(error instanceof DatabaseError)) {
+            return;
+        }
+
         const { code } = error;
         ApiError.handle([
             {
