@@ -1,4 +1,4 @@
-import { API_ERROR } from "../../config/errors.js";
+import API_ERROR from "../../config/errors.js";
 import type { ApiErrorCode, ApiErrorOptions, ErrorCondition, ErrorDetail } from "../../types/utils/api-error.js";
 
 /**

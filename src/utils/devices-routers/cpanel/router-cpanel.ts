@@ -14,13 +14,13 @@ export default interface RouterCpanel {
     /**
      * Creates a router control panel session
      *
-     * @param ownerId Authenticated user identifier
-     * @param routerName Router display name
-     * @param routerIp Router control panel IP address
-     * @param routerPassword Router control panel password
-     * @param language Viewer language
-     * @param clientType Viewer client type
-     * @param theme Viewer theme
+     * @param params.ownerId Authenticated user identifier
+     * @param params.routerName Router display name
+     * @param params.routerIp Router control panel IP address
+     * @param params.routerPassword Router control panel password
+     * @param params.language Viewer language
+     * @param params.clientType Viewer client type
+     * @param params.theme Viewer theme
      * @returns Router control panel session
      */
     create(params: CreateRouterCpanelParams): Promise<RouterCpanelSession>;
@@ -28,17 +28,17 @@ export default interface RouterCpanel {
     /**
      * Navigates a router control panel session
      *
-     * @param sessionId Router control panel session identifier
-     * @param ownerId Authenticated user identifier
-     * @param action Browser navigation action
+     * @param params.sessionId Router control panel session identifier
+     * @param params.ownerId Authenticated user identifier
+     * @param params.action Browser navigation action
      */
     navigate(params: NavigateRouterCpanelParams): Promise<void>;
 
     /**
      * Deletes a router control panel session
      *
-     * @param sessionId Router control panel session identifier
-     * @param ownerId Authenticated user identifier
+     * @param params.sessionId Router control panel session identifier
+     * @param params.ownerId Authenticated user identifier
      */
     close(params: CloseRouterCpanelParams): Promise<void>;
 }

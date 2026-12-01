@@ -1,6 +1,5 @@
 import type { DeviceId, RouterIdParams } from "../types/devices/devices-model.js";
 import type { RouterCpanelSession } from "../types/utils/router-cpanel.js";
-import type { GetAllDevicesParams } from "../types/devices/devices-service.js";
 import type {
     CloseDeviceRouterCpanelParams,
     CreateDeviceParams,
@@ -18,7 +17,7 @@ export default interface DevicesFacade {
      *
      * @returns Devices and version
      */
-    getAll(params: GetAllDevicesParams): Promise<DevicesResponse>;
+    getAll(): Promise<DevicesResponse>;
 
     /**
      * Returns a device by identifier

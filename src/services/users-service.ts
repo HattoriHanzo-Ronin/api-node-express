@@ -1,4 +1,3 @@
-import type { GetAllUsersParams } from "../types/users/users-service.js";
 import type {
     InsertUserParams,
     UpdateUserParams,
@@ -15,7 +14,7 @@ export default interface UsersService<Transaction> {
      *
      * @returns List of users data
      */
-    getAll(params: GetAllUsersParams): Promise<UserBasicInfo[]>;
+    getAll(): Promise<UserBasicInfo[]>;
 
     /**
      * Returns a user by identifier

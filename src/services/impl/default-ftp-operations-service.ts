@@ -1,7 +1,7 @@
 import type FtpOperationsService from "../ftp-operations-service.js";
 import type { FtpQueuePersistenceParams } from "../../types/ftp-operations/ftp-operations-service.js";
-import { API_ERROR } from "../../config/errors.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
 import ApiError from "../../utils/error/api-error.js";
 import Logger from "../../utils/logger/logger.js";
 import type { FtpOperationsServiceDependencies } from "../../types/ftp-operations/default-ftp-operations-service.js";

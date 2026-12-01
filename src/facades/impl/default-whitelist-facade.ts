@@ -6,8 +6,8 @@ import type { WhitelistFacadeDependencies } from "../../types/whitelist/default-
 import type { AllowedDevice, WhitelistParams } from "../../types/whitelist/whitelist-facade.js";
 import ApiError from "../../utils/error/api-error.js";
 import { SOCKET_ENTITY } from "../../config/constants.js";
-import { API_ERROR } from "../../config/errors.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
 const { deviceNotFound, whitelistRouterNotFound, connectionMacMismatch } = API_ERROR;

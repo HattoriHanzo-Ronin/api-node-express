@@ -614,14 +614,14 @@ export default class DefaultRouterSessionService implements RouterSessionService
             await delay(DefaultRouterSessionService.AUTO_LOGIN_INTERVAL, undefined, { signal }).catch(() => {});
             const frames = page.frames();
             const passwordInputs = await Promise.all(
-                frames.map((frame) =>
-                    frame
+                frames.map((frame) => {
+                    return frame
                         .evaluate(
                             (passwordSelector) => document.querySelector(passwordSelector) !== null,
                             DefaultRouterSessionService.PASSWORD_SELECTOR
                         )
-                        .catch(() => true)
-                )
+                        .catch(() => true);
+                })
             );
             const hasPasswordInput = passwordInputs.some(Boolean);
             if (page.url() !== loginUrl || !hasPasswordInput) {
@@ -644,12 +644,14 @@ export default class DefaultRouterSessionService implements RouterSessionService
                 apiError: routerSessionInvalid
             });
         }
+
         return session;
     }
 
     private watchPageLoading({ page, session }: WatchRouterPageLoadingParams): void {
-        const isTrackedRequest = (request: HTTPRequest): boolean =>
-            DefaultRouterSessionService.LOADING_RESOURCE_TYPES.includes(request.resourceType());
+        const isTrackedRequest = (request: HTTPRequest): boolean => {
+            return DefaultRouterSessionService.LOADING_RESOURCE_TYPES.includes(request.resourceType());
+        };
         const settleRequest = (request: HTTPRequest): void => {
             if (!session.loadingRequests.delete(request) || session.loadingRequests.size > 0) {
                 return;

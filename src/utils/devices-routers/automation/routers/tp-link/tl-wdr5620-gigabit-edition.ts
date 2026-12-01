@@ -4,7 +4,7 @@ import {
     GeneratedKeysParams
 } from "../../../../../types/utils/router-automation.js";
 import AbstractRouter from "../abstract-router.js";
-import { LOG_EVENT } from "../../../../../config/log-events.js";
+import LOG_EVENT from "../../../../../config/log-events.js";
 import Logger from "../../../../logger/logger.js";
 import axios from "axios";
 
@@ -27,8 +27,8 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
     generateKey({ keys }: GeneratedKeysParams) {
         let num = 0;
         keys.sort((a, b) => {
-            const aK = Number(a.key.split("_").pop()),
-                bK = Number(b.key.split("_").pop());
+            const aK = Number(a.key.split("_").pop());
+            const bK = Number(b.key.split("_").pop());
             return aK - bK;
         });
         for (let ind = 0; ind < keys.length; ind++) {

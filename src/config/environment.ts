@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { API_ERROR } from "./errors.js";
+import API_ERROR from "./errors.js";
 import ApiError from "../utils/error/api-error.js";
 import type {
     Environment,
@@ -214,4 +214,4 @@ function isJwtExpiresIn(value: string): value is JwtExpiresIn {
     );
 }
 
-export { ENV };
+export default ENV;

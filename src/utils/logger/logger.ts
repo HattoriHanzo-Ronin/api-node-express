@@ -1,6 +1,6 @@
 import { closeSync, mkdirSync, openSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { ENV } from "../../config/environment.js";
+import ENV from "../../config/environment.js";
 import type { LogEvent, LoggerOptions, LogLevel } from "../../types/logger/logger.js";
 
 /**

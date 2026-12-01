@@ -2,8 +2,8 @@ import { wrapper } from "axios-cookiejar-support";
 import { CookieJar } from "tough-cookie";
 import axios, { AxiosInstance } from "axios";
 import puppeteer, { Browser } from "puppeteer-core";
-import { ENV } from "../../../../config/environment.js";
-import { LOG_EVENT } from "../../../../config/log-events.js";
+import ENV from "../../../../config/environment.js";
+import LOG_EVENT from "../../../../config/log-events.js";
 import Logger from "../../../logger/logger.js";
 import {
     AddAllowParams,

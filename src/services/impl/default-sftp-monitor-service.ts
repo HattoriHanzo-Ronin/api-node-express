@@ -8,7 +8,7 @@ import type {
 } from "../../types/sftp-monitor/sftp-monitor-service.js";
 import SftpErrors from "../../utils/error/sftp-errors.js";
 import ApiError from "../../utils/error/api-error.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
 /**

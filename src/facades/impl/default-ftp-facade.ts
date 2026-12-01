@@ -73,13 +73,13 @@ import {
     FTP_OPERATION_STATUS,
     FTP_OPERATION_ITEM_STATUS
 } from "../../config/constants.js";
-import { API_ERROR } from "../../config/errors.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
 import ApiError from "../../utils/error/api-error.js";
 import SftpErrors from "../../utils/error/sftp-errors.js";
 import Logger from "../../utils/logger/logger.js";
 import { PATH_SCHEMA } from "../../schemas/common/dir-schema.js";
-import { ENV } from "../../config/environment.js";
+import ENV from "../../config/environment.js";
 import FTP_QUEUE_CONTEXT from "../../utils/connection/ftp/manager/ftp-queue-context.js";
 
 const { sftpOperationCompleted, backgroundFailed } = LOG_EVENT;

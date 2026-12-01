@@ -42,10 +42,9 @@ export default class DefaultConnectionsFacade<Transaction> implements Connection
             })
         });
         return Object.fromEntries(
-            Object.entries(source).map(([key, result]) => [
-                key,
-                this.dependencies.connectionsMapper.connectionsToDomain(result)
-            ])
+            Object.entries(source).map(([key, result]) => {
+                return [key, this.dependencies.connectionsMapper.connectionsToDomain(result)];
+            })
         );
     }
 }

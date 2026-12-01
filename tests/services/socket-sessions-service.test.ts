@@ -12,7 +12,7 @@ const testEnvironment = vi.hoisted(() => ({
     protectedUsers: {}
 }));
 
-vi.mock("../../src/config/environment.js", () => ({ ENV: testEnvironment }));
+vi.mock("../../src/config/environment.js", () => ({ default: testEnvironment }));
 const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
 

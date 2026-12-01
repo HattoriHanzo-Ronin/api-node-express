@@ -8,12 +8,11 @@ import type {
     UpdateDeviceParams
 } from "../../types/devices/devices-model.js";
 import type { PostgresError } from "../../types/utils/postgres-error.js";
-import type { GetAllDevicesParams } from "../../types/devices/devices-service.js";
 import DevicesSchema from "../../schemas/devices-schema.js";
 import ApiError from "../../utils/error/api-error.js";
 import ValidateUtils from "../../utils/validate-utils.js";
 import ZodUtils from "../../utils/zod-utils.js";
-import { API_ERROR } from "../../config/errors.js";
+import API_ERROR from "../../config/errors.js";
 
 const { deviceNotFound, deviceEmptyUpdate } = API_ERROR;
 const { validateNotEmptyObject } = ValidateUtils;
@@ -27,7 +26,7 @@ const { validateData } = ZodUtils;
 export default class DefaultDevicesService<Transaction> implements DevicesService<Transaction> {
     constructor(private readonly dependencies: DevicesServiceDependencies<Transaction>) {}
 
-    async getAll({}: GetAllDevicesParams = {}) {
+    async getAll() {
         return this.dependencies.devicesModel.getAll();
     }
 

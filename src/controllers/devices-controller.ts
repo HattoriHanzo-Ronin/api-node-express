@@ -32,7 +32,7 @@ export default class DevicesController {
     }
 
     getAll: DevicesHandler = async (req, res) => {
-        const { version, data } = await this.devicesFacade.getAll({});
+        const { version, data } = await this.devicesFacade.getAll();
         res.set("Data-Version", version).json(data);
     };
 

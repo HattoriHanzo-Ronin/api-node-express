@@ -20,10 +20,9 @@ export default class DefaultConnectionsMapper {
             connectionsByDevice.set(deviceId, connections);
         }
         return new Map(
-            [...connectionsByDevice].map(([deviceId, connections]) => [
-                deviceId,
-                DefaultConnectionsMapper.connectionsToDomain(connections)
-            ])
+            [...connectionsByDevice].map(([deviceId, connections]) => {
+                return [deviceId, DefaultConnectionsMapper.connectionsToDomain(connections)];
+            })
         );
     }
 

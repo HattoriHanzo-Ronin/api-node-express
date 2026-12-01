@@ -19,8 +19,8 @@ import type { MappedUser } from "../../types/users/users-mapper.js";
 import type { Role } from "../../types/user-roles/user-roles-model.js";
 import ApiError from "../../utils/error/api-error.js";
 import { SOCKET_ENTITY, USER_ROLE } from "../../config/constants.js";
-import { API_ERROR } from "../../config/errors.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
 const { admin } = USER_ROLE;
@@ -39,7 +39,7 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
     async getAll({ authUser }: AuthUserParams) {
         const [versionResult, result] = await Promise.all([
             this.dependencies.dataVersionsFacade.getById({ id: SOCKET_ENTITY.users }),
-            this.dependencies.usersService.getAll({})
+            this.dependencies.usersService.getAll()
         ]);
         const { version } = versionResult;
         const aclByUser = await this.dependencies.userRolesFacade.getByUsers({ usersId: result.map(({ id }) => id) });

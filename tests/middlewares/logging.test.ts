@@ -3,7 +3,7 @@ import express from "express";
 import type { AddressInfo } from "node:net";
 import Middlewares from "../../src/middlewares/middlewares.js";
 import ApiError from "../../src/utils/error/api-error.js";
-import { API_ERROR } from "../../src/config/errors.js";
+import API_ERROR from "../../src/config/errors.js";
 
 const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));

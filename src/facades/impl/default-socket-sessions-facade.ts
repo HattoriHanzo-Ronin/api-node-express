@@ -12,11 +12,11 @@ import type {
     SocketSessionsVersionsNotification
 } from "../../types/socket-sessions/socket-sessions-facade.js";
 import type { SocketSessionsFacadeDependencies } from "../../types/socket-sessions/default-socket-sessions-facade.js";
-import { API_ERROR } from "../../config/errors.js";
+import API_ERROR from "../../config/errors.js";
 import { SOCKET_ENTITY, USER_ROLE } from "../../config/constants.js";
 import ApiError from "../../utils/error/api-error.js";
 import Logger from "../../utils/logger/logger.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import LOG_EVENT from "../../config/log-events.js";
 
 const { admin, ftp, net } = USER_ROLE;
 const { aclPermissionDenied } = API_ERROR;

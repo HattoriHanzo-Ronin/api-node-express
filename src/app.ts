@@ -12,9 +12,16 @@ import type { AppDependencies } from "./types/app/app.js";
 /**
  * Creates the application
  *
+ * @param params.ftpController FTP controller
+ * @param params.whitelistController Whitelist controller
+ * @param params.devicesController Devices controller
+ * @param params.usersController Users controller
+ * @param params.authController Authentication controller
+ * @param params.socketSessionsController Socket sessions controller
+ * @param params.accessTokenProvider Access token provider
  * @returns Configured Express application
  */
-export function createApp({
+export default function createApp({
     ftpController,
     whitelistController,
     devicesController,

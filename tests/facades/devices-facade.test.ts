@@ -6,7 +6,7 @@ import type { CreateDevice } from "../../src/types/devices/devices-facade.js";
 import type { Connection } from "../../src/types/connections/connections-model.js";
 import type { DeviceMapperParams, DevicesMapperParams } from "../../src/types/devices/devices-mapper.js";
 import ApiError from "../../src/utils/error/api-error.js";
-import { API_ERROR } from "../../src/config/errors.js";
+import API_ERROR from "../../src/config/errors.js";
 const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
 

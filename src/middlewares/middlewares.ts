@@ -3,8 +3,8 @@ import busboy from "busboy";
 import type { Readable } from "node:stream";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import ApiError from "../utils/error/api-error.js";
-import { API_ERROR } from "../config/errors.js";
-import { LOG_EVENT } from "../config/log-events.js";
+import API_ERROR from "../config/errors.js";
+import LOG_EVENT from "../config/log-events.js";
 import Logger from "../utils/logger/logger.js";
 import type { ApiErrorResponse } from "../types/utils/api-error.js";
 import type { AuthAccessTokenPayload, VerifiedAccessToken } from "../types/auth/auth-facade.js";
@@ -101,6 +101,10 @@ export default class Middlewares {
 
     /**
      * Handles requests that do not match an application route
+     *
+     * @param req Request
+     * @param res Response
+     * @param next Next middleware
      */
     static routeNotFound(req: Request, res: Response, next: NextFunction): void {
         next(new ApiError({ message: "Page not found", status: 404, apiError: routeNotFound }));
@@ -108,6 +112,11 @@ export default class Middlewares {
 
     /**
      * Handles application errors
+     *
+     * @param err Received error
+     * @param req Request
+     * @param res Response
+     * @param next Next middleware
      */
     static errorHandler(err: MiddlewareError, req: Request, res: Response, next: NextFunction): void {
         if (!(err instanceof ApiError)) {
@@ -134,7 +143,7 @@ export default class Middlewares {
     /**
      * Requires a valid bearer access token
      *
-     * @param accessTokenProvider Access token provider
+     * @param params.accessTokenProvider Access token provider
      * @returns Authentication middleware
      */
     static requireAuth({

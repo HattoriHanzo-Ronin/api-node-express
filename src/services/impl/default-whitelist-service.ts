@@ -4,7 +4,7 @@ import type { DeleteWhitelistParams, InsertWhitelistParams } from "../../types/w
 import type { GetWhitelistKeyParams } from "../../types/whitelist/whitelist-service.js";
 import type { PostgresError } from "../../types/utils/postgres-error.js";
 import ApiError from "../../utils/error/api-error.js";
-import { API_ERROR } from "../../config/errors.js";
+import API_ERROR from "../../config/errors.js";
 
 /**
  * Default whitelist service

@@ -70,4 +70,4 @@ const API_ERROR = Object.freeze({
     ftpFileRequired: "FTP_FILE_REQUIRED"
 } as const);
 
-export { API_ERROR };
+export default API_ERROR;

@@ -1,4 +1,4 @@
-import type { API_ERROR } from "../../config/errors.js";
+import type API_ERROR from "../../config/errors.js";
 
 export type ApiErrorCode = (typeof API_ERROR)[keyof typeof API_ERROR];
 export type ErrorDetail = { field?: string; message: string };
@@ -12,6 +12,9 @@ export type ApiErrorOptions = {
     context?: Record<string, unknown>;
 };
 
+/**
+ * Public error response with an application code, message and optional validation details
+ */
 export type ApiErrorResponse = {
     code: ApiErrorCode;
     message: string;

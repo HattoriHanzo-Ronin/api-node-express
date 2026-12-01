@@ -4,7 +4,7 @@ const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
 vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
 import type { WhitelistFacadeDependencies } from "../../src/types/whitelist/default-whitelist-facade.js";
 import ApiError from "../../src/utils/error/api-error.js";
-import { API_ERROR } from "../../src/config/errors.js";
+import API_ERROR from "../../src/config/errors.js";
 import WhitelistFacade from "../../src/facades/impl/default-whitelist-facade.js";
 
 const createWhitelistServiceMock = () => ({ getKey: vi.fn(), create: vi.fn(), delete: vi.fn() });

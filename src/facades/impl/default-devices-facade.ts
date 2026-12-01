@@ -16,13 +16,12 @@ import type {
     UpdateDeviceFacadeParams
 } from "../../types/devices/devices-facade.js";
 import type { DeviceId, RouterIdParams } from "../../types/devices/devices-model.js";
-import type { GetAllDevicesParams } from "../../types/devices/devices-service.js";
 import type { ConnectionData } from "../../types/connections/connections-model.js";
 import type { RouterAutomationPayload } from "../../types/utils/router-automation.js";
 import ApiError from "../../utils/error/api-error.js";
 import { DEVICE_TYPE, SOCKET_ENTITY } from "../../config/constants.js";
-import { API_ERROR } from "../../config/errors.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
 const { deviceOperationCompleted } = LOG_EVENT;
@@ -39,10 +38,10 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
 
     constructor(private readonly dependencies: DevicesFacadeDependencies<Transaction>) {}
 
-    async getAll({}: GetAllDevicesParams = {}) {
+    async getAll() {
         const [versionResult, result] = await Promise.all([
             this.dependencies.dataVersionsFacade.getById({ id: SOCKET_ENTITY.devices }),
-            this.dependencies.devicesService.getAll({})
+            this.dependencies.devicesService.getAll()
         ]);
         const { version } = versionResult;
         return { version, data: await this.mapResult({ result }) };
@@ -161,10 +160,11 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
                 device = this.dependencies.devicesMapper.deviceToDomain({ source: result, connections });
                 await this.executeRouterOperation(device, callback, rollbackCallback);
             };
-            const excludeProcessedConnections = (connections: ConnectionData[]) =>
-                oldConnections.filter(
+            const excludeProcessedConnections = (connections: ConnectionData[]) => {
+                return oldConnections.filter(
                     ({ ctype }) => !connections.some(({ ctype: connectionCtype }) => ctype === connectionCtype)
                 );
+            };
             if (connections) {
                 const { deletedConnections, updatedConnections } = await this.dependencies.connectionsFacade.update({
                     clientTx,

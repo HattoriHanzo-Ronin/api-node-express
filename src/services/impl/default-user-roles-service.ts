@@ -4,8 +4,8 @@ import type { UsersByIdParams } from "../../types/user-roles/user-roles-model.js
 import type { CreateUserRolesParams, ReplaceUserRolesParams } from "../../types/user-roles/user-roles-service.js";
 import ApiError from "../../utils/error/api-error.js";
 import Logger from "../../utils/logger/logger.js";
-import { LOG_EVENT } from "../../config/log-events.js";
-import { API_ERROR } from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
 
 const { aclRoleRequired, aclRoleCreateFailed, aclRoleUpdateFailed } = API_ERROR;
 

@@ -73,9 +73,9 @@ import { finished, pipeline } from "node:stream/promises";
 import path from "node:path";
 import ApiError from "../../utils/error/api-error.js";
 import { FILE_TYPE, FTP_TRANSFER_TYPE } from "../../config/constants.js";
-import { API_ERROR } from "../../config/errors.js";
-import { ENV } from "../../config/environment.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
+import ENV from "../../config/environment.js";
+import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
 const { backgroundFailed } = LOG_EVENT;

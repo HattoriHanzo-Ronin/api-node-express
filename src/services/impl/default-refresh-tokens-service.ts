@@ -4,7 +4,7 @@ import type { RefreshTokenParams } from "../../types/refresh-tokens/refresh-toke
 import type { CreateRefreshTokenParams } from "../../types/refresh-tokens/refresh-tokens-service.js";
 import type { PostgresError } from "../../types/utils/postgres-error.js";
 import ApiError from "../../utils/error/api-error.js";
-import { API_ERROR } from "../../config/errors.js";
+import API_ERROR from "../../config/errors.js";
 
 /**
  * Default refresh tokens service

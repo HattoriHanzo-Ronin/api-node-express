@@ -1,7 +1,7 @@
 import type { Server, Socket } from "node:net";
 import type SocketGateway from "../socket-gateway.js";
 import type { SftpMonitorGatewayDependencies } from "../../../types/utils/sftp-monitor-gateway.js";
-import { LOG_EVENT } from "../../../config/log-events.js";
+import LOG_EVENT from "../../../config/log-events.js";
 import Logger from "../../logger/logger.js";
 
 /**

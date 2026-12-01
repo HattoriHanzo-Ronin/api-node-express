@@ -83,10 +83,20 @@ const DEVICES_SCHEMA = z.object({
  * @author HattoriHanzo-Ronin
  */
 export default class DevicesSchema {
+    /**
+     * Returns the complete device validation schema
+     *
+     * @returns Device validation schema
+     */
     static getValidatedSchema(): typeof DEVICES_SCHEMA {
         return withSuperRefine(DEVICES_SCHEMA, DevicesSchema.cases);
     }
 
+    /**
+     * Returns the partial device validation schema
+     *
+     * @returns Device validation schema
+     */
     static getPartialSchema(): z.ZodObject<
         z.core.util.Extend<ReturnType<typeof DEVICES_SCHEMA.partial>["shape"], typeof idSchema.shape>
     > {
@@ -94,6 +104,11 @@ export default class DevicesSchema {
         return withSuperRefine(partialSchema, DevicesSchema.cases);
     }
 
+    /**
+     * Returns the persisted device validation schema
+     *
+     * @returns Device validation schema
+     */
     static getDeviceSchema(): z.ZodObject<
         z.core.util.Extend<Omit<typeof DEVICES_SCHEMA.shape, "connections">, typeof idSchema.shape>
     > {
@@ -191,11 +206,13 @@ export default class DevicesSchema {
                             repeatedCtypes.set(ctype, (repeatedCtypes.get(ctype) ?? 0) + 1);
                         }
                         handleValidationIssues(
-                            [...repeatedCtypes.entries()].map(([ctype, occurrences]) => ({
-                                condition: occurrences > 1,
-                                path: ["connections.ctype"],
-                                message: `El ctype ${ctype} se encuentra duplicado`
-                            })),
+                            [...repeatedCtypes.entries()].map(([ctype, occurrences]) => {
+                                return {
+                                    condition: occurrences > 1,
+                                    path: ["connections.ctype"],
+                                    message: `El ctype ${ctype} se encuentra duplicado`
+                                };
+                            }),
                             ctx
                         );
                     }
