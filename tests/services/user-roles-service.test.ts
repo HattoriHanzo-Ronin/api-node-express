@@ -84,12 +84,12 @@ describe("UserRolesService", () => {
             expect(result).toEqual(createdRoles);
         });
 
-        it("logs the original failure only once when createMany is wrapped by replace", async () => {
+        it("translates a replacement failure once and preserves its original cause", async () => {
             const error = new Error("database failed");
             userRolesModel.insertMany.mockRejectedValue(error);
             await expect(
                 userRolesService.replace({ clientTx: CLIENT_TX, userId: "1", userRoles: [] })
-            ).rejects.toMatchObject({ code: "ACL_ROLE_UPDATE_FAILED" });
+            ).rejects.toMatchObject({ code: "ACL_ROLE_UPDATE_FAILED", cause: error });
             expect(logger.error).toHaveBeenCalledOnce();
             expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ error }));
         });

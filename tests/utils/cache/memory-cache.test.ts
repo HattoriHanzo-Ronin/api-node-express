@@ -10,7 +10,7 @@ vi.mock("../../../src/config/environment.js", () => ({
 }));
 
 const MB = 1024 ** 2;
-const sizedBuffer = (size: number): Buffer => ({ length: size } as Buffer);
+const sizedBuffer = (size: number): Buffer => ({ length: size }) as Buffer;
 
 describe("MemoryCache", () => {
     let cache: MemoryCache;

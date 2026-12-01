@@ -1,3 +1,4 @@
+import { DatabaseError } from "pg-protocol";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ApiError from "../../../../../src/utils/error/api-error.js";
@@ -255,7 +256,8 @@ describe("FtpPooledConnectionManager", () => {
             manager.execute({
                 authUser,
                 pool: "interactive",
-                callback: async () => {
+                callback: async ({ client }) => {
+                    client.emit("error", error);
                     throw error;
                 }
             })
@@ -311,7 +313,8 @@ describe("FtpPooledConnectionManager", () => {
             manager.execute({
                 authUser,
                 pool: "interactive",
-                callback: async () => {
+                callback: async ({ client }) => {
+                    client.emit("error", error);
                     throw error;
                 }
             })
@@ -926,15 +929,64 @@ describe("FtpPooledConnectionManager", () => {
         expect(manager.isActive({ ownerId: authUser.id })).toBe(true);
     });
 
+    it.each([
+        Object.assign(new DatabaseError("database connection lost", 0, "error"), { code: "08006" }),
+        Object.assign(new Error("database socket closed"), { code: "ECONNRESET" })
+    ])("does not invalidate an SFTP connection for a callback's database failure: %s", async (error) => {
+        const onConnectionFailure = vi.fn();
+        await expect(
+            manager.execute({
+                authUser,
+                pool: "transfer",
+                onConnectionFailure,
+                callback: async () => {
+                    throw error;
+                }
+            })
+        ).rejects.toBe(error);
+        expect(onConnectionFailure).not.toHaveBeenCalled();
+        expect(closeClient).not.toHaveBeenCalled();
+        expect(createClient).toHaveBeenCalledTimes(3);
+    });
+
+    it("keeps a subtree request behind an earlier queued shared-path request", async () => {
+        const releaseGate = await manager.lockTransfer({ authUser, paths: ["gate"], sharedPaths: [], treePaths: [] });
+        const earlier = manager.lockTransfer({
+            authUser,
+            paths: ["gate"],
+            sharedPaths: ["parent/child"],
+            treePaths: []
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        const granted = vi.fn();
+        const later = manager
+            .lockTransfer({ authUser, paths: [], sharedPaths: [], treePaths: ["parent"] })
+            .then((release) => {
+                granted();
+                return release;
+            });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(granted).not.toHaveBeenCalled();
+        releaseGate();
+        const releaseEarlier = await earlier;
+        await vi.advanceTimersByTimeAsync(0);
+        expect(granted).not.toHaveBeenCalled();
+        releaseEarlier();
+        const releaseLater = await later;
+        expect(granted).toHaveBeenCalledOnce();
+        releaseLater();
+    });
+
     it("should replace a connection invalidated by a network error", async () => {
         await manager.touch({ authUser });
         await expect(
             manager.execute({
                 authUser,
                 pool: "watcher",
-                callback: async () => {
+                callback: async ({ client }) => {
                     const error = new Error("connection lost");
                     error.code = "ECONNRESET";
+                    client.emit("error", error);
                     throw error;
                 }
             })
@@ -957,9 +1009,10 @@ describe("FtpPooledConnectionManager", () => {
             manager.execute({
                 authUser,
                 pool: "watcher",
-                callback: async () => {
+                callback: async ({ client }) => {
                     const error = new Error("connection lost");
                     error.code = "ECONNRESET";
+                    client.emit("error", error);
                     throw error;
                 }
             })
