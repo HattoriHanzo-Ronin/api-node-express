@@ -96,15 +96,16 @@ export default class UsersSchema {
         }
 
         const { admin } = USER_ROLE;
+        const isAdmin = roles.some((role) => role === admin);
         ZodUtils.handleValidationIssues(
             [
                 {
-                    condition: !roles.includes(admin) && scope !== undefined,
+                    condition: !isAdmin && scope !== undefined,
                     path: ["scope"],
                     message: "No se puede definir scope para un usuario que no sea administrador"
                 },
                 {
-                    condition: roles.includes(admin) && scope === undefined,
+                    condition: isAdmin && scope === undefined,
                     path: ["scope"],
                     message: "Se debe definir scope para un usuario administrador"
                 }

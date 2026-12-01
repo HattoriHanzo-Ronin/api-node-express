@@ -183,7 +183,7 @@ export default class Middlewares {
                 const { roles: userRoles } = req.user;
                 ApiError.handle([
                     {
-                        condition: !roles.some((role) => userRoles.includes(role)),
+                        condition: !userRoles.some((role) => roles.includes(role)),
                         execute: () => {
                             Middlewares.LOGGER.warn({
                                 event: LOG_EVENT.authorizationDenied,

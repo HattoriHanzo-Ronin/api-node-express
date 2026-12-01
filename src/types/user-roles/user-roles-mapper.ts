@@ -1,4 +1,7 @@
-import type { Role } from "./user-roles-model.js";
+import type { UserRole } from "./user-roles-model.js";
 
-export type UserAcl = { roles: Role[]; scope?: Role[] };
-export type UserRolesMapperParams = Partial<UserAcl> & { userId: string };
+export type UserAcl =
+    | { roles: Extract<UserRole, { scope: null }>["role"][]; scope?: never }
+    | { roles: UserRole["role"][]; scope: UserRole["role"][] };
+
+export type UserRolesMapperParams = { userId: string } & (UserAcl | { roles?: undefined; scope?: UserAcl["scope"] });

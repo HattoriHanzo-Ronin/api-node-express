@@ -18,20 +18,20 @@ export default class DefaultUserRolesFacade<Transaction> implements UserRolesFac
         ) as UserAclByUser;
     }
 
-    async createMany({ clientTx, userId, roles, scope }: UserRolesWriteParams<Transaction>) {
+    async createMany({ clientTx, ...userRoles }: UserRolesWriteParams<Transaction>) {
         const source = await this.dependencies.userRolesService.createMany({
             clientTx,
-            userRoles: this.dependencies.userRolesMapper.rolesToPersistence({ userId, roles, scope })
+            userRoles: this.dependencies.userRolesMapper.rolesToPersistence(userRoles)
         });
-        return this.dependencies.userRolesMapper.rolesByUsersToDomain(source).get(userId) as UserAcl;
+        return this.dependencies.userRolesMapper.rolesByUsersToDomain(source).get(userRoles.userId) as UserAcl;
     }
 
-    async replace({ clientTx, userId, roles, scope }: UserRolesWriteParams<Transaction>) {
+    async replace({ clientTx, ...userRoles }: UserRolesWriteParams<Transaction>) {
         const source = await this.dependencies.userRolesService.replace({
             clientTx,
-            userId,
-            userRoles: this.dependencies.userRolesMapper.rolesToPersistence({ userId, roles, scope })
+            userId: userRoles.userId,
+            userRoles: this.dependencies.userRolesMapper.rolesToPersistence(userRoles)
         });
-        return this.dependencies.userRolesMapper.rolesByUsersToDomain(source).get(userId) as UserAcl;
+        return this.dependencies.userRolesMapper.rolesByUsersToDomain(source).get(userRoles.userId) as UserAcl;
     }
 }

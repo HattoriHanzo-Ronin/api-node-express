@@ -1,7 +1,8 @@
-import type { UserRolesMapperParams } from "../../types/user-roles/user-roles-mapper.js";
+import type { UserAcl, UserRolesMapperParams } from "../../types/user-roles/user-roles-mapper.js";
 import type { Role, UserRole } from "../../types/user-roles/user-roles-model.js";
-import type { UserAcl } from "../../types/user-roles/user-roles-mapper.js";
 import { USER_ROLE } from "../../config/constants.js";
+
+const { admin } = USER_ROLE;
 
 /**
  * Default user roles mapper
@@ -12,25 +13,38 @@ export default class DefaultUserRolesMapper {
     static rolesByUsersToDomain(source: UserRole[]): Map<string, UserAcl> {
         const aclByUser = new Map<string, UserAcl>();
         for (const { user_id: userId, role, scope } of source) {
-            let acl = aclByUser.get(userId);
-            if (!acl) {
-                acl = { roles: [] };
-                aclByUser.set(userId, acl);
+            const acl = aclByUser.get(userId);
+            if (role === admin) {
+                aclByUser.set(userId, { roles: [...(acl?.roles ?? []), role], scope: scope.split(",") as Role[] });
+                continue;
             }
 
-            acl.roles.push(role);
-            if (role === USER_ROLE.admin) {
-                acl.scope = scope!.split(",") as Role[];
+            if (acl) {
+                acl.roles.push(role);
+                continue;
             }
+
+            aclByUser.set(userId, { roles: [role] });
         }
         return aclByUser;
     }
 
     static rolesToPersistence({ userId, roles, scope }: UserRolesMapperParams): UserRole[] | undefined {
-        return roles?.map((role) => ({
-            user_id: userId,
-            role,
-            scope: role === USER_ROLE.admin ? scope!.join(",") : null
-        }));
+        if (!roles) {
+            return undefined;
+        }
+
+        if (scope === undefined) {
+            return roles.map((role) => ({ user_id: userId, role, scope: null }));
+        }
+
+        const serializedScope = scope.join(",");
+        return roles.map((role) => {
+            if (role === admin) {
+                return { user_id: userId, role, scope: serializedScope };
+            }
+
+            return { user_id: userId, role, scope: null };
+        });
     }
 }
