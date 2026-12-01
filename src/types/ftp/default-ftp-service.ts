@@ -86,6 +86,10 @@ export type FtpSizeValidatorParams = { expectedSize: number };
 
 export type FtpTransferState = FtpUploadState | FtpDownloadState;
 
+export type FtpDownloadCompletionParams = { id: string; session: FtpDownloadState };
+
+export type FtpTransferCancellationLog = { id: string; session: FtpTransferState; message: string };
+
 export type FtpMediaState = {
     size: number;
     signal: AbortSignal;

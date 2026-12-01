@@ -176,7 +176,7 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      *
      * @param params.id Session identifier
      * @param params.authUser Authenticated user
-     * @returns Cleanup outcome
+     * @returns Cleanup outcome, recorded received bytes and elapsed time since upload preparation began
      */
     rollbackUpload(params: FtpTransferParams): Promise<FtpUploadRollbackResult>;
 
