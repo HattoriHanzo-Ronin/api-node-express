@@ -19,7 +19,12 @@ const {
     JWT_ACCESS_TOKEN_EXPIRES_IN,
     LOG_LEVEL,
     LOG_DIRECTORY,
-    LOG_RETENTION_WEEKS
+    LOG_RETENTION_WEEKS,
+    LOG_MAX_DEPTH,
+    LOG_MAX_STRING_LENGTH,
+    LOG_MAX_COLLECTION_ENTRIES,
+    LOG_CLEANUP_WEEKDAY,
+    LOG_CLEANUP_HOUR
 } = process.env;
 const ENV: Environment = Object.freeze(
     validateConfiguration({
@@ -39,7 +44,12 @@ const ENV: Environment = Object.freeze(
         jwtAccessTokenExpiresIn: toJwtExpiresIn(JWT_ACCESS_TOKEN_EXPIRES_IN),
         logLevel: toLogLevel(LOG_LEVEL),
         logDirectory: LOG_DIRECTORY,
-        logRetentionWeeks: Number(LOG_RETENTION_WEEKS)
+        logRetentionWeeks: Number(LOG_RETENTION_WEEKS),
+        logMaxDepth: Number(LOG_MAX_DEPTH),
+        logMaxStringLength: Number(LOG_MAX_STRING_LENGTH),
+        logMaxCollectionEntries: Number(LOG_MAX_COLLECTION_ENTRIES),
+        logCleanupWeekday: Number(LOG_CLEANUP_WEEKDAY?.trim() || undefined),
+        logCleanupHour: Number(LOG_CLEANUP_HOUR?.trim() || undefined)
     })
 );
 
@@ -58,8 +68,19 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
         jwtAccessTokenExpiresIn,
         logLevel,
         logDirectory,
-        logRetentionWeeks
+        logRetentionWeeks,
+        logMaxDepth,
+        logMaxStringLength,
+        logMaxCollectionEntries,
+        logCleanupWeekday,
+        logCleanupHour
     } = environment;
+    const VALID_LOG_CLEANUP = [
+        { value: logCleanupWeekday, max: 6 },
+        { value: logCleanupHour, max: 23 }
+    ].every(({ value, max }) => {
+        return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max;
+    });
     const VALID_NUMBERS = [
         port,
         displayBase,
@@ -68,7 +89,10 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
         maxSessionsPerUser,
         maxVncConnectionsPerSession,
         sessionInactivityTimeout,
-        logRetentionWeeks
+        logRetentionWeeks,
+        logMaxDepth,
+        logMaxStringLength,
+        logMaxCollectionEntries
     ].every((value) => typeof value === "number" && Number.isInteger(value) && value > 0);
     const VALID_STRINGS = [chromePath, jwtAccessTokenExpiresIn].every(
         (value) => typeof value === "string" && value.length > 0
@@ -78,6 +102,7 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
     ApiError.handle([
         {
             condition:
+                !VALID_LOG_CLEANUP ||
                 !VALID_NUMBERS ||
                 !VALID_STRINGS ||
                 !VALID_PUBLIC_URL ||
@@ -116,4 +141,4 @@ function isJwtExpiresIn(value: string): value is JwtExpiresIn {
     );
 }
 
-export { ENV };
+export default ENV;

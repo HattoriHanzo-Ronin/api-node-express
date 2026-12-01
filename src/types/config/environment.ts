@@ -18,6 +18,11 @@ export type Environment = Readonly<{
     ftpHost: string;
     ftpPort: number;
     sftpMonitorSocket: string;
+    sftpMonitorEventWindow: number;
+    sftpMonitorEventRetention: number;
+    sftpMonitorMaxEvents: number;
+    sftpMonitorMaxMessageBytes: number;
+    sftpMonitorProbeTimeout: number;
     ftpMaxConnections: number;
     ftpMaxTransfers: number;
     ftpIdleTimeout: number;
@@ -50,4 +55,9 @@ export type Environment = Readonly<{
     logLevel: LogLevel;
     logDirectory: string;
     logRetentionWeeks: number;
+    logMaxDepth: number;
+    logMaxStringLength: number;
+    logMaxCollectionEntries: number;
+    logCleanupWeekday: number;
+    logCleanupHour: number;
 }>;

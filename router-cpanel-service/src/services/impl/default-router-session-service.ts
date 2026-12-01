@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import type { HTTPRequest } from "puppeteer-core";
 import { setTimeout as delay } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
-import { ENV } from "../../config/environment.js";
+import ENV from "../../config/environment.js";
 import { API_ERROR } from "../../config/errors.js";
 import { LOG_EVENT } from "../../config/log-events.js";
 import type RouterSessionService from "../router-session-service.js";

@@ -1,8 +1,11 @@
+import ENV from "../../../config/environment.js";
 import type { Server, Socket } from "node:net";
 import type SocketGateway from "../socket-gateway.js";
 import type { SftpMonitorGatewayDependencies } from "../../../types/utils/sftp-monitor-gateway.js";
 import LOG_EVENT from "../../../config/log-events.js";
 import Logger from "../../logger/logger.js";
+
+const { sftpMonitorMaxMessageBytes } = ENV;
 
 /**
  * Receives events from the local SFTP monitor
@@ -11,7 +14,6 @@ import Logger from "../../logger/logger.js";
  */
 export default class SftpMonitorGateway implements SocketGateway<Server> {
     private static readonly LOGGER = Logger.getLogger(SftpMonitorGateway);
-    private static readonly MAX_BUFFER_BYTES = 64 * 1024;
     private readonly sftpMonitorService: SftpMonitorGatewayDependencies["sftpMonitorService"];
     private server?: Server;
     private socket?: Socket;
@@ -58,7 +60,7 @@ export default class SftpMonitorGateway implements SocketGateway<Server> {
             while (newline !== -1) {
                 const message = buffer.slice(0, newline);
                 buffer = buffer.slice(newline + 1);
-                if (Buffer.byteLength(message, "utf8") > SftpMonitorGateway.MAX_BUFFER_BYTES) {
+                if (Buffer.byteLength(message, "utf8") > sftpMonitorMaxMessageBytes) {
                     disconnect();
                     SftpMonitorGateway.closeOversizedMessage(socket);
                     return;
@@ -68,7 +70,7 @@ export default class SftpMonitorGateway implements SocketGateway<Server> {
                 newline = buffer.indexOf("\n");
             }
 
-            if (Buffer.byteLength(buffer, "utf8") > SftpMonitorGateway.MAX_BUFFER_BYTES) {
+            if (Buffer.byteLength(buffer, "utf8") > sftpMonitorMaxMessageBytes) {
                 disconnect();
                 SftpMonitorGateway.closeOversizedMessage(socket);
             }
@@ -90,7 +92,7 @@ export default class SftpMonitorGateway implements SocketGateway<Server> {
         SftpMonitorGateway.LOGGER.warn({
             event: LOG_EVENT.sftpMonitorMessageTooLarge,
             message: "SFTP monitor message exceeded the buffer limit",
-            context: `Limit: ${SftpMonitorGateway.MAX_BUFFER_BYTES} bytes`
+            context: `Limit: ${sftpMonitorMaxMessageBytes} bytes`
         });
         socket.destroy();
     }

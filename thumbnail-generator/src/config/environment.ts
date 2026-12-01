@@ -14,7 +14,12 @@ const {
     THUMBNAIL_TIMEOUT,
     LOG_LEVEL,
     LOG_DIRECTORY,
-    LOG_RETENTION_WEEKS
+    LOG_RETENTION_WEEKS,
+    LOG_MAX_DEPTH,
+    LOG_MAX_STRING_LENGTH,
+    LOG_MAX_COLLECTION_ENTRIES,
+    LOG_CLEANUP_WEEKDAY,
+    LOG_CLEANUP_HOUR
 } = process.env;
 const ENV: Environment = Object.freeze(
     validateConfiguration({
@@ -29,7 +34,12 @@ const ENV: Environment = Object.freeze(
         thumbnailTimeout: Number(THUMBNAIL_TIMEOUT),
         logLevel: toLogLevel(LOG_LEVEL),
         logDirectory: LOG_DIRECTORY,
-        logRetentionWeeks: Number(LOG_RETENTION_WEEKS)
+        logRetentionWeeks: Number(LOG_RETENTION_WEEKS),
+        logMaxDepth: Number(LOG_MAX_DEPTH),
+        logMaxStringLength: Number(LOG_MAX_STRING_LENGTH),
+        logMaxCollectionEntries: Number(LOG_MAX_COLLECTION_ENTRIES),
+        logCleanupWeekday: Number(LOG_CLEANUP_WEEKDAY?.trim() || undefined),
+        logCleanupHour: Number(LOG_CLEANUP_HOUR?.trim() || undefined)
     })
 );
 
@@ -46,8 +56,19 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
         thumbnailTimeout,
         logLevel,
         logDirectory,
-        logRetentionWeeks
+        logRetentionWeeks,
+        logMaxDepth,
+        logMaxStringLength,
+        logMaxCollectionEntries,
+        logCleanupWeekday,
+        logCleanupHour
     } = environment;
+    const VALID_LOG_CLEANUP = [
+        { value: logCleanupWeekday, max: 6 },
+        { value: logCleanupHour, max: 23 }
+    ].every(({ value, max }) => {
+        return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max;
+    });
     const VALID_NUMBERS = [
         port,
         thumbnailInitialConcurrency,
@@ -57,7 +78,10 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
         thumbnailMaxOutputSize,
         thumbnailMaxPixels,
         thumbnailTimeout,
-        logRetentionWeeks
+        logRetentionWeeks,
+        logMaxDepth,
+        logMaxStringLength,
+        logMaxCollectionEntries
     ].every((value) => typeof value === "number" && Number.isInteger(value) && value > 0);
     const VALID_TARGETS =
         typeof thumbnailCpuTarget === "number" &&
@@ -68,7 +92,7 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
     const VALID_LOGGER = Boolean(logDirectory?.trim()) && logLevel !== undefined;
     ApiError.handle([
         {
-            condition: !VALID_NUMBERS || !VALID_TARGETS || !VALID_URLS || !VALID_LOGGER,
+            condition: !VALID_LOG_CLEANUP || !VALID_NUMBERS || !VALID_TARGETS || !VALID_URLS || !VALID_LOGGER,
             message: "La configuración del generador de miniaturas no es válida",
             apiError: API_ERROR.configurationInvalid
         }
@@ -84,4 +108,4 @@ function toLogLevel(level: string | undefined): LogLevel | undefined {
     return undefined;
 }
 
-export { ENV };
+export default ENV;

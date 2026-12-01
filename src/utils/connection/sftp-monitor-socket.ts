@@ -1,5 +1,6 @@
 import { chmod, lstat, unlink } from "node:fs/promises";
 import { createConnection } from "node:net";
+import ENV from "../../config/environment.js";
 import type { SftpMonitorSocketDependencies } from "../../types/utils/sftp-monitor-socket.js";
 
 /**
@@ -8,7 +9,6 @@ import type { SftpMonitorSocketDependencies } from "../../types/utils/sftp-monit
  * @author HattoriHanzo-Ronin
  */
 export default class SftpMonitorSocket {
-    private static readonly PROBE_TIMEOUT = 1000;
     private readonly dependencies: SftpMonitorSocketDependencies;
 
     constructor(dependencies: SftpMonitorSocketDependencies) {
@@ -97,7 +97,7 @@ export default class SftpMonitorSocket {
 
                 reject(error);
             });
-            client.setTimeout(SftpMonitorSocket.PROBE_TIMEOUT, () => {
+            client.setTimeout(ENV.sftpMonitorProbeTimeout, () => {
                 client.destroy();
                 reject(new Error("Timed out checking the SFTP monitor socket"));
             });

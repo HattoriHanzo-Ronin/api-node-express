@@ -25,7 +25,7 @@ describe("environment", () => {
 
     it("should load externally supplied session limits", async () => {
         setEnvironment(validEnvironment);
-        const { ENV } = await import("../../src/config/environment.js");
+        const { default: ENV } = await import("../../src/config/environment.js");
         expect(ENV).toMatchObject({
             publicUrl: validEnvironment.PUBLIC_URL,
             chromePath: validEnvironment.CHROME_PATH,
@@ -78,7 +78,7 @@ describe("environment", () => {
 
     it("should accept midnight as the resource report hour", async () => {
         setEnvironment({ ...validEnvironment, RESOURCE_REPORT_HOUR: "0" });
-        const { ENV } = await import("../../src/config/environment.js");
+        const { default: ENV } = await import("../../src/config/environment.js");
         expect(ENV.resourceReportHour).toBe(0);
     });
 

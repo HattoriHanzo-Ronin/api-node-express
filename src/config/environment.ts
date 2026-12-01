@@ -21,6 +21,11 @@ const {
     HOSTFTP,
     PORTFTP,
     SFTP_MONITOR_SOCKET,
+    SFTP_MONITOR_EVENT_WINDOW,
+    SFTP_MONITOR_EVENT_RETENTION,
+    SFTP_MONITOR_MAX_EVENTS,
+    SFTP_MONITOR_MAX_MESSAGE_BYTES,
+    SFTP_MONITOR_PROBE_TIMEOUT,
     FTP_MAX_CONNECTIONS,
     FTP_MAX_TRANSFERS,
     FTP_IDLE_TIMEOUT,
@@ -52,7 +57,12 @@ const {
     CHROME_PATH,
     LOG_LEVEL,
     LOG_DIRECTORY,
-    LOG_RETENTION_WEEKS
+    LOG_RETENTION_WEEKS,
+    LOG_MAX_DEPTH,
+    LOG_MAX_STRING_LENGTH,
+    LOG_MAX_COLLECTION_ENTRIES,
+    LOG_CLEANUP_WEEKDAY,
+    LOG_CLEANUP_HOUR
 } = process.env;
 const PROTECTED_SERVICE = Object.freeze({ ftp: "ftp", socket: "socket" } as const);
 const ENV: Environment = Object.freeze(
@@ -67,6 +77,11 @@ const ENV: Environment = Object.freeze(
         ftpHost: HOSTFTP,
         ftpPort: Number(PORTFTP),
         sftpMonitorSocket: SFTP_MONITOR_SOCKET,
+        sftpMonitorEventWindow: Number(SFTP_MONITOR_EVENT_WINDOW),
+        sftpMonitorEventRetention: Number(SFTP_MONITOR_EVENT_RETENTION),
+        sftpMonitorMaxEvents: Number(SFTP_MONITOR_MAX_EVENTS),
+        sftpMonitorMaxMessageBytes: Number(SFTP_MONITOR_MAX_MESSAGE_BYTES),
+        sftpMonitorProbeTimeout: Number(SFTP_MONITOR_PROBE_TIMEOUT),
         ftpMaxConnections: Number(FTP_MAX_CONNECTIONS),
         ftpMaxTransfers: Number(FTP_MAX_TRANSFERS),
         ftpIdleTimeout: Number(FTP_IDLE_TIMEOUT),
@@ -98,7 +113,12 @@ const ENV: Environment = Object.freeze(
         chromePath: CHROME_PATH,
         logLevel: toLogLevel(LOG_LEVEL),
         logDirectory: LOG_DIRECTORY,
-        logRetentionWeeks: Number(LOG_RETENTION_WEEKS)
+        logRetentionWeeks: Number(LOG_RETENTION_WEEKS),
+        logMaxDepth: Number(LOG_MAX_DEPTH),
+        logMaxStringLength: Number(LOG_MAX_STRING_LENGTH),
+        logMaxCollectionEntries: Number(LOG_MAX_COLLECTION_ENTRIES),
+        logCleanupWeekday: Number(LOG_CLEANUP_WEEKDAY?.trim() || undefined),
+        logCleanupHour: Number(LOG_CLEANUP_HOUR?.trim() || undefined)
     })
 );
 
@@ -123,9 +143,16 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
         invalidConfig(value === undefined);
         switch (typeof value) {
             case "number": {
-                const allowsZero = key === "ftpMaxUploadChunkSize" || key === "ftpThumbnailPoolMin";
+                const allowsZero = [
+                    "ftpMaxUploadChunkSize",
+                    "ftpThumbnailPoolMin",
+                    "logCleanupWeekday",
+                    "logCleanupHour"
+                ].includes(key);
                 const validNumber = Number.isInteger(value) && (allowsZero ? value >= 0 : value > 0);
                 invalidConfig(!validNumber);
+                invalidConfig(key === "logCleanupWeekday" && value > 6);
+                invalidConfig(key === "logCleanupHour" && value > 23);
                 if (key === "memoryCacheMaxSizePerOwner") {
                     memoryCacheMaxSizePerOwner = value;
                 }

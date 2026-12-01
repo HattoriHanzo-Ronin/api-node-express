@@ -23,7 +23,7 @@ describe("environment", () => {
 
     it("should load externally supplied thumbnail limits", async () => {
         setEnvironment(validEnvironment);
-        const { ENV } = await import("../../src/config/environment.js");
+        const { default: ENV } = await import("../../src/config/environment.js");
         expect(ENV).toMatchObject({
             apiUrl: validEnvironment.API_URL,
             thumbnailInitialConcurrency: 20,
