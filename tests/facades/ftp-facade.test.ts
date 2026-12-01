@@ -1,9 +1,15 @@
 import type { Role } from "../../src/types/user-roles/user-roles-model.js";
-import type { FtpCopyFailure, FtpEntry, FtpThumbnailsParams } from "../../src/types/ftp/ftp-service.js";
+import type {
+    FtpCopyFailure,
+    FtpEntry,
+    FtpThumbnailsParams,
+    FtpUploadRollbackResult
+} from "../../src/types/ftp/ftp-service.js";
 import type { FtpFacadeDependencies } from "../../src/types/ftp/default-ftp-facade.js";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ApiError from "../../src/utils/error/api-error.js";
+import Logger from "../../src/utils/logger/logger.js";
 import MemoryCache from "../../src/utils/cache/impl/memory-cache.js";
 import DirectoryCache from "../../src/utils/cache/impl/directory-cache.js";
 import FtpFacade from "../../src/facades/impl/default-ftp-facade.js";
@@ -1086,7 +1092,12 @@ describe("FtpFacade", () => {
                 return { id: "upload-id", entries };
             });
             ftpService.upload.mockRejectedValue(failure);
-            ftpService.rollbackUpload.mockResolvedValue({ failed: false, connectionLost: false });
+            ftpService.rollbackUpload.mockResolvedValue({
+                failed: false,
+                connectionLost: false,
+                durationMs: 120,
+                sizeBytes: 4
+            });
             await ftpFacade.createUpload({ dir: "files", entries, authUser });
             await expect(ftpFacade.uploadEntry({ id: "upload-id", entryPath: "a.txt", authUser })).rejects.toBe(
                 failure
@@ -1140,7 +1151,12 @@ describe("FtpFacade", () => {
                 return { id: "upload-id", entries };
             });
             ftpService.upload.mockRejectedValue(new Error("connection closed"));
-            ftpService.rollbackUpload.mockResolvedValue({ failed: false, connectionLost: true });
+            ftpService.rollbackUpload.mockResolvedValue({
+                failed: false,
+                connectionLost: true,
+                durationMs: 120,
+                sizeBytes: 4
+            });
             await ftpFacade.createUpload({ dir: "files", entries, authUser });
             await expect(ftpFacade.uploadEntry({ id: "upload-id", entryPath: "a.txt", authUser })).rejects.toThrow(
                 "connection closed"
@@ -1162,7 +1178,7 @@ describe("FtpFacade", () => {
                 status: "ROLLING_BACK",
                 items: [{ id: "item-0", destination_path: "files/a.txt", status: "APPLYING" }]
             };
-            const cleanup = Promise.withResolvers<{ failed: boolean; connectionLost: boolean }>();
+            const cleanup = Promise.withResolvers<FtpUploadRollbackResult>();
             ftpOperationsFacade.getAll.mockResolvedValue([operation]);
             ftpOperationsFacade.getById.mockResolvedValue(operation);
             ftpService.createUpload.mockImplementation(async ({ onPrepared }) => {
@@ -1177,12 +1193,13 @@ describe("FtpFacade", () => {
             const recovery = ftpFacade.recoverOperations({ ownerId: authUser.id });
             await vi.waitFor(() => expect(ftpOperationsFacade.getAll).toHaveBeenCalledOnce());
             expect(ftpService.delete).not.toHaveBeenCalled();
-            cleanup.resolve({ failed: false, connectionLost: true });
+            cleanup.resolve({ failed: false, connectionLost: true, durationMs: 120, sizeBytes: 4 });
             await Promise.all([cancellation, recovery]);
             expect(ftpService.delete).toHaveBeenCalledOnce();
         });
 
         it("coordinates an expired upload as a cancellation", async () => {
+            using log = vi.spyOn(Logger.prototype, "info").mockImplementation(() => {});
             const authUser = { iat: 1, exp: 2, id: "user-id", roles: ["FTP"] as Role[] };
             const entries = [{ path: "a.txt", type: "FILE" as const }];
             let expire: (() => Promise<void>) | undefined;
@@ -1196,7 +1213,12 @@ describe("FtpFacade", () => {
                 expire = () => onExpired({ id: "upload-id" });
                 return { id: "upload-id", entries };
             });
-            ftpService.rollbackUpload.mockResolvedValue({ failed: false, connectionLost: false });
+            ftpService.rollbackUpload.mockResolvedValue({
+                failed: false,
+                connectionLost: false,
+                durationMs: 120,
+                sizeBytes: 4
+            });
             await ftpFacade.createUpload({ dir: "files", entries, authUser });
             await expire?.();
             expect(ftpOperationsFacade.updateStatus).toHaveBeenNthCalledWith(1, {
@@ -1207,6 +1229,13 @@ describe("FtpFacade", () => {
                 id: "operation-id",
                 status: "CANCELLED"
             });
+            expect(log).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    event: "sftp.operation.cancelled",
+                    context:
+                        "User: user-id\nTransfer: upload-id\nOperation: upload\nReceived size: 4 bytes\nDuration: 120 ms"
+                })
+            );
         });
 
         it("returns the destination listing after copying", async () => {
