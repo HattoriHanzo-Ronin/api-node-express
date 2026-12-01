@@ -1,7 +1,9 @@
 import { closeSync, mkdirSync, openSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { ENV } from "../../config/environment.js";
+import ENV from "../../config/environment.js";
 import type { LogEvent, LoggerOptions, LogLevel } from "../../types/logger/logger.js";
+
+const { logMaxDepth, logMaxStringLength, logMaxCollectionEntries, logCleanupWeekday, logCleanupHour } = ENV;
 
 /**
  * Persistent JSON application logger
@@ -10,8 +12,8 @@ import type { LogEvent, LoggerOptions, LogLevel } from "../../types/logger/logge
  */
 export default class Logger {
     private static readonly LEVELS: LogLevel[] = ["debug", "info", "warn", "error"];
-    private static cleanupTimer?: NodeJS.Timeout;
-    private static file?: { date: string; descriptor: number };
+    private static CLEANUP_TIMER?: NodeJS.Timeout;
+    private static FILE?: { date: string; descriptor: number };
     private readonly options: LoggerOptions;
     private readonly source: string;
 
@@ -29,7 +31,7 @@ export default class Logger {
     static getLogger(source: { name: string }): Logger {
         const { logLevel, logDirectory, logRetentionWeeks } = ENV;
         const options = { level: logLevel, directory: logDirectory, retentionWeeks: logRetentionWeeks };
-        if (!Logger.cleanupTimer) {
+        if (!Logger.CLEANUP_TIMER) {
             Logger.cleanup(options);
             Logger.scheduleCleanup(options);
         }
@@ -93,30 +95,30 @@ export default class Logger {
                 context,
                 error
             };
-            if (Logger.file?.date !== date) {
+            if (Logger.FILE?.date !== date) {
                 Logger.closeFile();
                 mkdirSync(directory, { recursive: true });
-                Logger.file = { date, descriptor: openSync(path.join(directory, `${date}.log`), "a") };
+                Logger.FILE = { date, descriptor: openSync(path.join(directory, `${date}.log`), "a") };
             }
 
-            writeFileSync(Logger.file.descriptor, `${JSON.stringify(Logger.sanitize(record, seen, 0, redact))}\n`);
+            writeFileSync(Logger.FILE.descriptor, `${JSON.stringify(Logger.sanitize(record, seen, 0, redact))}\n`);
         } catch {
             Logger.closeFile();
         }
     }
 
     private static closeFile(): void {
-        if (Logger.file) {
+        if (Logger.FILE) {
             try {
-                closeSync(Logger.file.descriptor);
+                closeSync(Logger.FILE.descriptor);
             } catch {}
 
-            Logger.file = undefined;
+            Logger.FILE = undefined;
         }
     }
 
     private static sanitize(value: unknown, seen: WeakSet<object>, depth: number, redact: string[]): unknown {
-        if (depth > 8) {
+        if (depth > logMaxDepth) {
             return "[truncated]";
         }
 
@@ -131,7 +133,7 @@ export default class Logger {
             }
 
             return text
-                .slice(0, 2048)
+                .slice(0, logMaxStringLength)
                 .replace(/https?:\/\/[^\s)]+/gi, "[url]")
                 .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
                 .replace(/\bBearer\s+[^\s,;"']+/gi, "Bearer [redacted]")
@@ -152,7 +154,9 @@ export default class Logger {
 
         seen.add(value);
         if (Array.isArray(value)) {
-            const items = value.slice(0, 50).map((item) => Logger.sanitize(item, seen, depth + 1, redact));
+            const items = value
+                .slice(0, logMaxCollectionEntries)
+                .map((item) => Logger.sanitize(item, seen, depth + 1, redact));
             seen.delete(value);
             return items;
         }
@@ -167,7 +171,7 @@ export default class Logger {
                   )
                 : Object.entries(value);
         const result = Object.fromEntries(
-            entries.slice(0, 50).map(([key, item]) => {
+            entries.slice(0, logMaxCollectionEntries).map(([key, item]) => {
                 return [
                     key,
                     /password|admin[_-]?pass|secret|token|cookie|authorization|credential|path|url/i.test(key)
@@ -220,15 +224,22 @@ export default class Logger {
 
     private static scheduleCleanup(options: LoggerOptions): void {
         const now = new Date();
-        const nextMonday = Date.UTC(
-            now.getUTCFullYear(),
-            now.getUTCMonth(),
-            now.getUTCDate() + 7 - ((now.getUTCDay() + 6) % 7)
+        const nextCleanup = new Date(
+            Date.UTC(
+                now.getUTCFullYear(),
+                now.getUTCMonth(),
+                now.getUTCDate() + ((logCleanupWeekday - now.getUTCDay() + 7) % 7),
+                logCleanupHour
+            )
         );
-        Logger.cleanupTimer = setTimeout(() => {
+        if (nextCleanup.getTime() <= now.getTime()) {
+            nextCleanup.setUTCDate(nextCleanup.getUTCDate() + 7);
+        }
+
+        Logger.CLEANUP_TIMER = setTimeout(() => {
             Logger.cleanup(options);
             Logger.scheduleCleanup(options);
-        }, nextMonday - now.getTime());
-        Logger.cleanupTimer.unref();
+        }, nextCleanup.getTime() - now.getTime());
+        Logger.CLEANUP_TIMER.unref();
     }
 }

@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import createApp from "./app.js";
-import { ENV } from "./config/environment.js";
+import ENV from "./config/environment.js";
 import { SECRETS } from "./config/secrets.js";
 import RouterSessionController from "./controllers/router-session-controller.js";
 import DefaultRouterSessionService from "./services/impl/default-router-session-service.js";

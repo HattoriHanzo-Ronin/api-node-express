@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import { availableParallelism, totalmem } from "node:os";
-import { ENV } from "../../config/environment.js";
+import ENV from "../../config/environment.js";
 import { API_ERROR } from "../../config/errors.js";
 import { LOG_EVENT } from "../../config/log-events.js";
 import ApiError from "../../utils/error/api-error.js";

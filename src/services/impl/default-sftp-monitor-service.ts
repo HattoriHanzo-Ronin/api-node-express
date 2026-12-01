@@ -10,6 +10,9 @@ import SftpErrors from "../../utils/error/sftp-errors.js";
 import ApiError from "../../utils/error/api-error.js";
 import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
+import ENV from "../../config/environment.js";
+
+const { sftpMonitorEventWindow, sftpMonitorEventRetention, sftpMonitorMaxEvents } = ENV;
 
 /**
  * Stores and correlates errors reported by the SFTP monitor
@@ -18,9 +21,6 @@ import Logger from "../../utils/logger/logger.js";
  */
 export default class DefaultSftpMonitorService implements SftpMonitorService {
     private static readonly LOGGER = Logger.getLogger(DefaultSftpMonitorService);
-    private static readonly WINDOW = 1000;
-    private static readonly RETENTION = 30_000;
-    private static readonly MAX_EVENTS = 1000;
     private ready = false;
     private readonly events = new Map<string, SftpMonitorError[]>();
     private readonly readiness = new Set<() => void>();
@@ -79,10 +79,7 @@ export default class DefaultSftpMonitorService implements SftpMonitorService {
         const events = this.events.get(event.userId) ?? [];
         events.push(event);
         this.events.set(event.userId, events);
-        while (
-            [...this.events.values()].reduce((count, entries) => count + entries.length, 0) >
-            DefaultSftpMonitorService.MAX_EVENTS
-        ) {
+        while ([...this.events.values()].reduce((count, entries) => count + entries.length, 0) > sftpMonitorMaxEvents) {
             const first = this.events.entries().next().value;
             if (!first) {
                 break;
@@ -99,7 +96,7 @@ export default class DefaultSftpMonitorService implements SftpMonitorService {
     }
 
     async consume(params: SftpMonitorSearch) {
-        const deadline = params.timestamp + DefaultSftpMonitorService.WINDOW;
+        const deadline = params.timestamp + sftpMonitorEventWindow;
         while (true) {
             this.prune();
             const events = this.events.get(params.userId);
@@ -107,7 +104,7 @@ export default class DefaultSftpMonitorService implements SftpMonitorService {
                 events?.findIndex((event) => {
                     return (
                         event.error === params.error &&
-                        Math.abs(event.timestamp - params.timestamp) <= DefaultSftpMonitorService.WINDOW &&
+                        Math.abs(event.timestamp - params.timestamp) <= sftpMonitorEventWindow &&
                         event.origin === params.origin &&
                         event.destination === params.destination
                     );
@@ -139,7 +136,7 @@ export default class DefaultSftpMonitorService implements SftpMonitorService {
     }
 
     private prune(): void {
-        const oldest = Date.now() - DefaultSftpMonitorService.RETENTION;
+        const oldest = Date.now() - sftpMonitorEventRetention;
         for (const [userId, events] of this.events) {
             const retained = events.filter(({ timestamp }) => timestamp >= oldest);
             if (retained.length) {

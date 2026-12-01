@@ -27,7 +27,7 @@ const mocks = vi.hoisted<RouterSessionTestMocks>(() => ({
 }));
 
 vi.mock("../../src/config/environment.js", () => ({
-    ENV: {
+    default: {
         publicUrl: "https://router-cpanel.example",
         chromePath: "/usr/bin/chromium",
         displayBase: 100,
