@@ -2233,7 +2233,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     DefaultFtpFacade.LOGGER.info({
                         event: LOG_EVENT.sftpOperationCancelled,
                         message: "SFTP upload cancelled",
-                        context: `User: ${authUser.id}\nTransfer: ${id}`
+                        context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: upload\nReceived size: ${result.sizeBytes} bytes\nDuration: ${result.durationMs} ms`
                     });
                 }
             } catch (error) {

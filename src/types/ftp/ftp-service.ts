@@ -115,7 +115,12 @@ export type FtpCreateUploadParams = FtpDirectoryParams & {
 
 export type FtpTransferParams = FtpAuthParams & { id: string };
 
-export type FtpUploadRollbackResult = { failed: boolean; connectionLost: boolean };
+export type FtpUploadRollbackResult = {
+    failed: boolean;
+    connectionLost: boolean;
+    durationMs: number;
+    sizeBytes: number;
+};
 
 export type FtpCompleteUploadParams<Result, SourceEntry> = FtpTransferParams & {
     onComplete: (params: { dir: string; entries: SourceEntry[] }) => Promise<Result>;

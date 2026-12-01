@@ -17,6 +17,8 @@ import type {
     FtpUploadEntry,
     FtpUploadListingParams,
     FtpDownloadState,
+    FtpDownloadCompletionParams,
+    FtpTransferCancellationLog,
     FtpChunkCounter,
     FtpThumbnailParams,
     FtpCopyEntryParams,
@@ -1521,9 +1523,7 @@ export default class DefaultFtpService implements FtpService<
         try {
             const result = await onComplete({ dir: session.dir, entries: entries! });
             this.transferSessions.delete(id);
-            const size = [...session.entries.values()].reduce((total, entry) => {
-                return total + (entry.type === fileType ? entry.receivedBytes : 0);
-            }, 0);
+            const size = DefaultFtpService.transferSize({ session });
             DefaultFtpService.LOGGER.info({
                 event: LOG_EVENT.sftpOperationCompleted,
                 message: "SFTP transfer completed",
@@ -1542,21 +1542,21 @@ export default class DefaultFtpService implements FtpService<
         session.cancelled = true;
         clearTimeout(session.timeout);
         this.transferSessions.delete(id);
-        return this.cleanupTransfer({ session });
+        const result = await this.cleanupTransfer({ session });
+        const sizeBytes = DefaultFtpService.transferSize({ session });
+        return { ...result, durationMs: performance.now() - session.startedAt, sizeBytes };
     }
 
     async cancelTransfer({ id, authUser }: FtpTransferParams) {
         const session = this.getTransferSession({ id, ownerId: authUser.id });
+        const completed =
+            session.type === FTP_TRANSFER_TYPE.download && DefaultFtpService.recordDownloadCompletion({ id, session });
         session.cancelled = true;
         clearTimeout(session.timeout);
         this.transferSessions.delete(id);
         await this.cleanupTransfer({ session });
-        if (session.type === FTP_TRANSFER_TYPE.upload || !session.completionLogged) {
-            DefaultFtpService.LOGGER.info({
-                event: LOG_EVENT.sftpOperationCancelled,
-                message: "SFTP operation cancelled",
-                context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: ${session.type.toLowerCase()}`
-            });
+        if (!completed) {
+            DefaultFtpService.logTransferCancellation({ id, session, message: "SFTP operation cancelled" });
         }
     }
 
@@ -1663,12 +1663,19 @@ export default class DefaultFtpService implements FtpService<
         ]);
         const entry = sourceEntry!;
         let source: ReturnType<SftpClient["createReadStream"]> | undefined;
+        let body: PassThrough | undefined;
         let responseClosed = false;
         let sourceFailed = false;
         const controller = new AbortController();
         const { signal } = controller;
         const onClose = () => {
             responseClosed = !stream.writableFinished;
+        };
+        const onFinish = () => {
+            if (!sourceFailed && !signal.aborted && (!body || body.readableEnded)) {
+                session.completedEntries.add(entryPath);
+                session.activeDownloads.delete(controller);
+            }
         };
         const onSourceError = () => {
             if (!responseClosed) {
@@ -1726,16 +1733,17 @@ export default class DefaultFtpService implements FtpService<
 
                     const remainingSize = entry.size - offset;
                     stream.setHeader?.("Content-Length", remainingSize);
-                    if (!remainingSize) {
+                    body = remainingSize ? new PassThrough() : undefined;
+                    stream.prependOnceListener("finish", onFinish);
+                    if (!body) {
                         stream.end();
                         await finished(stream, { readable: false, cleanup: true, signal });
                         return;
                     }
 
-                    source = client.createReadStream(remotePath, { start: offset });
+                    source = client.createReadStream(remotePath, { start: offset, end: entry.size - 1 });
                     source.once("error", onSourceError);
                     source.once("close", onSourceClose);
-                    const body = new PassThrough();
                     body.pipe(stream);
                     try {
                         await Promise.all([
@@ -1755,7 +1763,6 @@ export default class DefaultFtpService implements FtpService<
                     }
                 }
             });
-            session.completedEntries.add(entryPath);
         } catch (err) {
             const alreadyCancelled = session.cancelled;
             const clientCancelled =
@@ -1777,10 +1784,10 @@ export default class DefaultFtpService implements FtpService<
             }
 
             if (clientCancelled && !alreadyCancelled) {
-                DefaultFtpService.LOGGER.info({
-                    event: LOG_EVENT.sftpOperationCancelled,
-                    message: "SFTP operation cancelled by client",
-                    context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: download`
+                DefaultFtpService.logTransferCancellation({
+                    id,
+                    session,
+                    message: "SFTP operation cancelled by client"
                 });
             }
 
@@ -1798,26 +1805,14 @@ export default class DefaultFtpService implements FtpService<
             }
 
             stream.off("close", onClose);
+            stream.off("finish", onFinish);
             session.activeDownloads.delete(controller);
-            const files = session.entries.filter((item) => item.type === fileType);
-            const completed = files.every((item) => session.completedEntries.has(item.path));
             if (
                 !session.activeDownloads.size &&
-                !session.completionLogged &&
                 this.transferSessions.get(id) === session &&
-                completed
+                DefaultFtpService.recordDownloadCompletion({ id, session })
             ) {
-                session.completionLogged = true;
-                const size = files.reduce((total, item) => total + item.size, 0);
-                DefaultFtpService.LOGGER.info({
-                    event: LOG_EVENT.sftpOperationCompleted,
-                    message: "SFTP transfer completed",
-                    context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: download\nSize: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
-                });
-            }
-
-            if (!session.activeDownloads.size && session.releaseLocks && completed) {
-                session.releaseLocks();
+                session.releaseLocks?.();
                 session.releaseLocks = undefined;
             }
         }
@@ -2286,6 +2281,46 @@ export default class DefaultFtpService implements FtpService<
         return session!;
     }
 
+    private static recordDownloadCompletion({ id, session }: FtpDownloadCompletionParams): boolean {
+        if (session.completionLogged) {
+            return true;
+        }
+
+        const files = session.entries.filter((entry) => entry.type === fileType);
+        if (!files.length || !files.every(({ path }) => session.completedEntries.has(path))) {
+            return false;
+        }
+
+        session.completionLogged = true;
+        const size = DefaultFtpService.transferSize({ session });
+        DefaultFtpService.LOGGER.info({
+            event: LOG_EVENT.sftpOperationCompleted,
+            message: "SFTP transfer completed",
+            context: `User: ${session.ownerId}\nTransfer: ${id}\nOperation: download\nSize: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
+        });
+        return true;
+    }
+
+    private static transferSize({ session }: Required<FtpTransferCleanupParams>): number {
+        return [...session.entries.values()].reduce((total, entry) => {
+            if (entry.type !== fileType) {
+                return total;
+            }
+
+            return total + ("receivedBytes" in entry ? entry.receivedBytes : entry.size);
+        }, 0);
+    }
+
+    private static logTransferCancellation({ id, session, message }: FtpTransferCancellationLog): void {
+        const size = DefaultFtpService.transferSize({ session });
+        const sizeLabel = session.type === FTP_TRANSFER_TYPE.download ? "Total size" : "Received size";
+        DefaultFtpService.LOGGER.info({
+            event: LOG_EVENT.sftpOperationCancelled,
+            message,
+            context: `User: ${session.ownerId}\nTransfer: ${id}\nOperation: ${session.type.toLowerCase()}\n${sizeLabel}: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
+        });
+    }
+
     private async expireTransfer({ id }: Pick<FtpTransferParams, "id">): Promise<void> {
         const session = this.transferSessions.get(id);
         if (session?.type === FTP_TRANSFER_TYPE.upload && session.onExpired) {
@@ -2296,14 +2331,14 @@ export default class DefaultFtpService implements FtpService<
         if (session) {
             session.cancelled = true;
         }
+
         this.transferSessions.delete(id);
         await this.cleanupTransfer({ session });
-        if (session && (session.type === FTP_TRANSFER_TYPE.upload || !session.completionLogged)) {
-            DefaultFtpService.LOGGER.info({
-                event: LOG_EVENT.sftpOperationCancelled,
-                message: "SFTP transfer expired",
-                context: `User: ${session.ownerId}\nTransfer: ${id}\nOperation: ${session.type.toLowerCase()}`
-            });
+        if (
+            session &&
+            (session.type === FTP_TRANSFER_TYPE.upload || !DefaultFtpService.recordDownloadCompletion({ id, session }))
+        ) {
+            DefaultFtpService.logTransferCancellation({ id, session, message: "SFTP transfer expired" });
         }
     }
 
@@ -2471,7 +2506,9 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    private async cleanupTransfer({ session }: FtpTransferCleanupParams): Promise<FtpUploadRollbackResult> {
+    private async cleanupTransfer({
+        session
+    }: FtpTransferCleanupParams): Promise<Pick<FtpUploadRollbackResult, "failed" | "connectionLost">> {
         if (!session) {
             return { failed: false, connectionLost: false };
         }
