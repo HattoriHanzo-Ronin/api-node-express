@@ -4,6 +4,9 @@ import DefaultSftpMonitorService from "../../src/services/impl/default-sftp-moni
 const LOGGER = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => LOGGER } }));
 
+const ENV = vi.hoisted(() => ({ sftpMonitorEventWindow: 25, sftpMonitorEventRetention: 100, sftpMonitorMaxEvents: 3 }));
+vi.mock("../../src/config/environment.js", () => ({ default: ENV }));
+
 const USER_ID = "47ddf3ae-a027-4c4a-8d63-a2894d8212e0";
 
 describe("SFTP monitor service", () => {
@@ -49,7 +52,7 @@ describe("SFTP monitor service", () => {
 
     it("ignores unreadable JSON and consumes an event only once", async () => {
         const service = new DefaultSftpMonitorService();
-        const timestamp = Date.now() - 1100;
+        const timestamp = Date.now() - 50;
         service.receive({ message: "not json" });
         expect(LOGGER.warn).toHaveBeenCalledWith(
             expect.objectContaining({ event: "sftp.monitor.message.invalid", error: expect.any(SyntaxError) })
@@ -72,7 +75,7 @@ describe("SFTP monitor service", () => {
                 origin: "a",
                 destination: "b"
             });
-            await vi.advanceTimersByTimeAsync(1000);
+            await vi.advanceTimersByTimeAsync(ENV.sftpMonitorEventWindow);
             expect(await pending).toBeUndefined();
         } finally {
             vi.useRealTimers();
@@ -89,7 +92,7 @@ describe("SFTP monitor service", () => {
             const second = service.consume(search);
             const event = { type: "error", ...search };
             service.receive({ message: JSON.stringify(event) });
-            await vi.advanceTimersByTimeAsync(1000);
+            await vi.advanceTimersByTimeAsync(ENV.sftpMonitorEventWindow);
             expect(await Promise.all([first, second])).toEqual([event, undefined]);
         } finally {
             vi.useRealTimers();
@@ -102,19 +105,19 @@ describe("SFTP monitor service", () => {
             const service = new DefaultSftpMonitorService();
             const timestamp = Date.now();
             const search = { userId: USER_ID, timestamp, error: "EXDEV" as const, destination: "target" };
-            for (let index = 0; index <= 1000; index += 1) {
+            for (let index = 0; index <= ENV.sftpMonitorMaxEvents; index += 1) {
                 service.receive({ message: JSON.stringify({ type: "error", ...search, origin: String(index) }) });
             }
 
-            await vi.advanceTimersByTimeAsync(1000);
+            await vi.advanceTimersByTimeAsync(ENV.sftpMonitorEventWindow);
             expect(await service.consume({ ...search, origin: "0" })).toBeUndefined();
             expect(await service.consume({ ...search, origin: "1" })).toEqual({
                 type: "error",
                 ...search,
                 origin: "1"
             });
-            await vi.advanceTimersByTimeAsync(30_000);
-            expect(await service.consume({ ...search, origin: "1000" })).toBeUndefined();
+            await vi.advanceTimersByTimeAsync(ENV.sftpMonitorEventRetention);
+            expect(await service.consume({ ...search, origin: String(ENV.sftpMonitorMaxEvents) })).toBeUndefined();
         } finally {
             vi.useRealTimers();
         }

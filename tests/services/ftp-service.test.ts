@@ -41,6 +41,9 @@ vi.mock("../../src/utils/connection/ftp/ftp-client.js", () => ({
 vi.mock("../../src/config/environment.js", () => ({
     default: {
         thumbnailGeneratorUrl: "http://thumbnail-generator:3000",
+        sftpMonitorEventWindow: 1000,
+        sftpMonitorEventRetention: 30000,
+        sftpMonitorMaxEvents: 1000,
         ftpMaxConnections: 100,
         ftpMaxTransfers: 16,
         ftpIdleTimeout: 15 * 60 * 1000,

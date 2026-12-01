@@ -6,7 +6,16 @@ vi.mock("node:fs", async (importOriginal) => {
     const original = await importOriginal<typeof import("node:fs")>();
     return { ...original, openSync: vi.fn(original.openSync), closeSync: vi.fn(original.closeSync) };
 });
-const environment = vi.hoisted(() => ({ logLevel: "info", logDirectory: "", logRetentionWeeks: 8 }));
+const environment = vi.hoisted(() => ({
+    logLevel: "info",
+    logDirectory: "",
+    logRetentionWeeks: 8,
+    logMaxDepth: 8,
+    logMaxStringLength: 2048,
+    logMaxCollectionEntries: 50,
+    logCleanupWeekday: 1,
+    logCleanupHour: 0
+}));
 vi.mock("../../../src/config/environment.js", () => ({ default: environment }));
 import ApiError from "../../../src/utils/error/api-error.js";
 
@@ -22,6 +31,11 @@ describe("Logger", () => {
         environment.logLevel = "info";
         environment.logDirectory = directory;
         environment.logRetentionWeeks = 8;
+        environment.logMaxDepth = 8;
+        environment.logMaxStringLength = 2048;
+        environment.logMaxCollectionEntries = 50;
+        environment.logCleanupWeekday = 1;
+        environment.logCleanupHour = 0;
         ({ default: Logger } = await import("../../../src/utils/logger/logger.js"));
     });
 
@@ -96,6 +110,43 @@ describe("Logger", () => {
         expect(existsSync(path.join(directory, "2026-01", "2026-01-04.log"))).toBe(true);
         vi.advanceTimersByTime(1000);
         expect(existsSync(path.join(directory, "2025-11", "2025-11-03.log"))).toBe(false);
+    });
+
+    it("uses configured serialization limits", async () => {
+        environment.logMaxDepth = 3;
+        environment.logMaxStringLength = 32;
+        environment.logMaxCollectionEntries = 8;
+        vi.resetModules();
+        ({ default: Logger } = await import("../../../src/utils/logger/logger.js"));
+        Logger.getLogger({ name: "limits" }).error({
+            event: "limits",
+            message: "x".repeat(64),
+            error: { entries: Array.from({ length: 10 }, (_, index) => index), nested: { inner: { next: "deep" } } }
+        });
+        const record = JSON.parse(readFileSync(path.join(directory, "2026-01", "2026-01-04.log"), "utf8"));
+        expect(record.message).toBe("x".repeat(32));
+        expect(record.error.entries).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+        expect(record.error.nested.inner.next).toBe("[truncated]");
+    });
+
+    it.each([
+        [1, 1],
+        [2, 25]
+    ])("schedules cleanup at UTC weekday %i after %i hours", async (weekday, hours) => {
+        vi.setSystemTime(new Date("2026-01-05T08:00:00.000Z"));
+        environment.logCleanupWeekday = weekday;
+        environment.logCleanupHour = 9;
+        vi.resetModules();
+        ({ default: Logger } = await import("../../../src/utils/logger/logger.js"));
+        Logger.getLogger({ name: "cleanup" });
+        const oldDirectory = path.join(directory, "2025-11");
+        mkdirSync(oldDirectory);
+        const expired = path.join(oldDirectory, "2025-11-03.log");
+        writeFileSync(expired, "expired");
+        vi.advanceTimersByTime(hours * 3600000 - 1);
+        expect(existsSync(expired)).toBe(true);
+        vi.advanceTimersByTime(1);
+        expect(existsSync(expired)).toBe(false);
     });
 
     it("serializes causes and redacts sensitive context and circular values", () => {

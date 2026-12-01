@@ -9,6 +9,9 @@ import SftpMonitorGateway from "../../../src/utils/gateways/impl/sftp-monitor-ga
 const LOGGER = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn() }));
 vi.mock("../../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => LOGGER } }));
 
+const ENV = vi.hoisted(() => ({ sftpMonitorMaxMessageBytes: 128 }));
+vi.mock("../../../src/config/environment.js", () => ({ default: ENV }));
+
 function socket() {
     return Object.assign(new EventEmitter(), { setEncoding: vi.fn(), destroy: vi.fn() });
 }
@@ -75,7 +78,7 @@ describe("SFTP monitor gateway", () => {
         gateway.attach({ server });
         const client = socket();
         server.emit("connection", client);
-        client.emit("data", "a".repeat(65537));
+        client.emit("data", "a".repeat(ENV.sftpMonitorMaxMessageBytes + 1));
         expect(client.destroy).toHaveBeenCalledOnce();
         expect(LOGGER.warn).toHaveBeenCalledWith(expect.objectContaining({ event: "sftp.monitor.message.too_large" }));
         gateway.close();
