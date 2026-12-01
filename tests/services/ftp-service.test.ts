@@ -2,6 +2,7 @@ import type { FtpEntry, FtpTransferEntry } from "../../src/types/ftp/ftp-service
 import type { Role } from "../../src/types/user-roles/user-roles-model.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PassThrough, Readable, Writable } from "node:stream";
+import { createServer } from "node:http";
 
 const authUser = { id: "user-id", roles: ["FTP"] as Role[] };
 const sftpMonitorService = {
@@ -1584,7 +1585,9 @@ describe("FtpService", () => {
 
             await expect(ftpService.rollbackUpload({ id, authUser })).resolves.toEqual({
                 failed: false,
-                connectionLost: false
+                connectionLost: false,
+                durationMs: expect.any(Number),
+                sizeBytes: 4
             });
             await rename;
             const [, uploadedPath] = mockClient.put.mock.calls[0];
@@ -1686,7 +1689,9 @@ describe("FtpService", () => {
             });
             await expect(ftpService.rollbackUpload({ id: session.id, authUser })).resolves.toEqual({
                 failed: false,
-                connectionLost: true
+                connectionLost: true,
+                durationMs: expect.any(Number),
+                sizeBytes: 0
             });
             expect(stream.destroyed).toBe(true);
             expect(destination.destroyed).toBe(true);
@@ -2579,7 +2584,7 @@ describe("FtpService", () => {
             const chunks: Buffer[] = [];
             stream.on("data", (chunk) => chunks.push(chunk));
             await ftpService.download({ id: session.id, entryPath: "docs/nested.txt", offset: 2, authUser, stream });
-            expect(mockClient.createReadStream).toHaveBeenCalledWith("files/docs/nested.txt", { start: 2 });
+            expect(mockClient.createReadStream).toHaveBeenCalledWith("files/docs/nested.txt", { start: 2, end: 5 });
             expect(stream.setHeader).toHaveBeenCalledWith("Content-Length", 4);
             expect(Buffer.concat(chunks).toString()).toBe("sted");
             await ftpService.cancelTransfer({ id: session.id, authUser });
@@ -2618,6 +2623,102 @@ describe("FtpService", () => {
                     event: "sftp.operation.completed",
                     context: expect.stringMatching(
                         new RegExp(`Transfer: ${session.id}\nOperation: download\nSize: 8 bytes\nDuration: .* ms`)
+                    )
+                })
+            );
+            expect(logger.info).not.toHaveBeenCalledWith(
+                expect.objectContaining({ event: "sftp.operation.cancelled" })
+            );
+        });
+
+        it.each([0, 2])("completes the HTTP download without waiting for remote EOF with offset %i", async (offset) => {
+            const content = Buffer.from("data");
+            mockClient.stat.mockResolvedValue({ size: content.length });
+            let source: PassThrough | undefined;
+            mockClient.createReadStream.mockImplementation(
+                (_path: string, { start, end }: { start: number; end?: number }) => {
+                    source = new PassThrough();
+                    source.write(content.subarray(start));
+                    if (end !== undefined) {
+                        source.end();
+                    }
+
+                    return source;
+                }
+            );
+            const { id } = await ftpService.createDownload({
+                dir: "files",
+                entries: [{ name: "file.txt", type: "FILE" }],
+                authUser
+            });
+            const served = Promise.withResolvers<void>();
+            const settled = served.promise.catch((error: unknown) => error);
+            const server = createServer((_request, response) => {
+                void ftpService
+                    .download({ id, entryPath: "file.txt", offset, authUser, stream: response })
+                    .then(served.resolve, served.reject);
+            });
+            await new Promise<void>((resolve, reject) => {
+                server.once("error", reject);
+                server.listen(0, "127.0.0.1", resolve);
+            });
+            try {
+                const address = server.address();
+                if (!address || typeof address === "string") {
+                    throw new Error("HTTP download test server has no port");
+                }
+
+                const response = await fetch(`http://127.0.0.1:${address.port}/file`);
+                expect(await response.text()).toBe(content.subarray(offset).toString());
+                await ftpService.cancelTransfer({ id, authUser });
+                await expect(settled).resolves.toBeUndefined();
+                expect(logger.info).toHaveBeenCalledWith(
+                    expect.objectContaining({ event: "sftp.operation.completed" })
+                );
+                expect(logger.info).not.toHaveBeenCalledWith(
+                    expect.objectContaining({ event: "sftp.operation.cancelled" })
+                );
+            } finally {
+                source?.destroy();
+                server.closeAllConnections();
+                await new Promise<void>((resolve, reject) => {
+                    server.close((error) => {
+                        if (error) {
+                            reject(error);
+                            return;
+                        }
+
+                        resolve();
+                    });
+                });
+            }
+        });
+
+        it("records completion when the client closes the session as the last response finishes", async () => {
+            mockClient.stat.mockResolvedValue({ size: 4 });
+            mockClient.createReadStream.mockImplementation(() => Readable.from("data"));
+            const { id } = await ftpService.createDownload({
+                dir: "files",
+                entries: [{ name: "file.txt", type: "FILE" }],
+                authUser
+            });
+            const stream = new Writable({
+                write(_chunk, _encoding, callback) {
+                    callback();
+                }
+            });
+            const closed = Promise.withResolvers<void>();
+            stream.once("finish", () => {
+                void ftpService.cancelTransfer({ id, authUser }).then(closed.resolve, closed.reject);
+            });
+
+            await Promise.all([ftpService.download({ id, entryPath: "file.txt", authUser, stream }), closed.promise]);
+
+            expect(logger.info).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    event: "sftp.operation.completed",
+                    context: expect.stringMatching(
+                        new RegExp(`Transfer: ${id}\nOperation: download\nSize: 4 bytes\nDuration: .* ms`)
                     )
                 })
             );
@@ -2743,7 +2844,12 @@ describe("FtpService", () => {
             expect(logger.info).not.toHaveBeenCalledWith(
                 expect.objectContaining({ message: "SFTP transfer completed" })
             );
-            expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ event: "sftp.operation.cancelled" }));
+            expect(logger.info).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    event: "sftp.operation.cancelled",
+                    context: expect.stringMatching(/Operation: download\nTotal size: 4 bytes\nDuration: .+ ms/)
+                })
+            );
         });
 
         it("cancels a download while the HTTP response is still finishing", async () => {
@@ -2850,7 +2956,11 @@ describe("FtpService", () => {
                     expect.objectContaining({
                         event: "sftp.operation.cancelled",
                         message: "SFTP transfer expired",
-                        context: expect.stringContaining(`Transfer: ${session.id}`)
+                        context: expect.stringMatching(
+                            new RegExp(
+                                `Transfer: ${session.id}\nOperation: download\nTotal size: 4 bytes\nDuration: .* ms`
+                            )
+                        )
                     })
                 );
                 expect(logger.error).not.toHaveBeenCalledWith(
