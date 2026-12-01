@@ -22,6 +22,7 @@ import type { FTP_OPERATION_TYPE } from "../../config/constants.js";
 import type { FtpPersistableOperationType } from "../ftp-operations/ftp-operations-model.js";
 import type { FtpOperationCreate, FtpOperationCreated } from "../ftp-operations/ftp-operations-facade.js";
 import type {
+    FtpCopyPlan,
     FtpCopyFailure,
     FtpCopyParams,
     FtpEntriesParams,
@@ -164,3 +165,11 @@ export type FtpQueuedEntries = Pick<FtpEntriesParams, "dir" | "entries"> & {
 };
 
 export type FtpQueuedItems = FtpOperationCreate<unknown>["items"];
+
+export type FtpPreparedOperation = FtpOperationCreated & { items: FtpOperationItem[] };
+
+export type FtpOperationPreparation = Pick<FtpDirectoryParams, "authUser"> & {
+    plans: FtpCopyPlan[];
+    type: (typeof FTP_OPERATION_TYPE)["copy" | "move"];
+    onPrepared: (operation: FtpPreparedOperation) => void;
+};
