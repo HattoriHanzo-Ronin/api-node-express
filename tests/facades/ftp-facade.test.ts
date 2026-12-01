@@ -22,7 +22,12 @@ vi.mock("../../src/config/environment.js", () => ({
         memoryCacheMaxSizePerOwner: 400 * 1024 ** 2,
         memoryCacheInactivityTimeout: 10 * 60 * 1000,
         directoryCacheInactivityTimeout: 10 * 60 * 1000,
-        ftpDirectoryCheckTimeout: 5000
+        ftpDirectoryCheckTimeout: 5000,
+        logMaxDepth: 8,
+        logMaxStringLength: 2048,
+        logMaxCollectionEntries: 50,
+        logCleanupWeekday: 1,
+        logCleanupHour: 0
     }
 }));
 

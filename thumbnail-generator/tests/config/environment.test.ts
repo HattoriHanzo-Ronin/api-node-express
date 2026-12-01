@@ -5,6 +5,11 @@ const validEnvironment = {
     LOG_LEVEL: "info",
     LOG_DIRECTORY: "/tmp/thumbnail-test-logs",
     LOG_RETENTION_WEEKS: "8",
+    LOG_MAX_DEPTH: "8",
+    LOG_MAX_STRING_LENGTH: "2048",
+    LOG_MAX_COLLECTION_ENTRIES: "50",
+    LOG_CLEANUP_WEEKDAY: "1",
+    LOG_CLEANUP_HOUR: "0",
     API_URL: "http://api-node-express:60004",
     THUMBNAIL_INITIAL_CONCURRENCY: "20",
     THUMBNAIL_CPU_TARGET: "80",
@@ -25,6 +30,12 @@ describe("environment", () => {
         setEnvironment(validEnvironment);
         const { default: ENV } = await import("../../src/config/environment.js");
         expect(ENV).toMatchObject({
+            logMaxDepth: 8,
+            logMaxStringLength: 2048,
+            logMaxCollectionEntries: 50,
+            logCleanupWeekday: 1,
+            logCleanupHour: 0,
+
             apiUrl: validEnvironment.API_URL,
             thumbnailInitialConcurrency: 20,
             thumbnailCpuTarget: 80,
@@ -57,9 +68,32 @@ describe("environment", () => {
         });
     });
 
-    it.each(["LOG_LEVEL", "LOG_DIRECTORY", "LOG_RETENTION_WEEKS"])("should require %s", async (name) => {
+    it.each([
+        "LOG_LEVEL",
+        "LOG_DIRECTORY",
+        "LOG_RETENTION_WEEKS",
+        "LOG_MAX_DEPTH",
+        "LOG_MAX_STRING_LENGTH",
+        "LOG_MAX_COLLECTION_ENTRIES",
+        "LOG_CLEANUP_WEEKDAY",
+        "LOG_CLEANUP_HOUR"
+    ])("should require %s", async (name) => {
         setEnvironment(validEnvironment);
         vi.stubEnv(name, undefined);
+        await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
+            code: "CONFIGURATION_INVALID"
+        });
+    });
+    it.each([
+        ["LOG_MAX_DEPTH", "0"],
+        ["LOG_MAX_STRING_LENGTH", ""],
+        ["LOG_MAX_COLLECTION_ENTRIES", "1.5"],
+        ["LOG_CLEANUP_WEEKDAY", "7"],
+        ["LOG_CLEANUP_WEEKDAY", ""],
+        ["LOG_CLEANUP_HOUR", "24"],
+        ["LOG_CLEANUP_HOUR", ""]
+    ])("rejects invalid %s: %s", async (key, value) => {
+        setEnvironment({ ...validEnvironment, [key]: value });
         await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
             code: "CONFIGURATION_INVALID"
         });

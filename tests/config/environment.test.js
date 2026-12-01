@@ -5,6 +5,16 @@ const validEnvironment = {
     LOG_LEVEL: "info",
     LOG_DIRECTORY: "/tmp/api-test-logs",
     LOG_RETENTION_WEEKS: "8",
+    SFTP_MONITOR_EVENT_WINDOW: "1000",
+    SFTP_MONITOR_EVENT_RETENTION: "30000",
+    SFTP_MONITOR_MAX_EVENTS: "1000",
+    SFTP_MONITOR_MAX_MESSAGE_BYTES: "65536",
+    SFTP_MONITOR_PROBE_TIMEOUT: "1000",
+    LOG_MAX_DEPTH: "8",
+    LOG_MAX_STRING_LENGTH: "2048",
+    LOG_MAX_COLLECTION_ENTRIES: "50",
+    LOG_CLEANUP_WEEKDAY: "1",
+    LOG_CLEANUP_HOUR: "0",
     THUMBNAIL_GENERATOR_URL: "http://thumbnail-generator:3000",
     ROUTER_CPANEL_SERVICE_URL: "http://router-cpanel-service:3000",
     HOSTDB: "postgres",
@@ -63,6 +73,16 @@ describe("environment", () => {
             memoryCacheMaxSize: 2147483648,
             routerCpanelServiceUrl: "http://router-cpanel-service:3000",
             sftpMonitorSocket: "/run/sftp-monitor/monitor.unix",
+            sftpMonitorEventWindow: 1000,
+            sftpMonitorEventRetention: 30000,
+            sftpMonitorMaxEvents: 1000,
+            sftpMonitorMaxMessageBytes: 65536,
+            sftpMonitorProbeTimeout: 1000,
+            logMaxDepth: 8,
+            logMaxStringLength: 2048,
+            logMaxCollectionEntries: 50,
+            logCleanupWeekday: 1,
+            logCleanupHour: 0,
             socketMaxConnectionsPerUser: 3
         });
     });
@@ -74,7 +94,21 @@ describe("environment", () => {
         });
     });
 
-    it.each(["LOG_LEVEL", "LOG_DIRECTORY", "LOG_RETENTION_WEEKS"])("should require %s", async (key) => {
+    it.each([
+        "LOG_LEVEL",
+        "LOG_DIRECTORY",
+        "LOG_RETENTION_WEEKS",
+        "SFTP_MONITOR_EVENT_WINDOW",
+        "SFTP_MONITOR_EVENT_RETENTION",
+        "SFTP_MONITOR_MAX_EVENTS",
+        "SFTP_MONITOR_MAX_MESSAGE_BYTES",
+        "SFTP_MONITOR_PROBE_TIMEOUT",
+        "LOG_MAX_DEPTH",
+        "LOG_MAX_STRING_LENGTH",
+        "LOG_MAX_COLLECTION_ENTRIES",
+        "LOG_CLEANUP_WEEKDAY",
+        "LOG_CLEANUP_HOUR"
+    ])("should require %s", async (key) => {
         setEnvironment(validEnvironment);
         vi.stubEnv(key, undefined);
         await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
@@ -92,6 +126,20 @@ describe("environment", () => {
     it("requires a monitor socket path", async () => {
         setEnvironment(validEnvironment);
         vi.stubEnv("SFTP_MONITOR_SOCKET", "");
+        await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
+            code: "CONFIGURATION_INVALID"
+        });
+    });
+
+    it.each([
+        ["LOG_CLEANUP_WEEKDAY", "7"],
+        ["LOG_CLEANUP_WEEKDAY", ""],
+        ["LOG_CLEANUP_HOUR", "24"],
+        ["LOG_CLEANUP_HOUR", ""],
+        ["SFTP_MONITOR_MAX_EVENTS", "0"],
+        ["LOG_MAX_DEPTH", "1.5"]
+    ])("rejects invalid %s: %s", async (key, value) => {
+        setEnvironment({ ...validEnvironment, [key]: value });
         await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
             code: "CONFIGURATION_INVALID"
         });

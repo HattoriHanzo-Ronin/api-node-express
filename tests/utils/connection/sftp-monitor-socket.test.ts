@@ -3,8 +3,10 @@ import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import SftpMonitorSocket from "../../../src/utils/connection/sftp-monitor-socket.js";
+
+vi.mock("../../../src/config/environment.js", () => ({ default: { sftpMonitorProbeTimeout: 1000 } }));
 
 describe("SFTP monitor socket", () => {
     it("starts and closes the Unix socket without replacing an active server", async () => {
