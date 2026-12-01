@@ -48,9 +48,9 @@ export default class DefaultSocketSessionsFacade implements SocketSessionsFacade
     async subscribe({ authUser, entities, id, webSocket }: SocketSessionFacadeSubscribeParams<WebSocket>) {
         ApiError.handle([
             {
-                condition: entities.some(
-                    (entity) => !authUser.roles.includes(DefaultSocketSessionsFacade.ENTITY_ROLES[entity])
-                ),
+                condition: entities.some((entity) => {
+                    return !authUser.roles.some((role) => role === DefaultSocketSessionsFacade.ENTITY_ROLES[entity]);
+                }),
                 execute: () => {
                     DefaultSocketSessionsFacade.LOGGER.warn({
                         event: LOG_EVENT.authorizationDenied,

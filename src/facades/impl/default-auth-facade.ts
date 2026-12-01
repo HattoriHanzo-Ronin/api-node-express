@@ -61,12 +61,12 @@ export default class DefaultAuthFacade implements AuthFacade {
         return result;
     }
 
-    private async createPayload({ id, username, roles, scope }: MappedUserIdentity): Promise<AuthSession> {
+    private async createPayload({ id, username, ...acl }: MappedUserIdentity): Promise<AuthSession> {
         const refreshToken = this.dependencies.refreshTokenProvider.create({ payload: { id } });
         await this.dependencies.refreshTokensService.create({ userId: id, token: refreshToken });
         return {
-            user: { id, username, roles, scope },
-            accessToken: this.dependencies.accessTokenProvider.create({ payload: { id, roles, scope } }),
+            user: { id, username, ...acl },
+            accessToken: this.dependencies.accessTokenProvider.create({ payload: { id, ...acl } }),
             refreshToken
         };
     }

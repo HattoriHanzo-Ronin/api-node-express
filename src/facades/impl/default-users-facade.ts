@@ -1,3 +1,4 @@
+import type { UserRolesWriteParams } from "../../types/user-roles/user-roles-facade.js";
 import type { AuthUserParams } from "../../types/auth/auth-facade.js";
 import type {
     AllowedManageParams,
@@ -101,7 +102,7 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
                 userId: result.id,
                 roles: userRoles,
                 scope: userScope
-            });
+            } as UserRolesWriteParams<Transaction>);
             const createdUser = this.dependencies.usersMapper.userToDomain({ source: result, acl });
             return this.filterAcl({ authUser, source: createdUser });
         });
@@ -120,7 +121,7 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
         const { id: updatedUserId, roles: updatedUserRoles, scope: updatedUserScope, ...newData } = data;
         const { id: authUserId, roles: authUserRoles, scope: authUserScope } = authUser;
         const { active, password } = newData;
-        const isAdmin = authUserRoles.includes(admin);
+        const isAdmin = authUserRoles.some((role) => role === admin);
         const superAdmin = authUserScope?.includes(admin);
         const isSelf = authUserId === updatedUserId;
         const updatesActive = active != null;
@@ -182,7 +183,7 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
                                     isSelf &&
                                     userRoles.includes(admin) &&
                                     updatedUserRoles &&
-                                    !updatedUserRoles.includes(admin);
+                                    !updatedUserRoles.some((role) => role === admin);
                                 this.forbiddenError({ authUser, condition: wouldLoseAdminScope || wouldLoseAdminRole });
                             }
                         }
@@ -204,7 +205,9 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
                 const isUpdatedRoles =
                     updatedUserRoles &&
                     (updatedUserRoles.length !== userRoles.length ||
-                        !userRoles.every((role) => updatedUserRoles.includes(role)));
+                        !userRoles.every((role) => {
+                            return updatedUserRoles.some((updatedRole) => updatedRole === role);
+                        }));
                 const currentUserScope = userScope ?? [];
                 const isUpdatedScope =
                     updatedUserScope &&
@@ -216,7 +219,7 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
                         userId: updatedUserId,
                         roles: updatedUserRoles ?? userRoles,
                         scope: updatedUserScope ?? userScope
-                    });
+                    } as UserRolesWriteParams<Transaction>);
                     return this.dependencies.usersMapper.userToDomain({ source: result!, acl });
                 }
 
