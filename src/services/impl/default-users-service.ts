@@ -7,7 +7,6 @@ import type {
     UserId,
     UserPasswordCheck
 } from "../../types/users/users-model.js";
-import type { PostgresError } from "../../types/utils/postgres-error.js";
 import ApiError from "../../utils/error/api-error.js";
 import ValidateUtils from "../../utils/validate-utils.js";
 import API_ERROR from "../../config/errors.js";
@@ -77,7 +76,7 @@ export default class DefaultUsersService<Transaction> implements UsersService<Tr
         try {
             return await this.dependencies.usersModel.insert({ clientTx, user });
         } catch (err) {
-            this.dependencies.entityError(err as PostgresError);
+            this.dependencies.entityError(err);
             throw err;
         }
     }
@@ -87,7 +86,7 @@ export default class DefaultUsersService<Transaction> implements UsersService<Tr
             ValidateUtils.validateNotEmptyObject(data, userEmptyUpdate);
             return await this.dependencies.usersModel.update({ clientTx, id, data });
         } catch (err) {
-            this.dependencies.entityError(err as PostgresError);
+            this.dependencies.entityError(err);
             throw err;
         }
     }

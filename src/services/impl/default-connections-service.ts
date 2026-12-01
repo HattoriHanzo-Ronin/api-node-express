@@ -2,7 +2,6 @@ import type ConnectionsService from "../connections-service.js";
 import type { ConnectionsServiceDependencies } from "../../types/connections/default-connections-service.js";
 import type { ConnectionsByDevicesParams, WriteConnectionsParams } from "../../types/connections/connections-model.js";
 import type { ConnectionsUpdateResult, UpdateConnectionsParams } from "../../types/connections/connections-service.js";
-import type { PostgresError } from "../../types/utils/postgres-error.js";
 import ApiError from "../../utils/error/api-error.js";
 import Logger from "../../utils/logger/logger.js";
 import LOG_EVENT from "../../config/log-events.js";
@@ -35,7 +34,7 @@ export default class DefaultConnectionsService<Transaction> implements Connectio
             ]);
             return await this.dependencies.connectionsModel.insertMany({ clientTx, connections });
         } catch (err) {
-            this.dependencies.entityError(err as PostgresError);
+            this.dependencies.entityError(err);
             ApiError.handle([
                 {
                     condition: !(err instanceof ApiError && err.code === connectionRequired),
@@ -96,7 +95,7 @@ export default class DefaultConnectionsService<Transaction> implements Connectio
 
             return result;
         } catch (err) {
-            this.dependencies.entityError(err as PostgresError);
+            this.dependencies.entityError(err);
             if (!(err instanceof ApiError)) {
                 DefaultConnectionsService.LOGGER.error({
                     event: LOG_EVENT.databaseOperationFailed,

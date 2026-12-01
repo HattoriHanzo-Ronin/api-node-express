@@ -7,7 +7,6 @@ import type {
     RouterIdParams,
     UpdateDeviceParams
 } from "../../types/devices/devices-model.js";
-import type { PostgresError } from "../../types/utils/postgres-error.js";
 import DevicesSchema from "../../schemas/devices-schema.js";
 import ApiError from "../../utils/error/api-error.js";
 import ValidateUtils from "../../utils/validate-utils.js";
@@ -59,7 +58,7 @@ export default class DefaultDevicesService<Transaction> implements DevicesServic
         try {
             return await this.dependencies.devicesModel.insert({ clientTx, device });
         } catch (err) {
-            this.dependencies.entityError(err as PostgresError);
+            this.dependencies.entityError(err);
             throw err;
         }
     }
@@ -70,7 +69,7 @@ export default class DefaultDevicesService<Transaction> implements DevicesServic
             const result = await this.dependencies.devicesModel.update({ clientTx, id, data });
             return validateData(result, DevicesSchema.getDeviceSchema());
         } catch (err) {
-            this.dependencies.entityError(err as PostgresError);
+            this.dependencies.entityError(err);
             throw err;
         }
     }
