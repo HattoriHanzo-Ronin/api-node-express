@@ -20,6 +20,7 @@ import type {
  */
 export default class DefaultFtpOperationsModel {
     private static readonly CLIENT = PostgresClient.getClient();
+    private static readonly UPDATE_STATUS_QUERY = "update ftp_operations set status = $2 where id = $1 returning id";
 
     static async getById({ id }: FtpOperationId): Promise<FtpOperation | null> {
         return DefaultFtpOperationsModel.CLIENT.oneOrNone<FtpOperation>("select * from ftp_operations where id = $1", [
@@ -50,8 +51,7 @@ export default class DefaultFtpOperationsModel {
             await DefaultFtpOperationsModel.lockQueue({ clientTx, userId: user_id });
             return clientTx.one<FtpOperationId>(
                 `insert into ftp_operations (parent_id, user_id, type, status, queue_position)
-                 select $1, $2, $3, $4, coalesce(max(queue_position), 0) + 1
-                 from ftp_operations where user_id = $2 returning id`,
+                 select $1, $2, $3, $4, ${DefaultFtpOperationsModel.nextQueuePosition(2)} returning id`,
                 [parent_id, user_id, type, FTP_OPERATION_STATUS.queued]
             );
         }
@@ -74,24 +74,23 @@ export default class DefaultFtpOperationsModel {
             );
             await DefaultFtpOperationsModel.lockQueue({ clientTx, userId: user_id });
             return clientTx.one<FtpOperationId>(
-                `update ftp_operations set status = $2, queue_position = (
-                    select coalesce(max(queue_position), 0) + 1 from ftp_operations where user_id = $3
-                 ) where id = $1 returning id`,
+                `update ftp_operations set status = $2, queue_position = ${DefaultFtpOperationsModel.nextQueuePosition(3)} where id = $1 returning id`,
                 [id, status, user_id]
             );
         }
 
-        return clientTx.one<FtpOperationId>("update ftp_operations set status = $2 where id = $1 returning id", [
-            id,
-            status
-        ]);
+        return clientTx.one<FtpOperationId>(DefaultFtpOperationsModel.UPDATE_STATUS_QUERY, [id, status]);
     }
 
     static async updateStatus({ id, status }: FtpOperationStatusUpdate): Promise<FtpOperationId | null> {
         return DefaultFtpOperationsModel.CLIENT.oneOrNone<FtpOperationId>(
-            "update ftp_operations set status = $2 where id = $1 returning id",
+            DefaultFtpOperationsModel.UPDATE_STATUS_QUERY,
             [id, status]
         );
+    }
+
+    private static nextQueuePosition(userParameter: number): string {
+        return `(select coalesce(max(queue_position), 0) + 1 from ftp_operations where user_id = $${userParameter})`;
     }
 
     private static async lockQueue({ clientTx, userId }: FtpQueueLock<ITask<unknown>>): Promise<void> {

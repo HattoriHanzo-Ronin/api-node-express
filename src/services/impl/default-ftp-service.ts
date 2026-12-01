@@ -195,6 +195,7 @@ export default class DefaultFtpService implements FtpService<
                                         error
                                     });
                                 }
+
                                 return { id: randomUUID(), name, remotePath, size: 0 };
                             }
                         })
@@ -525,23 +526,23 @@ export default class DefaultFtpService implements FtpService<
                                 return false;
                             }
                         });
-                        if (collision) {
-                            releaseDestination();
-                        } else if (operationId) {
-                            this.dependencies.ftpConnectionManager.holdTransfer({
-                                authUser,
-                                operationId,
-                                paths: [destinationPath],
-                                treePaths: operationId || entry.type === dirType ? [destinationPath] : [],
-                                release: releaseDestination
-                            });
-                        } else {
-                            releaseDestinations.push(releaseDestination);
-                        }
-
                         if (!collision) {
+                            if (operationId) {
+                                this.dependencies.ftpConnectionManager.holdTransfer({
+                                    authUser,
+                                    operationId,
+                                    paths: [destinationPath],
+                                    treePaths: [destinationPath],
+                                    release: releaseDestination
+                                });
+                            } else {
+                                releaseDestinations.push(releaseDestination);
+                            }
+
                             break;
                         }
+
+                        releaseDestination();
                     } catch (error) {
                         if (signal.aborted) {
                             if (persisting) {

@@ -98,11 +98,12 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         );
         if (
             reservedConnections > ftpMaxConnections ||
-            [...FtpPooledConnectionManager.PROTECTED_USER_IDS.values()].some(
-                (reserved) =>
+            [...FtpPooledConnectionManager.PROTECTED_USER_IDS.values()].some((reserved) => {
+                return (
                     reserved < FtpPooledConnectionManager.MIN_CONNECTIONS_PER_USER ||
                     reserved > FtpPooledConnectionManager.MAX_CONNECTIONS_PER_USER
-            )
+                );
+            })
         ) {
             throw new ApiError({
                 message: "Las reservas SFTP superan el límite global de conexiones",
@@ -239,11 +240,12 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                 onConnectionFailure();
             }
 
-            if (connection && (connection.disconnectController.signal.aborted || this.isConnectionError(error))) {
-                if (
-                    !connectionLost &&
-                    (connection.disconnectController.signal.aborted || this.isConnectionError(error, false))
-                ) {
+            if (
+                connection &&
+                (connection.disconnectController.signal.aborted ||
+                    (error instanceof Error && "code" in error && error.code === "ERR_NOT_CONNECTED"))
+            ) {
+                if (!connectionLost) {
                     connectionLost = true;
                     onConnectionFailure();
                 }
@@ -443,6 +445,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             this.activeTransfers += 1;
             return Promise.resolve(() => this.releaseTransfer());
         }
+
         if (this.transferQueue.length === 0) {
             FtpPooledConnectionManager.LOGGER.info({
                 event: LOG_EVENT.sftpTransferLimitReached,
@@ -467,6 +470,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             pending.resolve(() => this.releaseTransfer());
             return;
         }
+
         this.activeTransfers -= 1;
     }
 
@@ -613,6 +617,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         if (!pool.queue.length || pool.connections.length >= max) {
             return;
         }
+
         try {
             const connection = await this.addConnection({
                 session,
@@ -622,6 +627,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             if (connection && !this.dispatch(pool, connection)) {
                 connection.busy = false;
             }
+
             if (connection && pool.queue.length && pool.connections.length >= max) {
                 FtpPooledConnectionManager.logSaturatedPool(session, type);
             }
@@ -634,6 +640,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                     error
                 });
             }
+
             const waiting = pool.queue.shift();
             if (!waiting) {
                 return;
@@ -665,6 +672,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         if (!pending) {
             return false;
         }
+
         clearTimeout(pending.scaleTimeout);
         connection.busy = true;
         pending.resolve(connection);
@@ -724,6 +732,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             if (!(await this.ensureCapacity(session, isNeeded)) || !isNeeded()) {
                 return null;
             }
+
             connection = {
                 type,
                 busy: true,
@@ -741,6 +750,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         if (!connection) {
             return null;
         }
+
         try {
             const client = await connection.clientPromise;
             const { disconnectController } = connection;
@@ -794,6 +804,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
             if (!isNeeded()) {
                 return false;
             }
+
             const candidate = this.getEvictionCandidate(requestSession.ownerId);
             if (!candidate) {
                 if (this.capacityQueue.length === 0) {
@@ -814,6 +825,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                 });
                 continue;
             }
+
             if ("connection" in candidate) {
                 await this.removeConnection(candidate.session, candidate.type, candidate.connection);
             } else {
@@ -850,10 +862,11 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         }
         return sessions
             .filter((session) => session.ownerId !== excludedOwnerId)
-            .filter(
-                (session) =>
+            .filter((session) => {
+                return (
                     !FtpPooledConnectionManager.PROTECTED_USER_IDS.has(session.ownerId) && this.isSessionIdle(session)
-            )
+                );
+            })
             .map((session) => ({ session }))
             .at(0);
     }
@@ -864,6 +877,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         if (index === -1) {
             return;
         }
+
         pool.connections.splice(index, 1);
         this.totalConnections -= 1;
         this.capacityQueue.shift()?.resolve();
@@ -889,6 +903,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
                     error
                 });
             }
+
             throw new ApiError({
                 message: "No se ha podido cerrar la conexión SFTP",
                 apiError: ftpConnectionCloseFailed,
@@ -908,11 +923,13 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         if (session.closing || session.expired) {
             return;
         }
+
         const pool = session.pools[type];
         if (pool.connections.length >= FtpPooledConnectionManager.POOL_CONFIG[type].min && !pool.queue.length) {
             this.notifyPoolsReady(session);
             return;
         }
+
         try {
             const connection = await this.addConnection({
                 session,
@@ -981,10 +998,12 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         if (!this.isSessionIdle(session)) {
             return;
         }
+
         if (FtpPooledConnectionManager.PROTECTED_USER_IDS.has(session.ownerId)) {
             await this.trimProtectedSession(session);
             return;
         }
+
         await this.closeSession(session, true);
     }
 
@@ -1006,6 +1025,7 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         if (session.closing || (!force && !this.isSessionIdle(session))) {
             return;
         }
+
         session.closing = true;
         clearTimeout(session.idleTimeout);
         this.sessions.delete(session.ownerId);
@@ -1139,36 +1159,22 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         treePaths: string[] = [],
         sharedTreePaths: string[] = []
     ): Release | null {
-        if (
-            paths.some((path) => session.lockedPaths.has(path)) ||
-            sharedPaths.some((path) => session.lockedPaths.get(path)?.exclusive) ||
-            [...paths, ...treePaths].some((path) =>
-                [...session.sharedTrees.keys()].some(
-                    (tree) => this.isWithinPath(path, tree) || this.isWithinPath(tree, path)
-                )
-            ) ||
-            sharedTreePaths.some(
-                (tree) =>
-                    [...session.lockedTrees].some(
-                        (lockedTree) => this.isWithinPath(tree, lockedTree) || this.isWithinPath(lockedTree, tree)
-                    ) ||
-                    [...session.lockedPaths].some(
-                        ([path, lock]) =>
-                            lock.exclusive && (this.isWithinPath(path, tree) || this.isWithinPath(tree, path))
-                    )
-            ) ||
-            [...paths, ...sharedPaths, ...treePaths].some((path) =>
-                [...session.lockedTrees].some((tree) => this.isWithinPath(path, tree))
-            ) ||
-            paths.some((path) => [...session.lockedTrees].some((tree) => this.isWithinPath(tree, path))) ||
-            treePaths.some((tree) =>
-                [...session.lockedPaths.keys(), ...session.lockedTrees].some(
-                    (path) =>
-                        this.isWithinPath(path, tree) ||
-                        (session.lockedPaths.get(path)?.exclusive && this.isWithinPath(tree, path))
-                )
-            )
-        ) {
+        const active: FtpLockRequest = {
+            paths: [],
+            sharedPaths: [],
+            treePaths: [...session.lockedTrees],
+            sharedTreePaths: [...session.sharedTrees.keys()]
+        };
+        for (const [path, { exclusive, shared }] of session.lockedPaths) {
+            if (exclusive) {
+                active.paths.push(path);
+            }
+
+            if (shared > 0) {
+                active.sharedPaths.push(path);
+            }
+        }
+        if (this.lockRequestsConflict({ paths, sharedPaths, treePaths, sharedTreePaths }, active)) {
             return null;
         }
 
@@ -1299,18 +1305,6 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         );
     }
 
-    private isConnectionError(error: unknown, matchMessage = true): boolean {
-        if (!(error instanceof Error)) {
-            return false;
-        }
-
-        const code = "code" in error && typeof error.code === "string" ? error.code : "";
-        return (
-            ["ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "ERR_NOT_CONNECTED"].includes(code) ||
-            (matchMessage && /connection|socket|channel|not connected/i.test(error.message))
-        );
-    }
-
     private unreservedPaths(
         session: FtpSession,
         operationId: string | undefined,
@@ -1359,26 +1353,28 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         const secondExclusive = new Set(second.paths);
         const secondShared = new Set(second.sharedPaths);
         return (
-            first.sharedTreePaths.some((tree) =>
-                [...second.paths, ...second.treePaths].some(
+            first.sharedTreePaths.some((tree) => {
+                return [...second.paths, ...second.treePaths].some(
                     (path) => this.isWithinPath(path, tree) || this.isWithinPath(tree, path)
-                )
-            ) ||
-            second.sharedTreePaths.some((tree) =>
-                [...first.paths, ...first.treePaths].some(
+                );
+            }) ||
+            second.sharedTreePaths.some((tree) => {
+                return [...first.paths, ...first.treePaths].some(
                     (path) => this.isWithinPath(path, tree) || this.isWithinPath(tree, path)
-                )
-            ) ||
+                );
+            }) ||
             first.paths.some((path) => secondExclusive.has(path) || secondShared.has(path)) ||
             first.sharedPaths.some((path) => secondExclusive.has(path)) ||
-            first.treePaths.some((tree) =>
-                [...second.paths, ...second.sharedPaths, ...second.treePaths].some((path) =>
-                    this.isWithinPath(path, tree)
-                )
-            ) ||
-            second.treePaths.some((tree) =>
-                [...first.paths, ...first.sharedPaths, ...first.treePaths].some((path) => this.isWithinPath(tree, path))
-            ) ||
+            first.treePaths.some((tree) => {
+                return [...second.paths, ...second.sharedPaths, ...second.treePaths].some((path) => {
+                    return this.isWithinPath(path, tree);
+                });
+            }) ||
+            second.treePaths.some((tree) => {
+                return [...first.paths, ...first.sharedPaths, ...first.treePaths].some((path) => {
+                    return this.isWithinPath(path, tree);
+                });
+            }) ||
             first.treePaths.some((tree) => second.paths.some((path) => this.isWithinPath(tree, path))) ||
             second.treePaths.some((tree) => first.paths.some((path) => this.isWithinPath(tree, path)))
         );

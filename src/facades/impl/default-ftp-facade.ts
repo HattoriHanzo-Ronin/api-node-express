@@ -32,6 +32,8 @@ import type {
 } from "../../types/ftp/ftp-facade.js";
 import type {
     FtpFacadeDependencies,
+    FtpOperationPreparation,
+    FtpPreparedOperation,
     FtpRollbackUploadParams,
     FtpRecoverOperationParams,
     FtpPendingRecoveryParams,
@@ -196,43 +198,16 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 entries,
                 destination,
                 authUser,
-                onPrepared: async ({ plans: [first, ...rest] }) => {
-                    ApiError.handle([
-                        {
-                            condition: !first,
-                            message: "No hay elementos para copiar",
-                            apiError: API_ERROR.ftpCopyFailed
+                onPrepared: async ({ plans }) => {
+                    operation = await this.prepareOperation({
+                        plans,
+                        authUser,
+                        type: FTP_OPERATION_TYPE.copy,
+                        onPrepared: (created) => {
+                            tracking = this.trackCopy({ id: created.id, items: created.items, authUser });
+                            activeId = created.id;
+                            this.activeCopies.set(activeId, finished.promise);
                         }
-                    ]);
-                    const toItem = ({ sourcePath, destinationPath }: FtpCopyPlan) => {
-                        return {
-                            source_path: sourcePath,
-                            destination_path: destinationPath
-                        };
-                    };
-                    const requested: FtpOperationCreate<Transaction>["items"] = [toItem(first!), ...rest.map(toItem)];
-                    operation = await this.dependencies.tx(async (clientTx) => {
-                        const created = await this.startOperation({
-                            clientTx,
-                            operation: { user_id: authUser.id, type: FTP_OPERATION_TYPE.copy },
-                            items: requested
-                        });
-                        const items = new Map(created.items.map((item) => [item.destination_path, item]));
-                        const ordered = requested.map(({ destination_path }) => {
-                            const item = items.get(destination_path);
-                            ApiError.handle([
-                                {
-                                    condition: !item,
-                                    message: "No se encontró el elemento de la copia",
-                                    apiError: API_ERROR.ftpCopyFailed
-                                }
-                            ]);
-                            return item!;
-                        });
-                        tracking = this.trackCopy({ id: created.id, items: ordered, authUser });
-                        activeId = created.id;
-                        this.activeCopies.set(activeId, finished.promise);
-                        return created;
                     });
                 },
                 onStart: async (entry) => {
@@ -535,6 +510,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             if (completing) {
                 await this.rollbackUpload({ id, authUser, cancelled: false });
             }
+
             throw error;
         } finally {
             if (completing) {
@@ -958,6 +934,47 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 
     private async getQueuedOperation(): Promise<FtpOperationCreated | undefined> {
         return this.queuedRequest.getStore()?.checkpoint?.catch(() => undefined);
+    }
+
+    /**
+     * Creates ordered item tracking before the operation transaction commits
+     *
+     * @param params.plans Planned source and destination paths
+     * @param params.authUser Authenticated user
+     * @param params.type Operation type
+     * @param params.onPrepared Registers the active operation before commit
+     * @returns Created operation with ordered items
+     */
+    private async prepareOperation({
+        plans: [first, ...rest],
+        authUser,
+        type,
+        onPrepared
+    }: FtpOperationPreparation): Promise<FtpPreparedOperation> {
+        const apiError = type === FTP_OPERATION_TYPE.copy ? API_ERROR.ftpCopyFailed : API_ERROR.ftpMoveFailed;
+        ApiError.handle([{ condition: !first, message: "No hay elementos para la operación", apiError }]);
+        const toItem = ({ sourcePath, destinationPath }: FtpOperationPreparation["plans"][number]) => {
+            return { source_path: sourcePath, destination_path: destinationPath };
+        };
+        const requested: NonNullable<FtpOperationCreate<Transaction>["items"]> = [toItem(first!), ...rest.map(toItem)];
+        return this.dependencies.tx(async (clientTx) => {
+            const created = await this.startOperation({
+                clientTx,
+                operation: { user_id: authUser.id, type },
+                items: requested
+            });
+            const byDestination = new Map(created.items.map((item) => [item.destination_path, item]));
+            const items = requested.map(({ destination_path }) => {
+                const item = byDestination.get(destination_path);
+                ApiError.handle([
+                    { condition: !item, message: "No se encontró el elemento de la operación", apiError }
+                ]);
+                return { ...item!, operation_id: created.id, status: FTP_OPERATION_ITEM_STATUS.pending };
+            });
+            const prepared = { ...created, items };
+            onPrepared(prepared);
+            return prepared;
+        });
     }
 
     private async startOperation(params: FtpOperationCreate<Transaction>): Promise<FtpOperationCreated> {
@@ -1397,53 +1414,18 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 onPrepared: operation
                     ? undefined
                     : async ({ plans }) => {
-                          const [first, ...rest] = plans;
-                          ApiError.handle([
-                              {
-                                  condition: !first,
-                                  message: "No hay elementos para mover",
-                                  apiError: API_ERROR.ftpMoveFailed
+                          const created = await this.prepareOperation({
+                              plans,
+                              authUser,
+                              type: FTP_OPERATION_TYPE.move,
+                              onPrepared: (created) => {
+                                  activeIds.push(created.id);
+                                  this.activeMoves.set(created.id, finished.promise);
+                                  tracking = this.trackOperationItems({ items: created.items });
                               }
-                          ]);
-
-                          const toItem = ({ sourcePath, destinationPath }: FtpCopyPlan) => {
-                              return {
-                                  source_path: sourcePath,
-                                  destination_path: destinationPath
-                              };
-                          };
-                          const requested: FtpOperationCreate<Transaction>["items"] = [
-                              toItem(first!),
-                              ...rest.map(toItem)
-                          ];
-                          current = await tx(async (clientTx) => {
-                              const created = await this.startOperation({
-                                  clientTx,
-                                  operation: { type: FTP_OPERATION_TYPE.move, user_id: authUser.id },
-                                  items: requested
-                              });
-                              const byDestination = new Map(created.items.map((item) => [item.destination_path, item]));
-                              const items = requested.map(({ destination_path }) => {
-                                  const item = byDestination.get(destination_path);
-                                  ApiError.handle([
-                                      {
-                                          condition: !item,
-                                          message: "No se encontró el elemento del movimiento",
-                                          apiError: API_ERROR.ftpMoveFailed
-                                      }
-                                  ]);
-                                  return {
-                                      ...item!,
-                                      operation_id: created.id,
-                                      status: FTP_OPERATION_ITEM_STATUS.pending
-                                  };
-                              });
-                              activeIds.push(created.id);
-                              this.activeMoves.set(created.id, finished.promise);
-                              tracking = this.trackOperationItems({ items });
-                              return { id: created.id, items };
                           });
-                          return current.id;
+                          current = created;
+                          return created.id;
                       },
                 onStart: async (params) => {
                     await this.activateOperation();
@@ -1714,7 +1696,9 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         connectionLost = true;
                     }
                 });
-            } else if (targets.length) {
+            }
+
+            if (mode !== "copy" && targets.length) {
                 await ftpService.restoreMove({
                     authUser,
                     paths: this.movePaths({ items: targets }).map((target, index) => {
@@ -2462,7 +2446,10 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 const job = active?.get(name);
                 if (job) {
                     job.retryOnFailure = true;
-                } else if (thumbnail === null) {
+                    continue;
+                }
+
+                if (thumbnail === null) {
                     bufferMap.delete(name);
                     pending.push(name);
                 }
