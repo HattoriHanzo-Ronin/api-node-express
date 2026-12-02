@@ -151,6 +151,7 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
                 ].includes(key);
                 const validNumber = Number.isInteger(value) && (allowsZero ? value >= 0 : value > 0);
                 invalidConfig(!validNumber);
+                invalidConfig(["port", "dbPort", "ftpPort"].includes(key) && value > 65535);
                 invalidConfig(key === "logCleanupWeekday" && value > 6);
                 invalidConfig(key === "logCleanupHour" && value > 23);
                 if (key === "memoryCacheMaxSizePerOwner") {
@@ -168,7 +169,8 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
                     ? value.trim().length > 0
                     : value.length > 0;
                 const validUrls =
-                    !["thumbnailGeneratorUrl", "routerCpanelServiceUrl"].includes(key) || URL.canParse(value);
+                    !["thumbnailGeneratorUrl", "routerCpanelServiceUrl"].includes(key) ||
+                    (URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol));
                 invalidConfig(!validStrings || !validUrls);
                 break;
             }

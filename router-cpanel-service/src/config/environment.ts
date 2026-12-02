@@ -97,7 +97,11 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
     const VALID_STRINGS = [chromePath, jwtAccessTokenExpiresIn].every(
         (value) => typeof value === "string" && value.length > 0
     );
-    const VALID_PUBLIC_URL = typeof publicUrl === "string" && URL.canParse(publicUrl);
+    const VALID_PUBLIC_URL =
+        typeof publicUrl === "string" &&
+        URL.canParse(publicUrl) &&
+        ["http:", "https:"].includes(new URL(publicUrl).protocol);
+    const VALID_PORTS = [port, vncPortBase].every((value) => typeof value === "number" && value <= 65535);
 
     ApiError.handle([
         {
@@ -106,6 +110,7 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
                 !VALID_NUMBERS ||
                 !VALID_STRINGS ||
                 !VALID_PUBLIC_URL ||
+                !VALID_PORTS ||
                 !logLevel ||
                 !logDirectory?.trim() ||
                 typeof resourceReportHour !== "number" ||
