@@ -4,10 +4,10 @@ import type { ThumbnailRouterDependencies } from "../types/thumbnail/thumbnail-r
 
 export default function createThumbnailRouter({ thumbnailController }: ThumbnailRouterDependencies): Router {
     const router = Router();
-    const { asyncHandler, routeNotFound } = Middlewares;
+    const { routeNotFound } = Middlewares;
 
     router.post("/batches", json(), thumbnailController.registerBatch);
-    router.post<{ id: string }>("/:id", asyncHandler(thumbnailController.create));
+    router.post<{ id: string }>("/:id", thumbnailController.create);
 
     router.use(routeNotFound);
 

@@ -7,12 +7,12 @@ export default function createSocketSessionsRouter({
     requireAuth
 }: SocketSessionsRouterDependencies) {
     const socketSessionsRouter = Router();
-    const { asyncHandler, routeNotFound } = Middlewares;
+    const { routeNotFound } = Middlewares;
 
-    socketSessionsRouter.post("/", requireAuth, asyncHandler(socketSessionsController.create));
-    socketSessionsRouter.post("/:id/refresh", requireAuth, asyncHandler(socketSessionsController.refresh));
+    socketSessionsRouter.post("/", requireAuth, socketSessionsController.create);
+    socketSessionsRouter.post("/:id/refresh", requireAuth, socketSessionsController.refresh);
 
-    socketSessionsRouter.delete("/:id", requireAuth, asyncHandler(socketSessionsController.close));
+    socketSessionsRouter.delete("/:id", requireAuth, socketSessionsController.close);
 
     socketSessionsRouter.use(routeNotFound);
 
