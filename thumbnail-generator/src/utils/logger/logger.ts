@@ -89,9 +89,9 @@ export default class Logger {
                 service: "thumbnail-generator",
                 source: this.source,
                 event,
-                message: Logger.sanitize(message, seen, 1),
-                context: Logger.sanitize(context, seen, 1),
-                error: Logger.sanitize(error, seen, 1)
+                message: Logger.sanitize(message, seen),
+                context: Logger.sanitize(context, seen),
+                error: Logger.sanitize(error, seen)
             };
             if (Logger.FILE?.date !== date) {
                 Logger.closeFile();
@@ -120,18 +120,11 @@ export default class Logger {
      *
      * @param value Value to serialize
      * @param seen Objects in the current serialization path
-     * @param depth Current nesting depth
      * @returns Sanitized value
      */
-    private static sanitize(value: unknown, seen: WeakSet<object>, depth: number): unknown {
-        const { logMaxDepth, logMaxStringLength, logMaxCollectionEntries } = ENV;
-        if (depth > logMaxDepth) {
-            return "[truncated]";
-        }
-
+    private static sanitize(value: unknown, seen: WeakSet<object>): unknown {
         if (typeof value === "string") {
             return value
-                .slice(0, logMaxStringLength)
                 .replace(/https?:\/\/[^\s)]+/gi, "[url]")
                 .replace(/\bBearer\s+[^\s,;"']+/gi, "Bearer [redacted]")
                 .replace(
@@ -151,7 +144,7 @@ export default class Logger {
 
         seen.add(value);
         if (Array.isArray(value)) {
-            const items = value.slice(0, logMaxCollectionEntries).map((item) => Logger.sanitize(item, seen, depth + 1));
+            const items = value.map((item) => Logger.sanitize(item, seen));
             seen.delete(value);
             return items;
         }
@@ -166,12 +159,12 @@ export default class Logger {
                   )
                 : Object.entries(value);
         const result = Object.fromEntries(
-            entries.slice(0, value instanceof Error ? undefined : logMaxCollectionEntries).map(([key, item]) => {
+            entries.map(([key, item]) => {
                 return [
                     key,
                     /password|secret|token|cookie|authorization|credential|path|url/i.test(key)
                         ? "[redacted]"
-                        : Logger.sanitize(item, seen, depth + 1)
+                        : Logger.sanitize(item, seen)
                 ];
             })
         );

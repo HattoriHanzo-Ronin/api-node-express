@@ -20,9 +20,6 @@ const {
     LOG_LEVEL,
     LOG_DIRECTORY,
     LOG_RETENTION_WEEKS,
-    LOG_MAX_DEPTH,
-    LOG_MAX_STRING_LENGTH,
-    LOG_MAX_COLLECTION_ENTRIES,
     LOG_CLEANUP_WEEKDAY,
     LOG_CLEANUP_HOUR
 } = process.env;
@@ -45,9 +42,6 @@ const ENV: Environment = Object.freeze(
         logLevel: toLogLevel(LOG_LEVEL),
         logDirectory: LOG_DIRECTORY,
         logRetentionWeeks: Number(LOG_RETENTION_WEEKS),
-        logMaxDepth: Number(LOG_MAX_DEPTH),
-        logMaxStringLength: Number(LOG_MAX_STRING_LENGTH),
-        logMaxCollectionEntries: Number(LOG_MAX_COLLECTION_ENTRIES),
         logCleanupWeekday: Number(LOG_CLEANUP_WEEKDAY?.trim() || undefined),
         logCleanupHour: Number(LOG_CLEANUP_HOUR?.trim() || undefined)
     })
@@ -69,9 +63,6 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
         logLevel,
         logDirectory,
         logRetentionWeeks,
-        logMaxDepth,
-        logMaxStringLength,
-        logMaxCollectionEntries,
         logCleanupWeekday,
         logCleanupHour
     } = environment;
@@ -89,10 +80,7 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
         maxSessionsPerUser,
         maxVncConnectionsPerSession,
         sessionInactivityTimeout,
-        logRetentionWeeks,
-        logMaxDepth,
-        logMaxStringLength,
-        logMaxCollectionEntries
+        logRetentionWeeks
     ].every((value) => typeof value === "number" && Number.isInteger(value) && value > 0);
     const VALID_STRINGS = [chromePath, jwtAccessTokenExpiresIn].every(
         (value) => typeof value === "string" && value.length > 0

@@ -16,9 +16,6 @@ export type Environment = Readonly<{
     logLevel: LogLevel;
     logDirectory: string;
     logRetentionWeeks: number;
-    logMaxDepth: number;
-    logMaxStringLength: number;
-    logMaxCollectionEntries: number;
     logCleanupWeekday: number;
     logCleanupHour: number;
 }>;
