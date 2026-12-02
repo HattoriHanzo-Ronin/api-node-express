@@ -89,9 +89,9 @@ export default class Logger {
                 service: "router-cpanel-service",
                 source: this.source,
                 event,
-                message: Logger.sanitize(message, seen, 1, redact),
-                context: Logger.sanitize(context, seen, 1, redact),
-                error: Logger.sanitize(error, seen, 1, redact)
+                message: Logger.sanitize(message, seen, redact),
+                context: Logger.sanitize(context, seen, redact),
+                error: Logger.sanitize(error, seen, redact)
             };
             if (Logger.FILE?.date !== date) {
                 Logger.closeFile();
@@ -120,16 +120,10 @@ export default class Logger {
      *
      * @param value Value to serialize
      * @param seen Objects in the current serialization path
-     * @param depth Current nesting depth
      * @param redact Explicit secrets to hide
      * @returns Sanitized value
      */
-    private static sanitize(value: unknown, seen: WeakSet<object>, depth: number, redact: string[]): unknown {
-        const { logMaxDepth, logMaxStringLength, logMaxCollectionEntries } = ENV;
-        if (depth > logMaxDepth) {
-            return "[truncated]";
-        }
-
+    private static sanitize(value: unknown, seen: WeakSet<object>, redact: string[]): unknown {
         if (typeof value === "string") {
             let text = value;
             for (const secret of redact) {
@@ -141,7 +135,6 @@ export default class Logger {
             }
 
             return text
-                .slice(0, logMaxStringLength)
                 .replace(/https?:\/\/[^\s)]+/gi, "[url]")
                 .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
                 .replace(/\bBearer\s+[^\s,;"']+/gi, "Bearer [redacted]")
@@ -162,9 +155,7 @@ export default class Logger {
 
         seen.add(value);
         if (Array.isArray(value)) {
-            const items = value
-                .slice(0, logMaxCollectionEntries)
-                .map((item) => Logger.sanitize(item, seen, depth + 1, redact));
+            const items = value.map((item) => Logger.sanitize(item, seen, redact));
             seen.delete(value);
             return items;
         }
@@ -179,12 +170,12 @@ export default class Logger {
                   )
                 : Object.entries(value);
         const result = Object.fromEntries(
-            entries.slice(0, value instanceof Error ? undefined : logMaxCollectionEntries).map(([key, item]) => {
+            entries.map(([key, item]) => {
                 return [
                     key,
                     /password|admin[_-]?pass|secret|token|cookie|authorization|credential|path|url/i.test(key)
                         ? "[redacted]"
-                        : Logger.sanitize(item, seen, depth + 1, redact)
+                        : Logger.sanitize(item, seen, redact)
                 ];
             })
         );

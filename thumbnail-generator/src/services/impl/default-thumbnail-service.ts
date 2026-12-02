@@ -324,10 +324,9 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         let outputSize = 0;
         let cancelled = false;
         let diagnostic = "";
-        const { logMaxStringLength } = ENV;
         childProcess.stderr.setEncoding("utf8");
         childProcess.stderr.on("data", (text: string) => {
-            diagnostic = `${diagnostic}${text}`.slice(0, logMaxStringLength);
+            diagnostic += text;
         });
         const cancel = () => {
             cancelled = true;

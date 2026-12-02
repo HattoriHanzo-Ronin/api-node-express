@@ -58,9 +58,6 @@ const {
     LOG_LEVEL,
     LOG_DIRECTORY,
     LOG_RETENTION_WEEKS,
-    LOG_MAX_DEPTH,
-    LOG_MAX_STRING_LENGTH,
-    LOG_MAX_COLLECTION_ENTRIES,
     LOG_CLEANUP_WEEKDAY,
     LOG_CLEANUP_HOUR
 } = process.env;
@@ -114,9 +111,6 @@ const ENV: Environment = Object.freeze(
         logLevel: toLogLevel(LOG_LEVEL),
         logDirectory: LOG_DIRECTORY,
         logRetentionWeeks: Number(LOG_RETENTION_WEEKS),
-        logMaxDepth: Number(LOG_MAX_DEPTH),
-        logMaxStringLength: Number(LOG_MAX_STRING_LENGTH),
-        logMaxCollectionEntries: Number(LOG_MAX_COLLECTION_ENTRIES),
         logCleanupWeekday: Number(LOG_CLEANUP_WEEKDAY?.trim() || undefined),
         logCleanupHour: Number(LOG_CLEANUP_HOUR?.trim() || undefined)
     })

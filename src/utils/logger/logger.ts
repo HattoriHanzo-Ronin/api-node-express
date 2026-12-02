@@ -96,9 +96,9 @@ export default class Logger {
                 service: "main-api",
                 source: this.source,
                 event,
-                message: Logger.sanitize(message, seen, 1, redact, false, completeResult),
-                context: Logger.sanitize(context, seen, 1, redact, false, completeResult),
-                error: Logger.sanitize(error, seen, 1, redact, false, completeResult)
+                message: Logger.sanitize(message, seen, redact, false),
+                context: Logger.sanitize(context, seen, redact, false),
+                error: Logger.sanitize(error, seen, redact, false, completeResult)
             };
             if (Logger.FILE?.date !== date) {
                 Logger.closeFile();
@@ -127,25 +127,18 @@ export default class Logger {
      *
      * @param value Value to serialize
      * @param seen Objects in the current serialization path
-     * @param depth Current nesting depth
      * @param redact Explicit secrets to hide
-     * @param complete Preserves the complete diagnostic value
-     * @param completeResult Preserves router result diagnostics
+     * @param includeDiagnostics Preserves diagnostic object fields
+     * @param [includeResultDiagnostics] Preserves router result diagnostics
      * @returns Sanitized value
      */
     private static sanitize(
         value: unknown,
         seen: WeakSet<object>,
-        depth: number,
         redact: string[],
-        complete: boolean,
-        completeResult: boolean
+        includeDiagnostics: boolean,
+        includeResultDiagnostics: boolean = false
     ): unknown {
-        const { logMaxDepth, logMaxStringLength, logMaxCollectionEntries } = ENV;
-        if (!complete && depth > logMaxDepth) {
-            return "[truncated]";
-        }
-
         if (typeof value === "string") {
             let text = value;
             for (const secret of redact) {
@@ -157,7 +150,6 @@ export default class Logger {
             }
 
             return text
-                .slice(0, complete ? undefined : logMaxStringLength)
                 .replace(/https?:\/\/[^\s)]+/gi, "[url]")
                 .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
                 .replace(/\bBearer\s+[^\s,;"']+/gi, "Bearer [redacted]")
@@ -178,9 +170,7 @@ export default class Logger {
 
         seen.add(value);
         if (Array.isArray(value)) {
-            const items = value
-                .slice(0, complete ? undefined : logMaxCollectionEntries)
-                .map((item) => Logger.sanitize(item, seen, depth + 1, redact, complete, completeResult));
+            const items = value.map((item) => Logger.sanitize(item, seen, redact, includeDiagnostics));
             seen.delete(value);
             return items;
         }
@@ -195,23 +185,19 @@ export default class Logger {
                   )
                 : Object.entries(value);
         const result = Object.fromEntries(
-            entries
-                .slice(0, complete || value instanceof Error ? undefined : logMaxCollectionEntries)
-                .map(([key, item]) => {
-                    return [
-                        key,
-                        Logger.SECRET_FIELDS.test(key) || (!complete && Logger.DIAGNOSTIC_FIELDS.test(key))
-                            ? "[redacted]"
-                            : Logger.sanitize(
-                                  item,
-                                  seen,
-                                  depth + 1,
-                                  redact,
-                                  complete || (completeResult && depth === 1 && key === "result"),
-                                  completeResult
-                              )
-                    ];
-                })
+            entries.map(([key, item]) => {
+                return [
+                    key,
+                    Logger.SECRET_FIELDS.test(key) || (!includeDiagnostics && Logger.DIAGNOSTIC_FIELDS.test(key))
+                        ? "[redacted]"
+                        : Logger.sanitize(
+                              item,
+                              seen,
+                              redact,
+                              includeDiagnostics || (includeResultDiagnostics && key === "result")
+                          )
+                ];
+            })
         );
         seen.delete(value);
         return result;
