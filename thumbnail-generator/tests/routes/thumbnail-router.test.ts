@@ -2,11 +2,44 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import createApp from "../../src/app.js";
+import ApiError from "../../src/utils/error/api-error.js";
 import ThumbnailController from "../../src/controllers/thumbnail-controller.js";
 
 vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => ({ error: vi.fn() }) } }));
 
 describe("Thumbnail routes", () => {
+    it("forwards rejected controller promises without a wrapper", async () => {
+        const error = new ApiError({ message: "Generation failed", apiError: "THUMBNAIL_GENERATION_FAILED" });
+        const service = { create: vi.fn().mockRejectedValue(error), registerBatch: vi.fn() };
+        const app = createApp({ thumbnailController: new ThumbnailController({ thumbnailService: service }) });
+        const server = createServer(app);
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        try {
+            const address = server.address();
+            if (!address || typeof address === "string") {
+                throw new Error("Test server has no TCP address");
+            }
+
+            const response = await fetch(`http://127.0.0.1:${address.port}/thumbnail/media-id`, { method: "POST" });
+            expect(response.status).toBe(500);
+            await expect(response.json()).resolves.toEqual({
+                code: "THUMBNAIL_GENERATION_FAILED",
+                message: "Generation failed"
+            });
+        } finally {
+            await new Promise<void>((resolve, reject) => {
+                server.close((error) => {
+                    if (error) {
+                        reject(error);
+                        return;
+                    }
+
+                    resolve();
+                });
+            });
+        }
+    });
+
     it("associates a thumbnail request and its completion with the same batch", async () => {
         const service = { create: vi.fn().mockResolvedValue(Buffer.from("image")), registerBatch: vi.fn() };
         const app = createApp({ thumbnailController: new ThumbnailController({ thumbnailService: service }) });
