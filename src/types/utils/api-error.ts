@@ -30,3 +30,6 @@ export type ErrorCondition = {
     cause?: unknown;
     context?: Record<string, unknown>;
 };
+
+export type ApiErrorData = Required<Pick<ApiErrorOptions, "status">> &
+    Pick<ApiErrorOptions, "details" | "context"> & { code: ApiErrorCode };
