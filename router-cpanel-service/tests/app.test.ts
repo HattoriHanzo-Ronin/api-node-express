@@ -14,18 +14,25 @@ vi.mock("../src/utils/logger/logger.js", () => {
 describe("router control panel application", () => {
     let server: Server;
     let url: string;
+    let failure: Error | undefined;
 
     beforeEach(async () => {
+        failure = undefined;
         const routerSessionController: Pick<
             RouterSessionController,
             "create" | "delete" | "navigate" | "markInteraction" | "streamStatus"
         > = {
-            create: async (req, res) =>
+            create: async (req, res) => {
+                if (failure) {
+                    throw failure;
+                }
+
                 res.status(201).json({
                     id: "session-id",
                     url: "https://router-cpanel.example/viewer",
                     expiresAt: "2026-10-30T00:00:00.000Z"
-                }),
+                });
+            },
             delete: async (req, res) => res.status(204).send(),
             navigate: async (req, res) => res.status(204).send(),
             markInteraction: async (req, res) => res.status(204).send(),
@@ -46,6 +53,13 @@ describe("router control panel application", () => {
 
     afterEach(async () => {
         await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    });
+
+    it("forwards rejected controller promises without a wrapper", async () => {
+        failure = new Error("Session creation failed");
+        const response = await fetch(`${url}/sessions`, { method: "POST" });
+        expect(response.status).toBe(500);
+        await expect(response.json()).resolves.toMatchObject({ code: "INTERNAL_ERROR", message: "Error inesperado" });
     });
 
     it("should create an internal session request", async () => {

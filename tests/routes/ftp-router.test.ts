@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
+import ApiError from "../../src/utils/error/api-error.js";
 import type { Server } from "node:http";
 import Middlewares from "../../src/middlewares/middlewares.js";
 import type { AuthAccessTokenPayload, VerifiedAccessToken } from "../../src/types/auth/auth-facade.js";
@@ -21,6 +22,7 @@ describe("FtpRouter", () => {
         getThumbnail: vi.fn(),
         makeDir: vi.fn(),
         move: vi.fn(),
+        copy: vi.fn(),
         rename: vi.fn(),
         createUpload: vi.fn(),
         uploadEntry: vi.fn(),
@@ -64,6 +66,15 @@ describe("FtpRouter", () => {
 
     afterAll(async () => {
         await new Promise((resolve) => server.close(resolve));
+    });
+
+    it("forwards rejected async handlers without a wrapper", async () => {
+        vi.mocked(ftpController.streamMedia).mockRejectedValueOnce(
+            new ApiError({ message: "Missing media", status: 404, apiError: "ROUTE_NOT_FOUND" })
+        );
+        const response = await fetch(`${origin}/ftp/media/550e8400-e29b-41d4-a716-446655440000`);
+        expect(response.status).toBe(404);
+        await expect(response.json()).resolves.toMatchObject({ code: "ROUTE_NOT_FOUND", message: "Missing media" });
     });
 
     it("should expose media sessions", async () => {
