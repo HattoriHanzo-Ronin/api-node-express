@@ -6,42 +6,26 @@ import { USER_ROLE } from "../config/constants.js";
 export default function createFtpRouter({ ftpController, requireAuth }: FtpRouterDependencies) {
     const router = Router();
     const { ftp } = USER_ROLE;
-    const { asyncHandler, authorizedRoles, multipart, routeNotFound } = Middlewares;
+    const { authorizedRoles, multipart, routeNotFound } = Middlewares;
 
-    router.get("/media/:id", asyncHandler(ftpController.streamMedia));
-    router.get("/", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.dir));
-    router.get("/thumbnail/:name", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.getThumbnail));
-    router.get(
-        "/downloads/:id/entries",
-        requireAuth,
-        authorizedRoles([ftp]),
-        asyncHandler(ftpController.downloadEntry)
-    );
+    router.get("/media/:id", ftpController.streamMedia);
+    router.get("/", requireAuth, authorizedRoles([ftp]), ftpController.dir);
+    router.get("/thumbnail/:name", requireAuth, authorizedRoles([ftp]), ftpController.getThumbnail);
+    router.get("/downloads/:id/entries", requireAuth, authorizedRoles([ftp]), ftpController.downloadEntry);
 
-    router.post("/mkdir", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.makeDir));
-    router.post("/copy", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.copy));
-    router.post("/move", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.move));
-    router.post("/rename", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.rename));
-    router.post("/uploads", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.createUpload));
-    router.post(
-        "/uploads/:id/complete",
-        requireAuth,
-        authorizedRoles([ftp]),
-        asyncHandler(ftpController.completeUpload)
-    );
-    router.post("/downloads", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.createDownload));
+    router.post("/mkdir", requireAuth, authorizedRoles([ftp]), ftpController.makeDir);
+    router.post("/copy", requireAuth, authorizedRoles([ftp]), ftpController.copy);
+    router.post("/move", requireAuth, authorizedRoles([ftp]), ftpController.move);
+    router.post("/rename", requireAuth, authorizedRoles([ftp]), ftpController.rename);
+    router.post("/uploads", requireAuth, authorizedRoles([ftp]), ftpController.createUpload);
+    router.post("/uploads/:id/complete", requireAuth, authorizedRoles([ftp]), ftpController.completeUpload);
+    router.post("/downloads", requireAuth, authorizedRoles([ftp]), ftpController.createDownload);
 
-    router.put(
-        "/uploads/:id/entries",
-        requireAuth,
-        authorizedRoles([ftp]),
-        multipart(),
-        asyncHandler(ftpController.uploadEntry)
-    );
+    router.put("/uploads/:id/entries", requireAuth, authorizedRoles([ftp]), multipart(), ftpController.uploadEntry);
 
-    router.delete("/uploads/:id", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.cancelTransfer));
-    router.delete("/downloads/:id", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.cancelTransfer));
-    router.delete("/", requireAuth, authorizedRoles([ftp]), asyncHandler(ftpController.delete));
+    router.delete("/uploads/:id", requireAuth, authorizedRoles([ftp]), ftpController.cancelTransfer);
+    router.delete("/downloads/:id", requireAuth, authorizedRoles([ftp]), ftpController.cancelTransfer);
+    router.delete("/", requireAuth, authorizedRoles([ftp]), ftpController.delete);
 
     router.use(routeNotFound);
 

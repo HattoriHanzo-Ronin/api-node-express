@@ -1,9 +1,6 @@
-import type { NextFunction, Request, Response } from "express";
 import type { Readable } from "node:stream";
 import type ApiError from "../../utils/error/api-error.js";
 import type { VerifiedAccessToken } from "../auth/auth-facade.js";
-
-export type AsyncRequestHandler = (req: Request, res: Response, next: NextFunction) => void | Promise<void>;
 
 export type MiddlewareError = Error & Partial<Pick<ApiError, "status" | "details">>;
 

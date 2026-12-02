@@ -26,20 +26,6 @@ export default class Middlewares {
     }
 
     /**
-     * Wraps an async Express handler and forwards errors to the next middleware
-     *
-     * @param fn Async Express route handler
-     * @returns Express middleware
-     */
-    static asyncHandler<Params, ResBody, ReqBody, ReqQuery>(
-        fn: RequestHandler<Params, ResBody, ReqBody, ReqQuery>
-    ): RequestHandler<Params, ResBody, ReqBody, ReqQuery> {
-        return (req, res, next): void => {
-            void Promise.resolve(fn(req, res, next)).catch(next);
-        };
-    }
-
-    /**
      * Handles requests that do not match an application route
      *
      * @param req Express request

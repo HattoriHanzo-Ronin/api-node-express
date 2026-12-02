@@ -1,4 +1,4 @@
-import type { ErrorRequestHandler, NextFunction, Request, RequestHandler, Response } from "express";
+import type { ErrorRequestHandler, NextFunction, Request, Response } from "express";
 import API_ERROR from "../config/errors.js";
 import LOG_EVENT from "../config/log-events.js";
 import ApiError from "../utils/error/api-error.js";
@@ -12,20 +12,6 @@ import Logger from "../utils/logger/logger.js";
  */
 export default class Middlewares {
     private static readonly LOGGER = Logger.getLogger(Middlewares);
-
-    /**
-     * Wraps an async Express handler and forwards errors to the next middleware
-     *
-     * @param fn Async Express route handler
-     * @returns Express middleware
-     */
-    static asyncHandler<Params, ResBody, ReqBody, ReqQuery>(
-        fn: RequestHandler<Params, ResBody, ReqBody, ReqQuery>
-    ): RequestHandler<Params, ResBody, ReqBody, ReqQuery> {
-        return (req, res, next): void => {
-            void Promise.resolve(fn(req, res, next)).catch(next);
-        };
-    }
 
     /**
      * Handles requests that do not match an application route

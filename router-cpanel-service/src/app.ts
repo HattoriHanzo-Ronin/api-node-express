@@ -8,7 +8,7 @@ import createRouterSessionRouter from "./routes/router-session-router.js";
 export default function createApp({ routerSessionController }: RouterSessionRouterDependencies): Express {
     const app = express();
     const { url } = import.meta;
-    const { asyncHandler, json, routeNotFound, errorHandler } = Middlewares;
+    const { json, routeNotFound, errorHandler } = Middlewares;
     const noVncPath = fileURLToPath(new URL("../node_modules/@novnc/novnc", url));
     const viewerPath = fileURLToPath(new URL("../public", url));
 
@@ -20,9 +20,9 @@ export default function createApp({ routerSessionController }: RouterSessionRout
     app.use("/viewer", express.static(viewerPath));
     app.use("/sessions", createRouterSessionRouter({ routerSessionController }));
 
-    app.post("/vnc/:sessionId/interaction", asyncHandler(routerSessionController.markInteraction));
+    app.post("/vnc/:sessionId/interaction", routerSessionController.markInteraction);
 
-    app.get("/vnc/:sessionId/status", asyncHandler(routerSessionController.streamStatus));
+    app.get("/vnc/:sessionId/status", routerSessionController.streamStatus);
 
     app.use(routeNotFound, errorHandler);
 
