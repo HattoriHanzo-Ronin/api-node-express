@@ -2,13 +2,25 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockChildProcess, ResourceUsage, ThumbnailService } from "../types/thumbnail-service.js";
 
-const { childProcesses, mockReadFile, mockSpawn } = vi.hoisted(() => ({
-    childProcesses: [] as MockChildProcess[],
-    mockReadFile: vi.fn(),
-    mockSpawn: vi.fn()
-}));
+const { childProcesses, mockReadFile, mockSpawn, mockResolve4, mockCancelDns } = vi.hoisted(() => {
+    return {
+        childProcesses: [] as MockChildProcess[],
+        mockReadFile: vi.fn(),
+        mockSpawn: vi.fn(),
+        mockResolve4: vi.fn(),
+        mockCancelDns: vi.fn()
+    };
+});
 const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 
+vi.mock("node:dns/promises", () => {
+    return {
+        Resolver: class {
+            resolve4 = mockResolve4;
+            cancel = mockCancelDns;
+        }
+    };
+});
 vi.mock("node:child_process", () => ({ spawn: mockSpawn }));
 vi.mock("node:fs/promises", () => ({ readFile: mockReadFile }));
 vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
@@ -26,6 +38,11 @@ describe("ThumbnailService queue", () => {
         vi.stubEnv("LOG_LEVEL", "info");
         vi.stubEnv("LOG_DIRECTORY", "/tmp/thumbnail-test-logs");
         vi.stubEnv("LOG_RETENTION_WEEKS", "8");
+        vi.stubEnv("LOG_MAX_DEPTH", "8");
+        vi.stubEnv("LOG_MAX_STRING_LENGTH", "2048");
+        vi.stubEnv("LOG_MAX_COLLECTION_ENTRIES", "50");
+        vi.stubEnv("LOG_CLEANUP_WEEKDAY", "1");
+        vi.stubEnv("LOG_CLEANUP_HOUR", "0");
         vi.stubEnv("PORT", "3000");
         vi.stubEnv("API_URL", "http://127.0.0.1:59998");
         vi.stubEnv("THUMBNAIL_INITIAL_CONCURRENCY", "2");
@@ -68,6 +85,146 @@ describe("ThumbnailService queue", () => {
         vi.useRealTimers();
     });
 
+    it.each(["cancel", "timeout"])("stops DNS resolution on %s without spawning FFmpeg", async (action) => {
+        vi.stubEnv("API_URL", "http://internal-api:3000");
+        vi.resetModules();
+        const { default: DefaultThumbnailService } =
+            await import("../../src/services/impl/default-thumbnail-service.js");
+        service = new DefaultThumbnailService();
+        const dns = Promise.withResolvers<string[]>();
+        mockResolve4.mockReturnValue(dns.promise);
+        mockCancelDns.mockImplementation(() => dns.reject(new Error("DNS cancelled")));
+        const controller = new AbortController();
+        const pending = service.create({ id: "first", signal: controller.signal });
+        const rejected = expect(pending).rejects.toMatchObject({
+            code: action === "cancel" ? "THUMBNAIL_REQUEST_CANCELLED" : "THUMBNAIL_GENERATION_TIMEOUT"
+        });
+        expect(mockResolve4).toHaveBeenCalledOnce();
+        if (action === "cancel") {
+            controller.abort();
+        } else {
+            await vi.advanceTimersByTimeAsync(30000);
+        }
+
+        await rejected;
+        expect(mockCancelDns).toHaveBeenCalledOnce();
+        expect(mockSpawn).not.toHaveBeenCalled();
+        expect(logger.error).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledTimes(action === "cancel" ? 0 : 1);
+    });
+
+    it("records FFmpeg diagnostic output once when media processing fails", async () => {
+        const pending = service.create({ id: "broken-media" });
+        const rejected = expect(pending).rejects.toMatchObject({ code: "THUMBNAIL_MEDIA_INVALID", status: 422 });
+        await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledOnce());
+        childProcesses[0].stderr.emit("data", "Invalid input data");
+        childProcesses[0].emit("close", 1, null);
+        await rejected;
+        expect(logger.warn).toHaveBeenCalledOnce();
+        expect(logger.warn).toHaveBeenCalledWith(
+            expect.objectContaining({
+                event: "thumbnail.generation.failed",
+                error: { exitCode: 1, signal: null, stderr: "Invalid input data" }
+            })
+        );
+        expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    it("records an FFmpeg crash as a generation failure", async () => {
+        const pending = service.create({ id: "crashed-media" });
+        const rejected = expect(pending).rejects.toMatchObject({ code: "THUMBNAIL_GENERATION_FAILED", status: 500 });
+        await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledOnce());
+        childProcesses[0].emit("close", null, "SIGSEGV");
+        await rejected;
+        expect(logger.error).toHaveBeenCalledOnce();
+        expect(logger.error).toHaveBeenCalledWith(
+            expect.objectContaining({
+                error: expect.objectContaining({ signal: "SIGSEGV" })
+            })
+        );
+    });
+
+    it("accounts for an already cancelled request without admitting batch work", async () => {
+        service.registerBatch({ id: "batch-1", userId: "user-1", files: [{ id: "first", size: 1 }] });
+        const controller = new AbortController();
+        controller.abort();
+        await expect(
+            service.create({ id: "first", batchId: "batch-1", signal: controller.signal })
+        ).rejects.toMatchObject({
+            code: "THUMBNAIL_REQUEST_CANCELLED"
+        });
+        expect(mockSpawn).not.toHaveBeenCalled();
+        expect(logger.info).toHaveBeenCalledWith(
+            expect.objectContaining({
+                event: "thumbnail.batch.cancelled",
+                context: expect.stringContaining("Failed: 0\nCancelled: 1\nExpired: 0")
+            })
+        );
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("reports cancellation separately from failed batch work", async () => {
+        service.registerBatch({ id: "batch-1", userId: "user-1", files: [{ id: "first", size: 1 }] });
+        const controller = new AbortController();
+        const pending = service.create({ id: "first", batchId: "batch-1", signal: controller.signal });
+        const rejected = expect(pending).rejects.toMatchObject({ code: "THUMBNAIL_REQUEST_CANCELLED" });
+        await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledOnce());
+        controller.abort();
+        childProcesses[0].emit("close", null, "SIGKILL");
+        await rejected;
+        expect(logger.info).toHaveBeenCalledWith(
+            expect.objectContaining({
+                event: "thumbnail.batch.cancelled",
+                context: expect.stringContaining("Failed: 0\nCancelled: 1")
+            })
+        );
+        expect(logger.info).not.toHaveBeenCalledWith(expect.objectContaining({ event: "thumbnail.batch.failed" }));
+        expect(logger.error).not.toHaveBeenCalled();
+        expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("separates each batch job peak and identifies shared container measurements", async () => {
+        service.registerBatch({ id: "batch-1", userId: "user-1", files: [{ id: "first", size: 1 }] });
+        service.registerBatch({ id: "batch-2", userId: "user-2", files: [{ id: "second", size: 1 }] });
+        const first = service.create({ id: "first", batchId: "batch-1" });
+        const second = service.create({ id: "second", batchId: "batch-2" });
+        await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledTimes(2));
+        resourceUsage.cpu = 500000;
+        await vi.advanceTimersByTimeAsync(1000);
+        complete(childProcesses[0]);
+        complete(childProcesses[1]);
+        await Promise.all([first, second]);
+        const completed = logger.info.mock.calls
+            .map(([record]) => record)
+            .filter(({ event }) => event === "thumbnail.batch.completed");
+        expect(completed).toHaveLength(2);
+        for (const { context } of completed) {
+            expect(context).toContain("Peak active jobs: 1");
+            expect(context).toContain("Sampled container batches: batch-1, batch-2");
+            expect(context).toContain("Unbatched work observed: false");
+        }
+    });
+
+    it("includes batches that contributed before the next CPU sample", async () => {
+        service.registerBatch({ id: "batch-1", userId: "user-1", files: [{ id: "first", size: 1 }] });
+        service.registerBatch({ id: "batch-2", userId: "user-2", files: [{ id: "second", size: 1 }] });
+        const first = service.create({ id: "first", batchId: "batch-1" });
+        const second = service.create({ id: "second", batchId: "batch-2" });
+        await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledTimes(2));
+        complete(childProcesses[1]);
+        await second;
+        resourceUsage.cpu = 500000;
+        await vi.advanceTimersByTimeAsync(1000);
+        complete(childProcesses[0]);
+        await first;
+        expect(logger.info).toHaveBeenCalledWith(
+            expect.objectContaining({
+                event: "thumbnail.batch.completed",
+                context: expect.stringMatching(/Batch: batch-1\n.*Sampled container batches: batch-1, batch-2/s)
+            })
+        );
+    });
+
     it("should queue requests until the generator admits them", async () => {
         const first = service.create({ id: "first" });
         const second = service.create({ id: "second" });
@@ -107,7 +264,7 @@ describe("ThumbnailService queue", () => {
             expect.objectContaining({
                 event: "thumbnail.batch.completed",
                 context: expect.stringMatching(
-                    /User: user-1\nBatch: batch-1\nFiles: 2\nGenerated: 2\nFailed: 0\nExpired: 0\nSource size: 300 bytes\nDuration: .*Container peak memory: 70%/s
+                    /User: user-1\nBatch: batch-1\nFiles: 2\nGenerated: 2\nFailed: 0\nCancelled: 0\nExpired: 0\nSource size: 300 bytes\nDuration: .*Container peak memory: 70%/s
                 )
             })
         );
@@ -130,7 +287,7 @@ describe("ThumbnailService queue", () => {
         expect(logger.info).toHaveBeenCalledWith(
             expect.objectContaining({
                 event: "thumbnail.batch.expired",
-                context: expect.stringContaining("Files: 2\nGenerated: 0\nFailed: 1\nExpired: 1")
+                context: expect.stringContaining("Files: 2\nGenerated: 0\nFailed: 1\nCancelled: 0\nExpired: 1")
             })
         );
     });
