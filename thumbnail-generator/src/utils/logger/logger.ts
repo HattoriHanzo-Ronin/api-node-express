@@ -3,8 +3,6 @@ import path from "node:path";
 import ENV from "../../config/environment.js";
 import type { LogEvent, LoggerOptions, LogLevel } from "../../types/logger/logger.js";
 
-const { logMaxDepth, logMaxStringLength, logMaxCollectionEntries, logCleanupWeekday, logCleanupHour } = ENV;
-
 /**
  * Persistent JSON application logger
  *
@@ -91,9 +89,9 @@ export default class Logger {
                 service: "thumbnail-generator",
                 source: this.source,
                 event,
-                message,
-                context,
-                error
+                message: Logger.sanitize(message, seen, 1),
+                context: Logger.sanitize(context, seen, 1),
+                error: Logger.sanitize(error, seen, 1)
             };
             if (Logger.FILE?.date !== date) {
                 Logger.closeFile();
@@ -101,7 +99,7 @@ export default class Logger {
                 Logger.FILE = { date, descriptor: openSync(path.join(directory, `${date}.log`), "a") };
             }
 
-            writeFileSync(Logger.FILE.descriptor, `${JSON.stringify(Logger.sanitize(record, seen, 0))}\n`);
+            writeFileSync(Logger.FILE.descriptor, `${JSON.stringify(record)}\n`);
         } catch {
             Logger.closeFile();
         }
@@ -117,7 +115,16 @@ export default class Logger {
         }
     }
 
+    /**
+     * Sanitizes diagnostic values while preserving log and error fields
+     *
+     * @param value Value to serialize
+     * @param seen Objects in the current serialization path
+     * @param depth Current nesting depth
+     * @returns Sanitized value
+     */
     private static sanitize(value: unknown, seen: WeakSet<object>, depth: number): unknown {
+        const { logMaxDepth, logMaxStringLength, logMaxCollectionEntries } = ENV;
         if (depth > logMaxDepth) {
             return "[truncated]";
         }
@@ -159,7 +166,7 @@ export default class Logger {
                   )
                 : Object.entries(value);
         const result = Object.fromEntries(
-            entries.slice(0, logMaxCollectionEntries).map(([key, item]) => {
+            entries.slice(0, value instanceof Error ? undefined : logMaxCollectionEntries).map(([key, item]) => {
                 return [
                     key,
                     /password|secret|token|cookie|authorization|credential|path|url/i.test(key)
@@ -211,6 +218,7 @@ export default class Logger {
     }
 
     private static scheduleCleanup(options: LoggerOptions): void {
+        const { logCleanupWeekday, logCleanupHour } = ENV;
         const now = new Date();
         const nextCleanup = new Date(
             Date.UTC(
