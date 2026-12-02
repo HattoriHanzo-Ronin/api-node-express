@@ -16,20 +16,19 @@ import FtpFacade from "../../src/facades/impl/default-ftp-facade.js";
 import FTP_QUEUE_CONTEXT from "../../src/utils/connection/ftp/manager/ftp-queue-context.js";
 import FtpMapper from "../../src/mappers/impl/default-ftp-mapper.js";
 
-vi.mock("../../src/config/environment.js", () => ({
-    default: {
-        memoryCacheMaxSize: 2 * 1024 ** 3,
-        memoryCacheMaxSizePerOwner: 400 * 1024 ** 2,
-        memoryCacheInactivityTimeout: 10 * 60 * 1000,
-        directoryCacheInactivityTimeout: 10 * 60 * 1000,
-        ftpDirectoryCheckTimeout: 5000,
-        logMaxDepth: 8,
-        logMaxStringLength: 2048,
-        logMaxCollectionEntries: 50,
-        logCleanupWeekday: 1,
-        logCleanupHour: 0
-    }
-}));
+vi.mock("../../src/config/environment.js", () => {
+    return {
+        default: {
+            memoryCacheMaxSize: 2 * 1024 ** 3,
+            memoryCacheMaxSizePerOwner: 400 * 1024 ** 2,
+            memoryCacheInactivityTimeout: 10 * 60 * 1000,
+            directoryCacheInactivityTimeout: 10 * 60 * 1000,
+            ftpDirectoryCheckTimeout: 5000,
+            logCleanupWeekday: 1,
+            logCleanupHour: 0
+        }
+    };
+});
 
 const createFtpServiceMock = () => {
     return {
@@ -85,11 +84,13 @@ describe("FtpFacade", () => {
         socketSessionsFacade = createSocketMock();
         ftpOperationsFacade = {
             persistQueued: vi.fn(({ persist }) => persist()),
-            create: vi.fn(async ({ items }) => ({
-                id: "operation-id",
-                parent_id: null,
-                items: items.map((item: object, index: number) => ({ ...item, id: `item-${index}` }))
-            })),
+            create: vi.fn(async ({ items }) => {
+                return {
+                    id: "operation-id",
+                    parent_id: null,
+                    items: items.map((item: object, index: number) => ({ ...item, id: `item-${index}` }))
+                };
+            }),
             updateItemDestination: vi.fn(),
             updateItemStatus: vi.fn(),
             updateStatus: vi.fn(),
@@ -182,10 +183,12 @@ describe("FtpFacade", () => {
         it("updates distinct queued copy items in the preparation transaction for a repeated origin", async () => {
             const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
             const entry: FtpEntry = { name: "a.txt", type: "FILE" };
-            const plans = [1, 2].map((index) => ({
-                sourcePath: "source/a.txt",
-                destinationPath: `target/a (${index}).txt`
-            }));
+            const plans = [1, 2].map((index) => {
+                return {
+                    sourcePath: "source/a.txt",
+                    destinationPath: `target/a (${index}).txt`
+                };
+            });
             ftpService.copy.mockImplementation(async ({ onPrepared, onStart, onApplied, onComplete }) => {
                 await FTP_QUEUE_CONTEXT.getStore()?.onWait();
                 await onPrepared({ plans });
@@ -588,12 +591,11 @@ describe("FtpFacade", () => {
             };
             await ftpFacade.dir(data);
             let resolveWatcher: (entries: FtpEntry[]) => void = () => {};
-            ftpService.dir.mockImplementationOnce(
-                () =>
-                    new Promise((resolve) => {
-                        resolveWatcher = resolve;
-                    })
-            );
+            ftpService.dir.mockImplementationOnce(() => {
+                return new Promise((resolve) => {
+                    resolveWatcher = resolve;
+                });
+            });
             await vi.advanceTimersByTimeAsync(5000);
             directoryCache.delete("user-id", "files");
             await ftpFacade.dir(data);
@@ -671,15 +673,14 @@ describe("FtpFacade", () => {
             ];
             let resolveThumbnails;
             ftpService.dir.mockResolvedValue(entries);
-            ftpService.getThumbnails.mockImplementation(
-                ({ callback }) =>
-                    new Promise<void>((resolve) => {
-                        resolveThumbnails = async (thumbnail: Buffer | null) => {
-                            await callback({ name: "photo.jpg", thumbnail });
-                            resolve();
-                        };
-                    })
-            );
+            ftpService.getThumbnails.mockImplementation(({ callback }) => {
+                return new Promise<void>((resolve) => {
+                    resolveThumbnails = async (thumbnail: Buffer | null) => {
+                        await callback({ name: "photo.jpg", thumbnail });
+                        resolve();
+                    };
+                });
+            });
             await expect(ftpFacade.dir(data)).resolves.toEqual({
                 hash: expect.any(String),
                 data: [
@@ -848,15 +849,14 @@ describe("FtpFacade", () => {
             memoryCache.delete("user-id", "files");
             ftpService.dir.mockClear();
             let resolveThumbnails;
-            ftpService.getThumbnails.mockImplementationOnce(
-                ({ callback }) =>
-                    new Promise<void>((resolve) => {
-                        resolveThumbnails = async (thumbnail: Buffer | null) => {
-                            await callback({ name: "photo.jpg", thumbnail });
-                            resolve();
-                        };
-                    })
-            );
+            ftpService.getThumbnails.mockImplementationOnce(({ callback }) => {
+                return new Promise<void>((resolve) => {
+                    resolveThumbnails = async (thumbnail: Buffer | null) => {
+                        await callback({ name: "photo.jpg", thumbnail });
+                        resolve();
+                    };
+                });
+            });
             await expect(
                 ftpFacade.getThumbnail({ dir: data.dir, name: "photo.jpg", authUser: data.authUser })
             ).rejects.toMatchObject({

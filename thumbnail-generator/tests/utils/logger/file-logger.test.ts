@@ -11,9 +11,6 @@ const environment = vi.hoisted(() => {
         logLevel: "info",
         logDirectory: "",
         logRetentionWeeks: 8,
-        logMaxDepth: 8,
-        logMaxStringLength: 2048,
-        logMaxCollectionEntries: 50,
         logCleanupWeekday: 1,
         logCleanupHour: 0
     };
@@ -33,9 +30,6 @@ describe("Logger", () => {
         environment.logLevel = "info";
         environment.logDirectory = directory;
         environment.logRetentionWeeks = 8;
-        environment.logMaxDepth = 8;
-        environment.logMaxStringLength = 2048;
-        environment.logMaxCollectionEntries = 50;
         environment.logCleanupWeekday = 1;
         environment.logCleanupHour = 0;
         ({ default: Logger } = await import("../../../src/utils/logger/logger.js"));
@@ -114,68 +108,46 @@ describe("Logger", () => {
         expect(existsSync(path.join(directory, "2025-11", "2025-11-03.log"))).toBe(false);
     });
 
-    it("preserves log and Error fields with a one-entry collection limit", async () => {
-        environment.logMaxCollectionEntries = 1;
-        vi.resetModules();
-        ({ default: Logger } = await import("../../../src/utils/logger/logger.js"));
-        const cause = new Error("Original failure");
-        const error = new ApiError({ message: "Failed", cause, context: { first: 1, second: 2 } });
-        Logger.getLogger({ name: "limits" }).error({
-            event: "operation.failed",
-            message: "Operation failed",
-            context: "User: user-id",
-            error
-        });
-        const record = JSON.parse(readFileSync(path.join(directory, "2026-01", "2026-01-04.log"), "utf8"));
-        expect(record).toMatchObject({
-            level: "error",
-            event: "operation.failed",
-            context: "User: user-id",
-            error: {
-                name: "ApiError",
-                message: "Failed",
-                code: error.code,
-                status: 500,
-                cause: { name: "Error", message: "Original failure" },
-                context: { first: 1 }
-            }
-        });
-        expect(record.error.context.second).toBeUndefined();
-        expect(record.error).not.toHaveProperty("data");
-        expect(record.error.stack).toBeDefined();
-        expect(record.error.cause.stack).toBeDefined();
-    });
+    it("preserves long text, complete collections and deeply nested causes", () => {
+        const message = "x".repeat(10000);
+        const context = `User: user-id\nDiagnostic: ${message}`;
+        const entries = Array.from({ length: 75 }, (_, index) => index);
+        const fields = Object.fromEntries(entries.map((index) => [`field_${index}`, index]));
+        const nested: Record<string, unknown> = {};
+        let current = nested;
+        for (let index = 0; index < 20; index += 1) {
+            const next: Record<string, unknown> = {};
+            current.next = next;
+            current = next;
+        }
 
-    it("preserves record identifiers when diagnostic text is limited", async () => {
-        environment.logMaxStringLength = 1;
-        vi.resetModules();
-        ({ default: Logger } = await import("../../../src/utils/logger/logger.js"));
-        Logger.getLogger({ name: "diagnostic-source" }).warn({ event: "operation.failed", message: "Failure" });
-        const record = JSON.parse(readFileSync(path.join(directory, "2026-01", "2026-01-04.log"), "utf8"));
-        expect(record).toMatchObject({
-            timestamp: "2026-01-04T23:59:59.000Z",
-            level: "warn",
-            source: "diagnostic-source",
-            event: "operation.failed",
-            message: "F"
-        });
-    });
+        current.value = "complete";
+        let failure = new Error("Original failure");
+        for (let index = 0; index < 20; index += 1) {
+            failure = new Error(`Failure ${index}`, { cause: failure });
+        }
 
-    it("uses configured serialization limits", async () => {
-        environment.logMaxDepth = 3;
-        environment.logMaxStringLength = 32;
-        environment.logMaxCollectionEntries = 8;
-        vi.resetModules();
-        ({ default: Logger } = await import("../../../src/utils/logger/logger.js"));
-        Logger.getLogger({ name: "limits" }).error({
-            event: "limits",
-            message: "x".repeat(64),
-            error: { entries: Array.from({ length: 10 }, (_, index) => index), nested: { inner: { next: "deep" } } }
+        Logger.getLogger({ name: "diagnostics" }).error({
+            event: "operation.failed",
+            message,
+            context,
+            error: { entries, fields, nested, failure }
         });
         const record = JSON.parse(readFileSync(path.join(directory, "2026-01", "2026-01-04.log"), "utf8"));
-        expect(record.message).toBe("x".repeat(32));
-        expect(record.error.entries).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-        expect(record.error.nested.inner.next).toBe("[truncated]");
+        expect(record.message).toBe(message);
+        expect(record.context).toBe(context);
+        expect(record.error.entries).toEqual(entries);
+        expect(record.error.fields).toEqual(fields);
+        let serializedNested = record.error.nested;
+        let serializedFailure = record.error.failure;
+        for (let index = 0; index < 20; index += 1) {
+            serializedNested = serializedNested.next;
+            serializedFailure = serializedFailure.cause;
+        }
+
+        expect(serializedNested.value).toBe("complete");
+        expect(serializedFailure.message).toBe("Original failure");
+        expect(serializedFailure.stack).toContain("Original failure");
     });
 
     it.each([

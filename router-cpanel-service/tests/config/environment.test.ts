@@ -5,9 +5,6 @@ const validEnvironment = {
     LOG_LEVEL: "info",
     LOG_DIRECTORY: "/tmp/router-cpanel-test-logs",
     LOG_RETENTION_WEEKS: "8",
-    LOG_MAX_DEPTH: "8",
-    LOG_MAX_STRING_LENGTH: "2048",
-    LOG_MAX_COLLECTION_ENTRIES: "50",
     LOG_CLEANUP_WEEKDAY: "1",
     LOG_CLEANUP_HOUR: "0",
     PUBLIC_URL: "https://router-cpanel.example",
@@ -44,9 +41,6 @@ describe("environment", () => {
         setEnvironment(validEnvironment);
         const { default: ENV } = await import("../../src/config/environment.js");
         expect(ENV).toMatchObject({
-            logMaxDepth: 8,
-            logMaxStringLength: 2048,
-            logMaxCollectionEntries: 50,
             logCleanupWeekday: 1,
             logCleanupHour: 0,
 
@@ -79,9 +73,6 @@ describe("environment", () => {
         "LOG_DIRECTORY",
         "LOG_RETENTION_WEEKS",
         "RESOURCE_REPORT_HOUR",
-        "LOG_MAX_DEPTH",
-        "LOG_MAX_STRING_LENGTH",
-        "LOG_MAX_COLLECTION_ENTRIES",
         "LOG_CLEANUP_WEEKDAY",
         "LOG_CLEANUP_HOUR"
     ])("should require %s", async (key) => {
@@ -126,9 +117,6 @@ describe("environment", () => {
         });
     });
     it.each([
-        ["LOG_MAX_DEPTH", "0"],
-        ["LOG_MAX_STRING_LENGTH", ""],
-        ["LOG_MAX_COLLECTION_ENTRIES", "1.5"],
         ["LOG_CLEANUP_WEEKDAY", "7"],
         ["LOG_CLEANUP_WEEKDAY", ""],
         ["LOG_CLEANUP_HOUR", "24"],

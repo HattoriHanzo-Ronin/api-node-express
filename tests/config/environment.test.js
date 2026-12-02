@@ -10,9 +10,6 @@ const validEnvironment = {
     SFTP_MONITOR_MAX_EVENTS: "1000",
     SFTP_MONITOR_MAX_MESSAGE_BYTES: "65536",
     SFTP_MONITOR_PROBE_TIMEOUT: "1000",
-    LOG_MAX_DEPTH: "8",
-    LOG_MAX_STRING_LENGTH: "2048",
-    LOG_MAX_COLLECTION_ENTRIES: "50",
     LOG_CLEANUP_WEEKDAY: "1",
     LOG_CLEANUP_HOUR: "0",
     THUMBNAIL_GENERATOR_URL: "http://thumbnail-generator:3000",
@@ -92,9 +89,6 @@ describe("environment", () => {
             sftpMonitorMaxEvents: 1000,
             sftpMonitorMaxMessageBytes: 65536,
             sftpMonitorProbeTimeout: 1000,
-            logMaxDepth: 8,
-            logMaxStringLength: 2048,
-            logMaxCollectionEntries: 50,
             logCleanupWeekday: 1,
             logCleanupHour: 0,
             socketMaxConnectionsPerUser: 3
@@ -117,9 +111,6 @@ describe("environment", () => {
         "SFTP_MONITOR_MAX_EVENTS",
         "SFTP_MONITOR_MAX_MESSAGE_BYTES",
         "SFTP_MONITOR_PROBE_TIMEOUT",
-        "LOG_MAX_DEPTH",
-        "LOG_MAX_STRING_LENGTH",
-        "LOG_MAX_COLLECTION_ENTRIES",
         "LOG_CLEANUP_WEEKDAY",
         "LOG_CLEANUP_HOUR"
     ])("should require %s", async (key) => {
@@ -150,8 +141,7 @@ describe("environment", () => {
         ["LOG_CLEANUP_WEEKDAY", ""],
         ["LOG_CLEANUP_HOUR", "24"],
         ["LOG_CLEANUP_HOUR", ""],
-        ["SFTP_MONITOR_MAX_EVENTS", "0"],
-        ["LOG_MAX_DEPTH", "1.5"]
+        ["SFTP_MONITOR_MAX_EVENTS", "0"]
     ])("rejects invalid %s: %s", async (key, value) => {
         setEnvironment({ ...validEnvironment, [key]: value });
         await expect(import("../../src/config/environment.js")).rejects.toMatchObject({

@@ -38,9 +38,6 @@ describe("ThumbnailService queue", () => {
         vi.stubEnv("LOG_LEVEL", "info");
         vi.stubEnv("LOG_DIRECTORY", "/tmp/thumbnail-test-logs");
         vi.stubEnv("LOG_RETENTION_WEEKS", "8");
-        vi.stubEnv("LOG_MAX_DEPTH", "8");
-        vi.stubEnv("LOG_MAX_STRING_LENGTH", "2048");
-        vi.stubEnv("LOG_MAX_COLLECTION_ENTRIES", "50");
         vi.stubEnv("LOG_CLEANUP_WEEKDAY", "1");
         vi.stubEnv("LOG_CLEANUP_HOUR", "0");
         vi.stubEnv("PORT", "3000");
@@ -117,14 +114,15 @@ describe("ThumbnailService queue", () => {
         const pending = service.create({ id: "broken-media" });
         const rejected = expect(pending).rejects.toMatchObject({ code: "THUMBNAIL_MEDIA_INVALID", status: 422 });
         await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledOnce());
-        childProcesses[0].stderr.emit("data", "Invalid input data");
+        const diagnostic = "Invalid input data ".repeat(512);
+        childProcesses[0].stderr.emit("data", diagnostic);
         childProcesses[0].emit("close", 1, null);
         await rejected;
         expect(logger.warn).toHaveBeenCalledOnce();
         expect(logger.warn).toHaveBeenCalledWith(
             expect.objectContaining({
                 event: "thumbnail.generation.failed",
-                error: { exitCode: 1, signal: null, stderr: "Invalid input data" }
+                error: { exitCode: 1, signal: null, stderr: diagnostic }
             })
         );
         expect(logger.error).not.toHaveBeenCalled();
