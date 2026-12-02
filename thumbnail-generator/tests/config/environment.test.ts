@@ -26,6 +26,18 @@ describe("environment", () => {
         vi.resetModules();
     });
 
+    it.each([
+        ["PORT", "65536"],
+        ["API_URL", "invalid"],
+        ["API_URL", "https://internal-api"],
+        ["API_URL", "ftp://internal-api"]
+    ])("rejects unusable network configuration %s: %s", async (key, value) => {
+        setEnvironment({ ...validEnvironment, [key]: value });
+        await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
+            code: "CONFIGURATION_INVALID"
+        });
+    });
+
     it("should load externally supplied thumbnail limits", async () => {
         setEnvironment(validEnvironment);
         const { default: ENV } = await import("../../src/config/environment.js");

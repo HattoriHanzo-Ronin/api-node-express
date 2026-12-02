@@ -28,6 +28,18 @@ describe("environment", () => {
         vi.resetModules();
     });
 
+    it.each([
+        ["PORT", "65536"],
+        ["VNC_PORT_BASE", "65536"],
+        ["PUBLIC_URL", "invalid"],
+        ["PUBLIC_URL", "file:///tmp/panel"]
+    ])("rejects unusable network configuration %s: %s", async (key, value) => {
+        setEnvironment({ ...validEnvironment, [key]: value });
+        await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
+            code: "CONFIGURATION_INVALID"
+        });
+    });
+
     it("should load externally supplied session limits", async () => {
         setEnvironment(validEnvironment);
         const { default: ENV } = await import("../../src/config/environment.js");
