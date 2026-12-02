@@ -14,16 +14,16 @@ const { memoryCacheMaxSize, memoryCacheMaxSizePerOwner, memoryCacheInactivityTim
  *
  * @author HattoriHanzo-Ronin
  */
-export default class MemoryCache implements Cache<MemoryCacheMap> {
+export default class MemoryCache implements Cache<MemoryCacheMap<Buffer>> {
     private static readonly MAX_SIZE = memoryCacheMaxSize;
     private static readonly MAX_SIZE_PER_OWNER = memoryCacheMaxSizePerOwner;
     private static readonly INACTIVITY_TIMEOUT = memoryCacheInactivityTimeout;
 
-    private cache: MemoryCacheEntries = new Map();
+    private cache: MemoryCacheEntries<Buffer> = new Map();
     private clearTimeouts: MemoryCacheTimeouts = new Map();
     private size = 0;
 
-    set(ownerId: string, key: string, value: MemoryCacheMap) {
+    set(ownerId: string, key: string, value: MemoryCacheMap<Buffer>) {
         let entry = this.cache.get(ownerId);
         if (!entry) {
             entry = { size: 0, values: new Map() };
@@ -100,7 +100,7 @@ export default class MemoryCache implements Cache<MemoryCacheMap> {
         }
     }
 
-    private refreshOwner(ownerId: string, entry: MemoryCacheEntry): void {
+    private refreshOwner(ownerId: string, entry: MemoryCacheEntry<Buffer>): void {
         if (this.cache.size > 1) {
             this.cache.delete(ownerId);
             this.cache.set(ownerId, entry);
@@ -158,7 +158,7 @@ export default class MemoryCache implements Cache<MemoryCacheMap> {
         this.clearTimeouts.set(ownerId, timeout);
     }
 
-    private getValueSize(value: MemoryCacheMap | undefined): number {
+    private getValueSize(value: MemoryCacheMap<Buffer> | undefined): number {
         if (!value) {
             return 0;
         }
