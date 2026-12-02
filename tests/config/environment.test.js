@@ -61,6 +61,20 @@ describe("environment", () => {
         vi.resetModules();
     });
 
+    it.each([
+        ["PORT", "65536"],
+        ["PORTDB", "65536"],
+        ["PORTFTP", "65536"],
+        ["THUMBNAIL_GENERATOR_URL", "invalid"],
+        ["THUMBNAIL_GENERATOR_URL", "ftp://internal-api"],
+        ["ROUTER_CPANEL_SERVICE_URL", "file:///tmp/panel"]
+    ])("rejects unusable network configuration %s: %s", async (key, value) => {
+        setEnvironment({ ...validEnvironment, [key]: value });
+        await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
+            code: "CONFIGURATION_INVALID"
+        });
+    });
+
     it("should load externally supplied runtime configuration", async () => {
         setEnvironment(validEnvironment);
         const { default: ENV } = await import("../../src/config/environment.js");
