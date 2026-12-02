@@ -3,8 +3,6 @@ import path from "node:path";
 import ENV from "../../config/environment.js";
 import type { LogEvent, LoggerOptions, LogLevel } from "../../types/logger/logger.js";
 
-const { logMaxDepth, logMaxStringLength, logMaxCollectionEntries, logCleanupWeekday, logCleanupHour } = ENV;
-
 /**
  * Persistent JSON application logger
  *
@@ -98,9 +96,9 @@ export default class Logger {
                 service: "main-api",
                 source: this.source,
                 event,
-                message,
-                context,
-                error
+                message: Logger.sanitize(message, seen, 1, redact, false, completeResult),
+                context: Logger.sanitize(context, seen, 1, redact, false, completeResult),
+                error: Logger.sanitize(error, seen, 1, redact, false, completeResult)
             };
             if (Logger.FILE?.date !== date) {
                 Logger.closeFile();
@@ -108,10 +106,7 @@ export default class Logger {
                 Logger.FILE = { date, descriptor: openSync(path.join(directory, `${date}.log`), "a") };
             }
 
-            writeFileSync(
-                Logger.FILE.descriptor,
-                `${JSON.stringify(Logger.sanitize(record, seen, 0, redact, false, completeResult))}\n`
-            );
+            writeFileSync(Logger.FILE.descriptor, `${JSON.stringify(record)}\n`);
         } catch {
             Logger.closeFile();
         }
@@ -127,6 +122,17 @@ export default class Logger {
         }
     }
 
+    /**
+     * Sanitizes diagnostic values while preserving log and error fields
+     *
+     * @param value Value to serialize
+     * @param seen Objects in the current serialization path
+     * @param depth Current nesting depth
+     * @param redact Explicit secrets to hide
+     * @param complete Preserves the complete diagnostic value
+     * @param completeResult Preserves router result diagnostics
+     * @returns Sanitized value
+     */
     private static sanitize(
         value: unknown,
         seen: WeakSet<object>,
@@ -135,6 +141,7 @@ export default class Logger {
         complete: boolean,
         completeResult: boolean
     ): unknown {
+        const { logMaxDepth, logMaxStringLength, logMaxCollectionEntries } = ENV;
         if (!complete && depth > logMaxDepth) {
             return "[truncated]";
         }
@@ -188,21 +195,23 @@ export default class Logger {
                   )
                 : Object.entries(value);
         const result = Object.fromEntries(
-            entries.slice(0, complete ? undefined : logMaxCollectionEntries).map(([key, item]) => {
-                return [
-                    key,
-                    Logger.SECRET_FIELDS.test(key) || (!complete && Logger.DIAGNOSTIC_FIELDS.test(key))
-                        ? "[redacted]"
-                        : Logger.sanitize(
-                              item,
-                              seen,
-                              depth + 1,
-                              redact,
-                              complete || (completeResult && depth === 1 && key === "result"),
-                              completeResult
-                          )
-                ];
-            })
+            entries
+                .slice(0, complete || value instanceof Error ? undefined : logMaxCollectionEntries)
+                .map(([key, item]) => {
+                    return [
+                        key,
+                        Logger.SECRET_FIELDS.test(key) || (!complete && Logger.DIAGNOSTIC_FIELDS.test(key))
+                            ? "[redacted]"
+                            : Logger.sanitize(
+                                  item,
+                                  seen,
+                                  depth + 1,
+                                  redact,
+                                  complete || (completeResult && depth === 1 && key === "result"),
+                                  completeResult
+                              )
+                    ];
+                })
         );
         seen.delete(value);
         return result;
@@ -247,6 +256,7 @@ export default class Logger {
     }
 
     private static scheduleCleanup(options: LoggerOptions): void {
+        const { logCleanupWeekday, logCleanupHour } = ENV;
         const now = new Date();
         const nextCleanup = new Date(
             Date.UTC(
