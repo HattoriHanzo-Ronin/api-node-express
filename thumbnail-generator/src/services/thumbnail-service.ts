@@ -5,7 +5,7 @@ import type { CreateThumbnailParams, RegisterThumbnailBatchParams } from "../typ
  *
  * @author HattoriHanzo-Ronin
  */
-export default interface ThumbnailService {
+export default interface ThumbnailService<Thumbnail> {
     /**
      * Creates a JPEG thumbnail from a media session
      *
@@ -14,7 +14,7 @@ export default interface ThumbnailService {
      * @param [params.signal] Request cancellation signal
      * @returns JPEG thumbnail
      */
-    create(params: CreateThumbnailParams): Promise<Buffer>;
+    create(params: CreateThumbnailParams): Promise<Thumbnail>;
 
     /**
      * Registers a thumbnail batch

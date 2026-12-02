@@ -1,12 +1,12 @@
-export type MemoryCacheMap = Map<string, Buffer | null>;
+export type MemoryCacheMap<Value> = Map<string, Value | null>;
 
-export type MemoryCacheValues = Map<string, MemoryCacheMap>;
+export type MemoryCacheValues<Value> = Map<string, MemoryCacheMap<Value>>;
 
-export type MemoryCacheEntry = {
+export type MemoryCacheEntry<Value> = {
     size: number;
-    values: MemoryCacheValues;
+    values: MemoryCacheValues<Value>;
 };
 
-export type MemoryCacheEntries = Map<string, MemoryCacheEntry>;
+export type MemoryCacheEntries<Value> = Map<string, MemoryCacheEntry<Value>>;
 
 export type MemoryCacheTimeouts = Map<string, NodeJS.Timeout>;

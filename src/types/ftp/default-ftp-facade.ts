@@ -40,7 +40,7 @@ import type {
 export type FtpFacadeDependencies<Transaction = unknown> = {
     ftpService: FtpService<ServerResponse, FtpDownloadStream, UploadedFile, Buffer, FtpSourceEntry>;
     ftpMapper: FtpMapper<FtpSourceEntry>;
-    memoryCache: Cache<MemoryCacheMap>;
+    memoryCache: Cache<MemoryCacheMap<Buffer>>;
     directoryCache: Cache<DirectoryHash>;
     socketSessionsFacade: SocketSessionsFacade<WebSocket>;
     ftpOperationsFacade: FtpOperationsFacade<Transaction>;

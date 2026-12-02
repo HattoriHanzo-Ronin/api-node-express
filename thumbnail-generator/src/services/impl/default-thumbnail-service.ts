@@ -57,7 +57,7 @@ const {
  *
  * @author HattoriHanzo-Ronin
  */
-export default class DefaultThumbnailService implements ThumbnailService {
+export default class DefaultThumbnailService implements ThumbnailService<Buffer> {
     private static readonly FFMPEG_PATH: typeof import("ffmpeg-static").default = createRequire(import.meta.url)(
         "ffmpeg-static"
     );
