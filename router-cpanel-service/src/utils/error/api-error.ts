@@ -1,5 +1,5 @@
 import { API_ERROR } from "../../config/errors.js";
-import type { ApiErrorCode, ApiErrorParams, ErrorCondition } from "../../types/utils/api-error.js";
+import type { ApiErrorParams, ErrorCondition, ApiErrorData } from "../../types/utils/api-error.js";
 
 /**
  * API error response
@@ -7,16 +7,12 @@ import type { ApiErrorCode, ApiErrorParams, ErrorCondition } from "../../types/u
  * @author HattoriHanzo-Ronin
  */
 export default class ApiError extends Error {
-    readonly status: number;
-    readonly code: ApiErrorCode;
-    readonly context?: Record<string, unknown>;
+    private readonly data: ApiErrorData;
 
     constructor({ message, status = 500, apiError = API_ERROR.routerSessionFailed, cause, context }: ApiErrorParams) {
         super(message, { cause });
         this.name = "ApiError";
-        this.status = status;
-        this.code = apiError;
-        this.context = context;
+        this.data = { status, code: apiError, context };
     }
 
     /**
@@ -44,5 +40,42 @@ export default class ApiError extends Error {
                 }
             }
         }
+    }
+
+    /**
+     * Returns the serializable error properties
+     *
+     * @returns Public error properties
+     */
+    toJSON(): ApiErrorData & Pick<Error, "name"> {
+        const { data, ...properties } = this;
+        return { ...properties, ...data };
+    }
+
+    /**
+     * Returns the HTTP status code
+     *
+     * @returns HTTP status code
+     */
+    get status(): ApiErrorData["status"] {
+        return this.data.status;
+    }
+
+    /**
+     * Returns the application error code
+     *
+     * @returns Application error code
+     */
+    get code(): ApiErrorData["code"] {
+        return this.data.code;
+    }
+
+    /**
+     * Returns the diagnostic context
+     *
+     * @returns Diagnostic context
+     */
+    get context(): ApiErrorData["context"] {
+        return this.data.context;
     }
 }

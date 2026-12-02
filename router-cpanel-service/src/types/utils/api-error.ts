@@ -19,3 +19,6 @@ export type ErrorCondition = {
     cause?: unknown;
     context?: Record<string, unknown>;
 };
+
+export type ApiErrorData = Required<Pick<ApiErrorParams, "status">> &
+    Pick<ApiErrorParams, "context"> & { code: ApiErrorCode };

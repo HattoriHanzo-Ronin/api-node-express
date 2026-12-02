@@ -174,7 +174,7 @@ export default class Logger {
                 ? Object.entries(
                       Object.assign(
                           { name: value.name, message: value.message, stack: value.stack, cause: value.cause },
-                          value
+                          "toJSON" in value && typeof value.toJSON === "function" ? value.toJSON() : value
                       )
                   )
                 : Object.entries(value);

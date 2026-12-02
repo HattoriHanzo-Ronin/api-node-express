@@ -8,7 +8,7 @@ import type { ValidateRegex } from "../types/utils/validate-utils.js";
  * @author HattoriHanzo-Ronin
  */
 export default class ValidateUtils {
-    static readonly REGEX: ValidateRegex = Object.freeze({
+    private static readonly VALIDATION_REGEX: ValidateRegex = Object.freeze({
         passwordRegex: /^[A-Za-z0-9!@#$%^&*()_\-+=\[{\]};:'",<.>/?\\|`~]+$/
     });
 
@@ -26,5 +26,14 @@ export default class ValidateUtils {
                 apiError
             });
         }
+    }
+
+    /**
+     * Returns the validation patterns
+     *
+     * @returns Validation patterns
+     */
+    static get REGEX(): ValidateRegex {
+        return ValidateUtils.VALIDATION_REGEX;
     }
 }

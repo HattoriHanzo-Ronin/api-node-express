@@ -1,5 +1,5 @@
 import API_ERROR from "../../config/errors.js";
-import type { ApiErrorCode, ApiErrorOptions, ErrorCondition, ErrorDetail } from "../../types/utils/api-error.js";
+import type { ApiErrorOptions, ErrorCondition, ApiErrorData } from "../../types/utils/api-error.js";
 
 /**
  * API error response
@@ -7,10 +7,7 @@ import type { ApiErrorCode, ApiErrorOptions, ErrorCondition, ErrorDetail } from 
  * @author HattoriHanzo-Ronin
  */
 export default class ApiError extends Error {
-    readonly status: number;
-    readonly code: ApiErrorCode;
-    readonly details?: ErrorDetail | ErrorDetail[];
-    readonly context?: Record<string, unknown>;
+    private readonly data: ApiErrorData;
 
     constructor({
         message,
@@ -22,10 +19,7 @@ export default class ApiError extends Error {
     }: ApiErrorOptions) {
         super(message, { cause });
         this.name = "ApiError";
-        this.details = details;
-        this.status = status;
-        this.code = apiError;
-        this.context = context;
+        this.data = { status, code: apiError, details, context };
     }
 
     /**
@@ -53,5 +47,51 @@ export default class ApiError extends Error {
                 }
             }
         }
+    }
+
+    /**
+     * Returns the serializable error properties
+     *
+     * @returns Public error properties
+     */
+    toJSON(): ApiErrorData & Pick<Error, "name"> {
+        const { data, ...properties } = this;
+        return { ...properties, ...data };
+    }
+
+    /**
+     * Returns the HTTP status code
+     *
+     * @returns HTTP status code
+     */
+    get status(): ApiErrorData["status"] {
+        return this.data.status;
+    }
+
+    /**
+     * Returns the application error code
+     *
+     * @returns Application error code
+     */
+    get code(): ApiErrorData["code"] {
+        return this.data.code;
+    }
+
+    /**
+     * Returns the validation details
+     *
+     * @returns Validation details
+     */
+    get details(): ApiErrorData["details"] {
+        return this.data.details;
+    }
+
+    /**
+     * Returns the diagnostic context
+     *
+     * @returns Diagnostic context
+     */
+    get context(): ApiErrorData["context"] {
+        return this.data.context;
     }
 }

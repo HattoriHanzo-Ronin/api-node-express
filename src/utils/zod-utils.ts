@@ -10,7 +10,7 @@ import { $ZodObjectConfig, $ZodStringParams, util } from "zod/v4/core";
  * @author HattoriHanzo-Ronin
  */
 export default class ZodUtils {
-    static readonly ERROR_MESSAGES: ZodErrorMessages = ZodUtils.deepFreeze({
+    private static readonly VALIDATION_MESSAGES: ZodErrorMessages = ZodUtils.deepFreeze({
         typeRequired: {
             error: (issue) => (issue.input === undefined ? "Requerido" : "Tipo no válido")
         },
@@ -120,6 +120,15 @@ export default class ZodUtils {
                 }
             }
         }
+    }
+
+    /**
+     * Returns the schema validation messages
+     *
+     * @returns Schema validation messages
+     */
+    static get ERROR_MESSAGES(): ZodErrorMessages {
+        return ZodUtils.VALIDATION_MESSAGES;
     }
 
     private static deepFreeze<Type extends object>(object: Type): Readonly<Type> {
