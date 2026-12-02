@@ -5,6 +5,8 @@ import type { Environment } from "../types/config/environment.js";
 import type { LogLevel } from "../types/logger/logger.js";
 
 const {
+    PORT,
+    API_URL,
     THUMBNAIL_INITIAL_CONCURRENCY,
     THUMBNAIL_CPU_TARGET,
     THUMBNAIL_MEMORY_TARGET,
@@ -23,8 +25,8 @@ const {
 } = process.env;
 const ENV: Environment = Object.freeze(
     validateConfiguration({
-        port: Number(process.env.PORT),
-        apiUrl: process.env.API_URL,
+        port: Number(PORT),
+        apiUrl: API_URL,
         thumbnailInitialConcurrency: Number(THUMBNAIL_INITIAL_CONCURRENCY),
         thumbnailCpuTarget: Number(THUMBNAIL_CPU_TARGET),
         thumbnailMemoryTarget: Number(THUMBNAIL_MEMORY_TARGET),
@@ -88,11 +90,13 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
         typeof thumbnailMemoryTarget === "number" &&
         thumbnailCpuTarget <= 100 &&
         thumbnailMemoryTarget <= 100;
-    const VALID_URLS = typeof apiUrl === "string" && apiUrl.length > 0;
+    const VALID_URLS = typeof apiUrl === "string" && URL.canParse(apiUrl) && new URL(apiUrl).protocol === "http:";
+    const VALID_PORT = typeof port === "number" && port <= 65535;
     const VALID_LOGGER = Boolean(logDirectory?.trim()) && logLevel !== undefined;
     ApiError.handle([
         {
-            condition: !VALID_LOG_CLEANUP || !VALID_NUMBERS || !VALID_TARGETS || !VALID_URLS || !VALID_LOGGER,
+            condition:
+                !VALID_LOG_CLEANUP || !VALID_NUMBERS || !VALID_PORT || !VALID_TARGETS || !VALID_URLS || !VALID_LOGGER,
             message: "La configuración del generador de miniaturas no es válida",
             apiError: API_ERROR.configurationInvalid
         }
