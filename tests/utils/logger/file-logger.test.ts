@@ -6,16 +6,18 @@ vi.mock("node:fs", async (importOriginal) => {
     const original = await importOriginal<typeof import("node:fs")>();
     return { ...original, openSync: vi.fn(original.openSync), closeSync: vi.fn(original.closeSync) };
 });
-const environment = vi.hoisted(() => ({
-    logLevel: "info",
-    logDirectory: "",
-    logRetentionWeeks: 8,
-    logMaxDepth: 8,
-    logMaxStringLength: 2048,
-    logMaxCollectionEntries: 50,
-    logCleanupWeekday: 1,
-    logCleanupHour: 0
-}));
+const environment = vi.hoisted(() => {
+    return {
+        logLevel: "info",
+        logDirectory: "",
+        logRetentionWeeks: 8,
+        logMaxDepth: 8,
+        logMaxStringLength: 2048,
+        logMaxCollectionEntries: 50,
+        logCleanupWeekday: 1,
+        logCleanupHour: 0
+    };
+});
 vi.mock("../../../src/config/environment.js", () => ({ default: environment }));
 import ApiError from "../../../src/utils/error/api-error.js";
 
@@ -110,6 +112,53 @@ describe("Logger", () => {
         expect(existsSync(path.join(directory, "2026-01", "2026-01-04.log"))).toBe(true);
         vi.advanceTimersByTime(1000);
         expect(existsSync(path.join(directory, "2025-11", "2025-11-03.log"))).toBe(false);
+    });
+
+    it("preserves log and Error fields with a one-entry collection limit", async () => {
+        environment.logMaxCollectionEntries = 1;
+        vi.resetModules();
+        ({ default: Logger } = await import("../../../src/utils/logger/logger.js"));
+        const cause = new Error("Original failure");
+        const error = new ApiError({ message: "Failed", cause, context: { first: 1, second: 2 } });
+        Logger.getLogger({ name: "limits" }).error({
+            event: "operation.failed",
+            message: "Operation failed",
+            context: "User: user-id",
+            error
+        });
+        const record = JSON.parse(readFileSync(path.join(directory, "2026-01", "2026-01-04.log"), "utf8"));
+        expect(record).toMatchObject({
+            level: "error",
+            event: "operation.failed",
+            context: "User: user-id",
+            error: {
+                name: "ApiError",
+                message: "Failed",
+                code: error.code,
+                status: 500,
+                cause: { name: "Error", message: "Original failure" },
+                context: { first: 1 }
+            }
+        });
+        expect(record.error.context.second).toBeUndefined();
+        expect(record.error).not.toHaveProperty("data");
+        expect(record.error.stack).toBeDefined();
+        expect(record.error.cause.stack).toBeDefined();
+    });
+
+    it("preserves record identifiers when diagnostic text is limited", async () => {
+        environment.logMaxStringLength = 1;
+        vi.resetModules();
+        ({ default: Logger } = await import("../../../src/utils/logger/logger.js"));
+        Logger.getLogger({ name: "diagnostic-source" }).warn({ event: "operation.failed", message: "Failure" });
+        const record = JSON.parse(readFileSync(path.join(directory, "2026-01", "2026-01-04.log"), "utf8"));
+        expect(record).toMatchObject({
+            timestamp: "2026-01-04T23:59:59.000Z",
+            level: "warn",
+            source: "diagnostic-source",
+            event: "operation.failed",
+            message: "F"
+        });
     });
 
     it("uses configured serialization limits", async () => {
