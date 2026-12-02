@@ -2,7 +2,7 @@ import createApp from "./app.js";
 import ENV from "./config/environment.js";
 import ThumbnailController from "./controllers/thumbnail-controller.js";
 import DefaultThumbnailService from "./services/impl/default-thumbnail-service.js";
-import { LOG_EVENT } from "./config/log-events.js";
+import LOG_EVENT from "./config/log-events.js";
 import Logger from "./utils/logger/logger.js";
 
 const { port } = ENV;

@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { API_ERROR } from "./errors.js";
+import API_ERROR from "./errors.js";
 import ApiError from "../utils/error/api-error.js";
 import type { Environment } from "../types/config/environment.js";
 import type { LogLevel } from "../types/logger/logger.js";

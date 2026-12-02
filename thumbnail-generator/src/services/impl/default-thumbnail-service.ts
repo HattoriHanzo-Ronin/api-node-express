@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
-import { resolve4 } from "node:dns/promises";
+import { Resolver } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import { availableParallelism, totalmem } from "node:os";
 import ENV from "../../config/environment.js";
-import { API_ERROR } from "../../config/errors.js";
-import { LOG_EVENT } from "../../config/log-events.js";
+import API_ERROR from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
 import ApiError from "../../utils/error/api-error.js";
 import Logger from "../../utils/logger/logger.js";
 import type ThumbnailService from "../thumbnail-service.js";
@@ -16,18 +16,24 @@ import type {
     ResourceUsage,
     ResourceUsageParams,
     ThumbnailBatch,
-    ThumbnailJob
+    ThumbnailJob,
+    ThumbnailGenerationParams,
+    ThumbnailMediaParams,
+    ThumbnailJobOutcome
 } from "../../types/thumbnail/default-thumbnail-service.js";
 
 const {
+    thumbnailBatchStarted,
+    thumbnailBatchCompleted,
+    thumbnailBatchFailed,
+    thumbnailBatchExpired,
+    thumbnailBatchCancelled,
     thumbnailSchedulerFailed,
     thumbnailSchedulerResourcesUnavailable,
     thumbnailGenerationFailed: thumbnailGenerationFailedEvent,
     thumbnailGenerationTimeout: thumbnailGenerationTimeoutEvent
 } = LOG_EVENT;
 
-const REQUIRE = createRequire(import.meta.url);
-const FFMPEG_PATH: typeof import("ffmpeg-static").default = REQUIRE("ffmpeg-static");
 const {
     apiUrl,
     thumbnailCpuTarget,
@@ -52,6 +58,9 @@ const {
  * @author HattoriHanzo-Ronin
  */
 export default class DefaultThumbnailService implements ThumbnailService {
+    private static readonly FFMPEG_PATH: typeof import("ffmpeg-static").default = createRequire(import.meta.url)(
+        "ffmpeg-static"
+    );
     private static readonly LOGGER = Logger.getLogger(DefaultThumbnailService);
     private static readonly DEMUXERS =
         "avi,asf,bmp_pipe,flv,gif,hevc,jpeg_pipe,matroska,mjpeg,mov,mpeg,mpegts,mpegvideo,ogg,png_pipe,tiff_pipe,webm,webp_pipe";
@@ -65,12 +74,10 @@ export default class DefaultThumbnailService implements ThumbnailService {
     private readonly batches = new Map<string, ThumbnailBatch>();
     private schedulerVersion = 0;
     private schedulerSampling = false;
+    private readonly sampleBatches = new Set<string>();
+    private sampleUnbatchedWork = false;
 
     create({ id, batchId, signal }: CreateThumbnailParams) {
-        if (signal?.aborted) {
-            return Promise.reject(DefaultThumbnailService.createCancelledError());
-        }
-
         return new Promise<Buffer>((resolve, reject) => {
             const job: ThumbnailJob = {
                 id,
@@ -85,13 +92,19 @@ export default class DefaultThumbnailService implements ThumbnailService {
                     }
 
                     this.queue.splice(index, 1);
+                    signal?.removeEventListener("abort", job.cancel);
                     reject(DefaultThumbnailService.createCancelledError());
-                    this.releaseBatch(job.batchId);
+                    this.releaseBatch(job.batchId, "cancelled");
                     this.stopScheduler();
                 }
             };
             signal?.addEventListener("abort", job.cancel, { once: true });
             this.queue.push(job);
+            if (signal?.aborted) {
+                job.cancel();
+                return;
+            }
+
             this.startScheduler();
             this.drainQueue();
         });
@@ -108,7 +121,11 @@ export default class DefaultThumbnailService implements ThumbnailService {
             generated: 0,
             failed: 0,
             expired: 0,
-            peakActive: 0
+            peakActive: 0,
+            active: 0,
+            cancelled: 0,
+            resourceBatches: new Set(),
+            unbatchedWorkObserved: false
         };
         this.batches.set(id, batch);
         for (const file of files) {
@@ -122,7 +139,7 @@ export default class DefaultThumbnailService implements ThumbnailService {
         }
 
         DefaultThumbnailService.LOGGER.info({
-            event: LOG_EVENT.thumbnailBatchStarted,
+            event: thumbnailBatchStarted,
             message: "Thumbnail batch started",
             context: `User: ${userId}\nBatch: ${id}\nFiles: ${files.length}\nSource size: ${batch.totalSize} bytes`
         });
@@ -142,28 +159,36 @@ export default class DefaultThumbnailService implements ThumbnailService {
             if (job.signal?.aborted) {
                 job.signal.removeEventListener("abort", job.cancel);
                 job.reject(DefaultThumbnailService.createCancelledError());
-                this.releaseBatch(job.batchId);
+                this.releaseBatch(job.batchId, "cancelled");
                 continue;
             }
 
             this.active += 1;
-            for (const batch of this.batches.values()) {
-                if (batch.pending) {
-                    batch.peakActive = Math.max(batch.peakActive, this.active);
-                }
+            const batch = job.batchId ? this.batches.get(job.batchId) : undefined;
+            if (batch && job.batchId) {
+                batch.active += 1;
+                batch.peakActive = Math.max(batch.peakActive, batch.active);
+                this.sampleBatches.add(job.batchId);
+            } else {
+                this.sampleUnbatchedWork = true;
             }
+
             void this.runJob(job);
         }
     }
 
     private async runJob(job: ThumbnailJob): Promise<void> {
-        let generated = false;
+        let outcome: ThumbnailJobOutcome = "failed";
         try {
             const thumbnail = await this.generate({ id: job.id, batchId: job.batchId, signal: job.signal });
-            generated = true;
+            outcome = "generated";
             job.resolve(thumbnail);
         } catch (error) {
             if (error instanceof ApiError) {
+                if (error.code === thumbnailRequestCancelled) {
+                    outcome = "cancelled";
+                }
+
                 job.reject(error);
                 return;
             }
@@ -184,7 +209,12 @@ export default class DefaultThumbnailService implements ThumbnailService {
         } finally {
             job.signal?.removeEventListener("abort", job.cancel);
             this.active -= 1;
-            this.releaseBatch(job.batchId, generated);
+            const batch = job.batchId ? this.batches.get(job.batchId) : undefined;
+            if (batch) {
+                batch.active -= 1;
+            }
+
+            this.releaseBatch(job.batchId, outcome);
             this.drainQueue();
             this.stopScheduler();
         }
@@ -199,8 +229,54 @@ export default class DefaultThumbnailService implements ThumbnailService {
      * @returns JPEG thumbnail
      */
     private async generate({ id, batchId, signal }: CreateThumbnailParams): Promise<Buffer> {
-        const mediaUrl = await DefaultThumbnailService.getMediaUrl(id);
-        if (!FFMPEG_PATH) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), thumbnailTimeout);
+        try {
+            return await this.generateMedia({
+                id,
+                batchId,
+                signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+            });
+        } catch (error) {
+            ApiError.handle([
+                {
+                    condition: Boolean(signal?.aborted),
+                    execute: () => {
+                        throw DefaultThumbnailService.createCancelledError();
+                    }
+                },
+                {
+                    condition: controller.signal.aborted,
+                    message: "Se agotó el tiempo para generar la miniatura",
+                    status: 504,
+                    apiError: thumbnailGenerationTimeout,
+                    execute: () => {
+                        DefaultThumbnailService.LOGGER.warn({
+                            event: thumbnailGenerationTimeoutEvent,
+                            message: "Thumbnail generation timed out",
+                            context: `Request: ${id}\nBatch: ${batchId ?? "unknown"}`
+                        });
+                    }
+                }
+            ]);
+            throw error;
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    /**
+     * Generates media output while observing request cancellation
+     *
+     * @param params.id Media session identifier
+     * @param [params.batchId] Batch identifier
+     * @param params.signal Generation cancellation signal
+     * @returns JPEG thumbnail
+     */
+    private async generateMedia({ id, batchId, signal }: ThumbnailGenerationParams): Promise<Buffer> {
+        const mediaUrl = await DefaultThumbnailService.getMediaUrl({ id, signal });
+        signal.throwIfAborted();
+        if (!DefaultThumbnailService.FFMPEG_PATH) {
             DefaultThumbnailService.LOGGER.error({
                 event: thumbnailGenerationFailedEvent,
                 message: "FFmpeg is unavailable",
@@ -212,7 +288,7 @@ export default class DefaultThumbnailService implements ThumbnailService {
             });
         }
 
-        const childProcess = spawn(FFMPEG_PATH, [
+        const childProcess = spawn(DefaultThumbnailService.FFMPEG_PATH, [
             "-nostdin",
             "-loglevel",
             "error",
@@ -246,17 +322,18 @@ export default class DefaultThumbnailService implements ThumbnailService {
         ]);
         const chunks: Buffer[] = [];
         let outputSize = 0;
-        let timeoutReached = false;
         let cancelled = false;
-        const timeout = setTimeout(() => {
-            timeoutReached = true;
-            childProcess.kill("SIGKILL");
-        }, thumbnailTimeout);
+        let diagnostic = "";
+        const { logMaxStringLength } = ENV;
+        childProcess.stderr.setEncoding("utf8");
+        childProcess.stderr.on("data", (text: string) => {
+            diagnostic = `${diagnostic}${text}`.slice(0, logMaxStringLength);
+        });
         const cancel = () => {
             cancelled = true;
             childProcess.kill("SIGKILL");
         };
-        signal?.addEventListener("abort", cancel, { once: true });
+        signal.addEventListener("abort", cancel, { once: true });
 
         childProcess.stdout.on("data", (chunk) => {
             outputSize += chunk.length;
@@ -269,25 +346,9 @@ export default class DefaultThumbnailService implements ThumbnailService {
         });
         const completed = new Promise<Buffer>((resolve, reject) => {
             childProcess.once("error", reject);
-            childProcess.once("close", (code) => {
+            childProcess.once("close", (code, processSignal) => {
                 if (cancelled) {
                     reject(DefaultThumbnailService.createCancelledError());
-                    return;
-                }
-
-                if (timeoutReached) {
-                    DefaultThumbnailService.LOGGER.warn({
-                        event: thumbnailGenerationTimeoutEvent,
-                        message: "Thumbnail generation timed out",
-                        context: `Request: ${id}\nBatch: ${batchId ?? "unknown"}`
-                    });
-                    reject(
-                        new ApiError({
-                            message: "Se agotó el tiempo para generar la miniatura",
-                            status: 504,
-                            apiError: thumbnailGenerationTimeout
-                        })
-                    );
                     return;
                 }
 
@@ -303,11 +364,22 @@ export default class DefaultThumbnailService implements ThumbnailService {
                 }
 
                 if (code !== 0 || !outputSize) {
+                    if (diagnostic || processSignal || code !== 0) {
+                        DefaultThumbnailService.LOGGER[processSignal ? "error" : "warn"]({
+                            event: thumbnailGenerationFailedEvent,
+                            message: "FFmpeg thumbnail generation failed",
+                            context: `Request: ${id}\nBatch: ${batchId ?? "unknown"}`,
+                            error: { exitCode: code, signal: processSignal, stderr: diagnostic || undefined }
+                        });
+                    }
+
                     reject(
                         new ApiError({
-                            message: "El archivo multimedia no es válido",
-                            status: 422,
-                            apiError: thumbnailMediaInvalid,
+                            message: processSignal
+                                ? "No se pudo generar la miniatura"
+                                : "El archivo multimedia no es válido",
+                            status: processSignal ? 500 : 422,
+                            apiError: processSignal ? thumbnailGenerationFailed : thumbnailMediaInvalid,
                             context: { exitCode: code }
                         })
                     );
@@ -320,12 +392,8 @@ export default class DefaultThumbnailService implements ThumbnailService {
 
         try {
             return await completed;
-        } catch (error) {
-            childProcess.kill("SIGKILL");
-            throw error;
         } finally {
-            clearTimeout(timeout);
-            signal?.removeEventListener("abort", cancel);
+            signal.removeEventListener("abort", cancel);
         }
     }
 
@@ -342,42 +410,47 @@ export default class DefaultThumbnailService implements ThumbnailService {
         return true;
     }
 
-    private releaseBatch(id?: string, generated = false): void {
+    private releaseBatch(id: string | undefined, outcome: ThumbnailJobOutcome): void {
         const batch = id ? this.batches.get(id) : undefined;
         if (!id || !batch) {
             return;
         }
 
         batch.pending -= 1;
-        if (generated) {
-            batch.generated += 1;
-        } else {
-            batch.failed += 1;
-        }
+        batch[outcome] += 1;
 
         this.finishBatch(id, batch);
     }
 
     private finishBatch(id: string, batch: ThumbnailBatch): void {
         if (!batch.pending && !batch.files.size) {
-            this.logBatch(id, batch, batch.expired > 0);
+            this.logBatch(id, batch);
         }
     }
 
-    private logBatch(id: string, batch: ThumbnailBatch, expired: boolean): void {
+    private logBatch(id: string, batch: ThumbnailBatch): void {
         this.batches.delete(id);
+        let event: string = thumbnailBatchCompleted;
+        let message = "Thumbnail batch completed";
+        if (batch.cancelled) {
+            event = thumbnailBatchCancelled;
+            message = "Thumbnail batch finished with cancellations";
+        }
+
+        if (batch.failed) {
+            event = thumbnailBatchFailed;
+            message = "Thumbnail batch finished with failures";
+        }
+
+        if (batch.expired) {
+            event = thumbnailBatchExpired;
+            message = "Thumbnail batch expired";
+        }
+
         DefaultThumbnailService.LOGGER.info({
-            event: expired
-                ? LOG_EVENT.thumbnailBatchExpired
-                : batch.failed
-                  ? LOG_EVENT.thumbnailBatchFailed
-                  : LOG_EVENT.thumbnailBatchCompleted,
-            message: expired
-                ? "Thumbnail batch expired"
-                : batch.failed
-                  ? "Thumbnail batch finished with failures"
-                  : "Thumbnail batch completed",
-            context: `User: ${batch.userId}\nBatch: ${id}\nFiles: ${batch.totalFiles}\nGenerated: ${batch.generated}\nFailed: ${batch.failed}\nExpired: ${batch.expired}\nSource size: ${batch.totalSize} bytes\nDuration: ${performance.now() - batch.startedAt} ms\nPeak active jobs: ${batch.peakActive}\nContainer peak CPU: ${batch.peakCpu === undefined ? "unavailable" : `${batch.peakCpu * 100}%`}\nCPU target: ${thumbnailCpuTarget}%\nCPU target reached: ${batch.peakCpu === undefined ? "unknown" : batch.peakCpu * 100 >= thumbnailCpuTarget}\nContainer peak memory: ${batch.peakMemory === undefined ? "unavailable" : `${batch.peakMemory * 100}%`}\nMemory target: ${thumbnailMemoryTarget}%\nMemory target reached: ${batch.peakMemory === undefined ? "unknown" : batch.peakMemory * 100 >= thumbnailMemoryTarget}\nSampling interval: ${thumbnailSchedulerInterval} ms`
+            event,
+            message,
+            context: `User: ${batch.userId}\nBatch: ${id}\nFiles: ${batch.totalFiles}\nGenerated: ${batch.generated}\nFailed: ${batch.failed}\nCancelled: ${batch.cancelled}\nExpired: ${batch.expired}\nSource size: ${batch.totalSize} bytes\nDuration: ${performance.now() - batch.startedAt} ms\nPeak active jobs: ${batch.peakActive}\nSampled container batches: ${[...batch.resourceBatches].join(", ") || "unavailable"}\nUnbatched work observed: ${batch.unbatchedWorkObserved}\nContainer peak CPU: ${batch.peakCpu === undefined ? "unavailable" : `${batch.peakCpu * 100}%`}\nCPU target: ${thumbnailCpuTarget}%\nCPU target reached: ${batch.peakCpu === undefined ? "unknown" : batch.peakCpu * 100 >= thumbnailCpuTarget}\nContainer peak memory: ${batch.peakMemory === undefined ? "unavailable" : `${batch.peakMemory * 100}%`}\nMemory target: ${thumbnailMemoryTarget}%\nMemory target reached: ${batch.peakMemory === undefined ? "unknown" : batch.peakMemory * 100 >= thumbnailMemoryTarget}\nSampling interval: ${thumbnailSchedulerInterval} ms`
         });
     }
 
@@ -401,6 +474,8 @@ export default class DefaultThumbnailService implements ThumbnailService {
         this.scheduler = undefined;
         this.schedulerVersion += 1;
         this.lastCpuSample = undefined;
+        this.sampleBatches.clear();
+        this.sampleUnbatchedWork = false;
         this.targetConcurrency = thumbnailInitialConcurrency;
     }
 
@@ -429,6 +504,8 @@ export default class DefaultThumbnailService implements ThumbnailService {
 
     /**
      * Adjusts queued work admission from the container resource usage
+     *
+     * @param version Scheduler version
      */
     private async adjustConcurrency(version: number): Promise<void> {
         const usage = await this.getResourceUsage(version);
@@ -440,11 +517,28 @@ export default class DefaultThumbnailService implements ThumbnailService {
             return;
         }
 
-        for (const batch of this.batches.values()) {
-            if (batch.pending) {
+        const activeBatches = [...this.batches].filter(([, { active }]) => active > 0);
+        const batchJobs = activeBatches.reduce((total, [, { active }]) => total + active, 0);
+        for (const [, batch] of activeBatches) {
+            if (usage.cpu !== undefined) {
                 batch.peakCpu = Math.max(batch.peakCpu ?? 0, usage.cpu);
-                batch.peakMemory = Math.max(batch.peakMemory ?? 0, usage.memory);
             }
+
+            batch.peakMemory = Math.max(batch.peakMemory ?? 0, usage.memory);
+            batch.unbatchedWorkObserved ||= this.sampleUnbatchedWork;
+            for (const id of this.sampleBatches) {
+                batch.resourceBatches.add(id);
+            }
+        }
+
+        this.sampleBatches.clear();
+        this.sampleUnbatchedWork = this.active > batchJobs;
+        for (const [id] of activeBatches) {
+            this.sampleBatches.add(id);
+        }
+
+        if (usage.cpu === undefined) {
+            return;
         }
 
         const hasCapacity = usage.cpu < thumbnailCpuTarget / 100 && usage.memory < thumbnailMemoryTarget / 100;
@@ -461,7 +555,7 @@ export default class DefaultThumbnailService implements ThumbnailService {
      * Returns current CPU and memory usage from the container cgroup
      *
      * @param version Scheduler version
-     * @returns CPU and memory usage ratios, or null when unavailable
+     * @returns Memory usage and available CPU ratio, or null when unavailable
      */
     private async getResourceUsage(version: number): Promise<ResourceUsage | null> {
         try {
@@ -493,7 +587,7 @@ export default class DefaultThumbnailService implements ThumbnailService {
      * Returns container usage from cgroup v1 when cgroup v2 is unavailable
      *
      * @param version Scheduler version
-     * @returns CPU and memory usage ratios, or null when unavailable
+     * @returns Memory usage and available CPU ratio, or null when unavailable
      */
     private async getLegacyResourceUsage(version: number): Promise<ResourceUsage | null> {
         try {
@@ -541,7 +635,7 @@ export default class DefaultThumbnailService implements ThumbnailService {
      * @param params.cpuLimit CPU cores available to the container
      * @param params.memoryCurrent Consumed memory bytes
      * @param params.memoryLimit Available memory bytes
-     * @returns CPU and memory usage ratios, or null before a complete sample
+     * @returns Memory usage and available CPU ratio, or null for an invalid sample
      */
     private calculateUsage({
         cpuUsage,
@@ -550,14 +644,6 @@ export default class DefaultThumbnailService implements ThumbnailService {
         memoryLimit
     }: ResourceUsageParams): ResourceUsage | null {
         const memory = memoryCurrent / memoryLimit;
-        if (this.scheduler && Number.isFinite(memory)) {
-            for (const batch of this.batches.values()) {
-                if (batch.pending) {
-                    batch.peakMemory = Math.max(batch.peakMemory ?? 0, memory);
-                }
-            }
-        }
-
         if (!Number.isFinite(cpuUsage) || !Number.isFinite(cpuLimit) || cpuLimit <= 0 || !Number.isFinite(memory)) {
             return null;
         }
@@ -566,7 +652,7 @@ export default class DefaultThumbnailService implements ThumbnailService {
         const previous = this.lastCpuSample;
         this.lastCpuSample = { usage: cpuUsage, time: now };
         if (!previous || now <= previous.time) {
-            return null;
+            return { memory };
         }
 
         const cpu = (cpuUsage - previous.usage) / ((now - previous.time) * 1000 * cpuLimit);
@@ -576,13 +662,22 @@ export default class DefaultThumbnailService implements ThumbnailService {
     /**
      * Resolves the internal API hostname before invoking static FFmpeg
      *
-     * @param id Media session identifier
+     * @param params.id Media session identifier
+     * @param params.signal Resolution cancellation signal
      * @returns Resolved media URL
      */
-    private static async getMediaUrl(id: string): Promise<string> {
+    private static async getMediaUrl({ id, signal }: ThumbnailMediaParams): Promise<string> {
+        signal.throwIfAborted();
         const mediaUrl = new URL(`/ftp/media/${id}`, apiUrl);
         if (!isIP(mediaUrl.hostname)) {
-            [mediaUrl.hostname] = await resolve4(mediaUrl.hostname);
+            const resolver = new Resolver();
+            const cancel = () => resolver.cancel();
+            signal.addEventListener("abort", cancel, { once: true });
+            try {
+                [mediaUrl.hostname] = await resolver.resolve4(mediaUrl.hostname);
+            } finally {
+                signal.removeEventListener("abort", cancel);
+            }
         }
 
         return mediaUrl.href;

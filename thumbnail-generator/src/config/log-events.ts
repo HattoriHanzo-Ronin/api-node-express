@@ -5,10 +5,11 @@ const LOG_EVENT = Object.freeze({
     thumbnailGenerationTimeout: "thumbnail.generation.timeout",
     thumbnailBatchStarted: "thumbnail.batch.started",
     thumbnailBatchCompleted: "thumbnail.batch.completed",
+    thumbnailBatchCancelled: "thumbnail.batch.cancelled",
     thumbnailBatchFailed: "thumbnail.batch.failed",
     thumbnailBatchExpired: "thumbnail.batch.expired",
     thumbnailSchedulerFailed: "thumbnail.scheduler.failed",
     thumbnailSchedulerResourcesUnavailable: "thumbnail.scheduler.resources_unavailable"
 } as const);
 
-export { LOG_EVENT };
+export default LOG_EVENT;

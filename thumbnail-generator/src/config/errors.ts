@@ -9,4 +9,4 @@ const API_ERROR = Object.freeze({
     thumbnailGenerationFailed: "THUMBNAIL_GENERATION_FAILED"
 } as const);
 
-export { API_ERROR };
+export default API_ERROR;

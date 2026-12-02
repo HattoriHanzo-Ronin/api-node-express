@@ -19,10 +19,14 @@ export type ThumbnailBatch = {
     peakCpu?: number;
     peakMemory?: number;
     peakActive: number;
+    active: number;
+    cancelled: number;
+    resourceBatches: Set<string>;
+    unbatchedWorkObserved: boolean;
 };
 
 export type ResourceUsage = {
-    cpu: number;
+    cpu?: number;
     memory: number;
 };
 
@@ -37,3 +41,9 @@ export type CpuSample = {
     usage: number;
     time: number;
 };
+
+export type ThumbnailGenerationParams = Omit<CreateThumbnailParams, "signal"> & { signal: AbortSignal };
+
+export type ThumbnailMediaParams = Pick<ThumbnailGenerationParams, "id" | "signal">;
+
+export type ThumbnailJobOutcome = keyof Pick<ThumbnailBatch, "generated" | "failed" | "cancelled">;
