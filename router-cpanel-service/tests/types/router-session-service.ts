@@ -15,9 +15,14 @@ export type RouterSessionTestPage = {
     reload: Mock;
 };
 
-export type RouterSessionTestFrame = { evaluate: Mock };
-export type RouterSessionTestBrowser = { pages: Mock; newPage: Mock; close: Mock };
-export type RouterSessionTestChildProcess = EventEmitter & { kill: Mock };
+export type RouterSessionTestFrame = { evaluate: Mock; url: () => string };
+export type RouterSessionTestBrowser = { pages: Mock; newPage: Mock; close: Mock; once: Mock; process: Mock };
+export type RouterSessionTestChildProcess = EventEmitter & {
+    kill: Mock;
+    exitCode: number | null;
+    signalCode: string | null;
+    stderr: EventEmitter & { setEncoding: Mock };
+};
 export type RouterSessionTestSocket = EventEmitter & { destroy: Mock };
 
 export type RouterSessionTestMocks = {
