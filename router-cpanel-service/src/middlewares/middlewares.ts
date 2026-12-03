@@ -1,7 +1,7 @@
 import express from "express";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import { API_ERROR } from "../config/errors.js";
-import { LOG_EVENT } from "../config/log-events.js";
+import API_ERROR from "../config/errors.js";
+import LOG_EVENT from "../config/log-events.js";
 import ApiError from "../utils/error/api-error.js";
 import Logger from "../utils/logger/logger.js";
 import type { MiddlewareError } from "../types/middlewares/middlewares.js";

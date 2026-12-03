@@ -9,4 +9,4 @@ const API_ERROR = Object.freeze({
     routerSessionFailed: "ROUTER_SESSION_FAILED"
 } as const);
 
-export { API_ERROR };
+export default API_ERROR;

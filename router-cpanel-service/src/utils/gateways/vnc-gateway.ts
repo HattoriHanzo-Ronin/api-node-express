@@ -1,3 +1,5 @@
+import type { AttachVncGatewayParams } from "../../types/utils/vnc-gateway.js";
+
 /**
  * VNC gateway contract
  *
@@ -9,7 +11,7 @@ export default interface VncGateway<Server> {
      *
      * @param params.server HTTP server
      */
-    attach(params: { server: Server }): void;
+    attach(params: AttachVncGatewayParams<Server>): void;
 
     /**
      * Closes every active WebSocket

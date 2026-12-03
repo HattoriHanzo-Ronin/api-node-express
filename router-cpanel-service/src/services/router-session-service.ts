@@ -21,10 +21,10 @@ export default interface RouterSessionService<Connection> {
      * @param params.ownerId Authenticated user identifier
      * @param params.routerName Router display name
      * @param params.routerIp Router control panel IP address
-     * @param params.routerPassword Router control panel password
-     * @param params.language Viewer language
-     * @param params.clientType Viewer client type
-     * @param params.theme Viewer theme
+     * @param [params.routerPassword] Router control panel password
+     * @param [params.language] Viewer language
+     * @param [params.clientType] Viewer client type
+     * @param [params.theme] Viewer theme
      * @returns Created session
      * @throws {ApiError} When the session cannot be created or capacity is exhausted
      */
@@ -34,7 +34,7 @@ export default interface RouterSessionService<Connection> {
      * Closes a router control panel session
      *
      * @param params.sessionId Browser session identifier
-     * @param params.ownerId Authenticated user identifier
+     * @param [params.ownerId] Authenticated user identifier
      * @throws {ApiError} When the session belongs to another user or cannot be closed
      */
     close(params: CloseRouterSessionParams): Promise<void>;
@@ -61,6 +61,7 @@ export default interface RouterSessionService<Connection> {
      *
      * @param params.sessionId Browser session identifier
      * @param params.token Viewer token
+     * @param [params.signal] Connection cancellation signal
      * @returns Connected VNC socket
      * @throws {ApiError} When the session or token is invalid, or VNC capacity is exhausted
      */

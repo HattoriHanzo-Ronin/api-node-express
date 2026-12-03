@@ -60,13 +60,23 @@ export default class RouterSessionController {
             params: { sessionId },
             query: { token }
         } = req;
+        let current: RouterSessionStatus | undefined;
+        const listener = (data: RouterSessionStatus): void => {
+            current = data;
+            if (res.headersSent) {
+                res.write(`data: ${JSON.stringify(data)}\n\n`);
+            }
+        };
+        const unsubscribe = this.routerSessionService.subscribe({ sessionId, token, listener });
         res.set({
             "Cache-Control": "no-cache",
             Connection: "keep-alive",
             "Content-Type": "text/event-stream"
         }).flushHeaders();
-        const listener = (data: RouterSessionStatus): boolean => res.write(`data: ${JSON.stringify(data)}\n\n`);
-        const unsubscribe = this.routerSessionService.subscribe({ sessionId, token, listener });
+        if (current) {
+            listener(current);
+        }
+
         req.once("close", unsubscribe);
     };
 
