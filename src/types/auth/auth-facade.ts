@@ -6,4 +6,4 @@ export type AuthSession = { user: MappedUserIdentity; accessToken: string; refre
 export type AuthAccessTokenPayload = Pick<MappedUserIdentity, "id" | "roles" | "scope">;
 export type VerifiedAccessToken = AuthAccessTokenPayload & { iat: number; exp: number };
 export type AuthUserParams = { authUser: VerifiedAccessToken };
-export type AuthRefreshTokenPayload = Pick<MappedUserIdentity, "id">;
+export type AuthRefreshTokenPayload = Pick<MappedUserIdentity, "id"> & { jti?: string };

@@ -1,35 +1,40 @@
 import type RefreshTokensService from "../refresh-tokens-service.js";
 import type { RefreshTokensServiceDependencies } from "../../types/refresh-tokens/default-refresh-tokens-service.js";
-import type { RefreshTokenParams } from "../../types/refresh-tokens/refresh-tokens-model.js";
+import type { DeleteRefreshTokenParams } from "../../types/refresh-tokens/refresh-tokens-model.js";
 import type { CreateRefreshTokenParams } from "../../types/refresh-tokens/refresh-tokens-service.js";
-import ApiError from "../../utils/error/api-error.js";
-import API_ERROR from "../../config/errors.js";
 
 /**
  * Default refresh tokens service
  *
  * @author HattoriHanzo-Ronin
  */
-export default class DefaultRefreshTokensService implements RefreshTokensService {
-    constructor(private readonly dependencies: RefreshTokensServiceDependencies) {}
+export default class DefaultRefreshTokensService<Transaction> implements RefreshTokensService<Transaction> {
+    constructor(private readonly dependencies: RefreshTokensServiceDependencies<Transaction>) {}
 
-    async getByToken({ token }: RefreshTokenParams) {
-        const result = await this.dependencies.refreshTokensModel.getByToken({ token });
-        ApiError.handle([
-            { condition: !result, message: "Token no válido", status: 401, apiError: API_ERROR.invalidToken }
-        ]);
-    }
-
-    async create({ userId, token }: CreateRefreshTokenParams) {
+    /**
+     * Creates a refresh token
+     *
+     * @param params.userId User identifier
+     * @param params.token Refresh token
+     * @param [params.clientTx] Transaction client
+     */
+    async create({ userId, token, clientTx }: CreateRefreshTokenParams<Transaction>) {
         try {
-            await this.dependencies.refreshTokensModel.insert({ refreshToken: { user_id: userId, token } });
+            await this.dependencies.refreshTokensModel.insert({ clientTx, refreshToken: { user_id: userId, token } });
         } catch (err) {
             this.dependencies.entityError(err);
             throw err;
         }
     }
 
-    async delete({ token }: RefreshTokenParams) {
-        return this.dependencies.refreshTokensModel.delete({ token });
+    /**
+     * Deletes a refresh token
+     *
+     * @param params.token Refresh token
+     * @param [params.clientTx] Transaction client
+     * @returns Deleted token owner or null
+     */
+    async delete(params: DeleteRefreshTokenParams<Transaction>) {
+        return this.dependencies.refreshTokensModel.delete(params);
     }
 }
