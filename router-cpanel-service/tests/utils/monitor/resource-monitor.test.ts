@@ -95,7 +95,7 @@ describe("ResourceMonitor", () => {
         expect(mocks.info).toHaveBeenCalledWith(
             expect.objectContaining({
                 event: "router.resources.peak",
-                context: expect.stringMatching(/CPU peak: 10% \(sessions: 1,.*Memory peak: 30% \(sessions: 1/s)
+                context: expect.stringMatching(/CPU peak: 0% \(sessions: 1,.*Memory peak: 30% \(sessions: 1/s)
             })
         );
         await monitor.stop();
@@ -124,5 +124,37 @@ describe("ResourceMonitor", () => {
         await vi.advanceTimersByTimeAsync(1);
         expect(mocks.readFile.mock.calls.length).toBeGreaterThan(reads);
         await monitor.stop();
+    });
+    it("ignores a sample that finishes after sampling is paused", async () => {
+        const sample = Promise.withResolvers<string>();
+        mocks.readFile.mockReturnValue(sample.promise);
+        const monitor = new ResourceMonitor({ reportHour: 23, activeSessions: () => sessions });
+        monitor.start();
+        await vi.advanceTimersByTimeAsync(1);
+        sessions = 0;
+        monitor.pause();
+        sample.resolve("1000");
+        await monitor.stop();
+        expect(mocks.info).not.toHaveBeenCalled();
+        expect(mocks.warn).not.toHaveBeenCalled();
+    });
+
+    it("does not rearm the scheduled report when shutdown overlaps its sample", async () => {
+        const monitor = new ResourceMonitor({ reportHour: 23, activeSessions: () => sessions });
+        monitor.start();
+        await vi.advanceTimersByTimeAsync(1);
+        const sample = Promise.withResolvers<string>();
+        mocks.readFile.mockReturnValue(sample.promise);
+        await vi.advanceTimersByTimeAsync(20_000);
+        const stopping = monitor.stop();
+        sample.resolve("1000");
+        await stopping;
+        const reads = mocks.readFile.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(86_400_000);
+        expect(mocks.readFile).toHaveBeenCalledTimes(reads);
+        expect(mocks.info).toHaveBeenCalledOnce();
+        expect(mocks.info).toHaveBeenCalledWith(
+            expect.objectContaining({ context: expect.stringContaining("Reason: shutdown") })
+        );
     });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import ApiError from "../../../src/utils/error/api-error.js";
-import { API_ERROR } from "../../../src/config/errors.js";
+import API_ERROR from "../../../src/config/errors.js";
 
 describe("ApiError", () => {
     it("preserves Error behavior and public serialization through read-only accessors", () => {

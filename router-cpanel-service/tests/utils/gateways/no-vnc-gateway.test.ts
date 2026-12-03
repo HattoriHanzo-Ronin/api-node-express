@@ -85,4 +85,102 @@ describe("NoVncGateway", () => {
             await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
         }
     });
+    it("cancels a pending backend connection when the viewer closes", async () => {
+        const backend = Promise.withResolvers<Socket>();
+        const routerSessionService = { openVncSocket: vi.fn().mockReturnValue(backend.promise) };
+        const gateway = new NoVncGateway({
+            routerSessionService: routerSessionService as unknown as RouterSessionService<Socket>
+        });
+        const server = createServer();
+        gateway.attach({ server });
+        await new Promise<void>((resolve) => server.listen(0, resolve));
+        try {
+            const { port } = server.address() as AddressInfo;
+            const viewer = new WebSocket(`ws://127.0.0.1:${port}/vnc/session/socket?token=token`);
+            await once(viewer, "open");
+            const signal = routerSessionService.openVncSocket.mock.calls[0][0].signal;
+            const closed = once(viewer, "close");
+            viewer.close();
+            await closed;
+            await vi.waitFor(() => expect(signal.aborted).toBe(true));
+            const socket = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+            backend.resolve(socket as unknown as Socket);
+            await vi.waitFor(() => expect(socket.destroy).toHaveBeenCalledOnce());
+        } finally {
+            gateway.close();
+            await new Promise<void>((resolve, reject) =>
+                server.close((error) => {
+                    if (error) {
+                        reject(error);
+                        return;
+                    }
+                    resolve();
+                })
+            );
+        }
+    });
+
+    it("accepts a valid upgrade path without trusting the Host header", async () => {
+        const routerSessionService = { openVncSocket: vi.fn().mockRejectedValue(new ApiError({ message: "invalid" })) };
+        const gateway = new NoVncGateway({
+            routerSessionService: routerSessionService as unknown as RouterSessionService<Socket>
+        });
+        const server = createServer();
+        gateway.attach({ server });
+        await new Promise<void>((resolve) => server.listen(0, resolve));
+        try {
+            const { port } = server.address() as AddressInfo;
+            const viewer = new WebSocket(`ws://127.0.0.1:${port}/vnc/session/socket?token=token`, {
+                headers: { Host: "[invalid" }
+            });
+            const [code] = await once(viewer, "close");
+            expect(code).toBe(1008);
+            expect(routerSessionService.openVncSocket).toHaveBeenCalledOnce();
+        } finally {
+            gateway.close();
+            await new Promise<void>((resolve, reject) =>
+                server.close((error) => {
+                    if (error) {
+                        reject(error);
+                        return;
+                    }
+                    resolve();
+                })
+            );
+        }
+    });
+    it("does not log the socket abort caused by closing the viewer", async () => {
+        const backend = Object.assign(new EventEmitter(), { destroy: vi.fn(), write: vi.fn() });
+        const routerSessionService = { openVncSocket: vi.fn().mockResolvedValue(backend) };
+        const gateway = new NoVncGateway({
+            routerSessionService: routerSessionService as unknown as RouterSessionService<Socket>
+        });
+        const server = createServer();
+        gateway.attach({ server });
+        await new Promise<void>((resolve) => server.listen(0, resolve));
+        vi.clearAllMocks();
+        try {
+            const { port } = server.address() as AddressInfo;
+            const viewer = new WebSocket(`ws://127.0.0.1:${port}/vnc/session/socket?token=token`);
+            await once(viewer, "open");
+            const closed = once(viewer, "close");
+            viewer.close();
+            await closed;
+            await vi.waitFor(() => expect(backend.destroy).toHaveBeenCalledOnce());
+            backend.emit("error", Object.assign(new Error("Connection cancelled"), { name: "AbortError" }));
+            expect(logger.error).not.toHaveBeenCalled();
+            expect(logger.warn).not.toHaveBeenCalled();
+        } finally {
+            gateway.close();
+            await new Promise<void>((resolve, reject) =>
+                server.close((error) => {
+                    if (error) {
+                        reject(error);
+                        return;
+                    }
+                    resolve();
+                })
+            );
+        }
+    });
 });

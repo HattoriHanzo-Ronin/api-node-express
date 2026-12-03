@@ -14,7 +14,7 @@ const mocks = vi.hoisted<RouterSessionTestMocks>(() => ({
     launch: vi.fn(),
     createConnection: vi.fn(),
     spawn: vi.fn(),
-    browser: { pages: vi.fn(), newPage: vi.fn(), close: vi.fn() },
+    browser: { pages: vi.fn(), newPage: vi.fn(), close: vi.fn(), once: vi.fn(), process: vi.fn() },
     page: {
         on: vi.fn(),
         setViewport: vi.fn(),
@@ -68,7 +68,9 @@ describe("RouterSessionService", () => {
         const browser: RouterSessionTestBrowser = {
             pages: vi.fn().mockResolvedValue([page]),
             newPage: vi.fn().mockResolvedValue(page),
-            close: vi.fn().mockResolvedValue(undefined)
+            close: vi.fn().mockResolvedValue(undefined),
+            once: vi.fn(),
+            process: vi.fn().mockReturnValue(null)
         };
         mocks.browser = browser;
         mocks.page = page;
@@ -128,7 +130,7 @@ describe("RouterSessionService", () => {
     });
 
     it("should autofill the router password through a browser frame", async () => {
-        const frame = { evaluate: vi.fn().mockResolvedValue(true) };
+        const frame = { evaluate: vi.fn().mockResolvedValue(true), url: () => "http://router.local" };
         mocks.page.frames.mockReturnValue([frame]);
         const service = createService({ tokenProvider });
         const session = await service.create({
@@ -148,7 +150,7 @@ describe("RouterSessionService", () => {
     });
 
     it("should not autofill a page outside the router host", async () => {
-        const frame = { evaluate: vi.fn().mockResolvedValue(true) };
+        const frame = { evaluate: vi.fn().mockResolvedValue(true), url: () => "http://router.local" };
         mocks.page.url.mockReturnValue("https://external.example");
         mocks.page.frames.mockReturnValue([frame]);
         const service = createService({ tokenProvider });
@@ -162,6 +164,199 @@ describe("RouterSessionService", () => {
         await new Promise((resolve) => setImmediate(resolve));
         expect(frame.evaluate).not.toHaveBeenCalled();
         await service.close({ sessionId: session.id });
+    });
+
+    it("never sends the password to a foreign iframe", async () => {
+        const routerFrame = { evaluate: vi.fn().mockResolvedValue(true), url: () => "http://router.local/login" };
+        const foreignFrame = { evaluate: vi.fn(), url: () => "https://external.example/frame" };
+        mocks.page.frames.mockReturnValue([routerFrame, foreignFrame]);
+        const service = createService({ tokenProvider });
+        const session = await service.create({
+            ownerId: "user-id",
+            routerName: "Router",
+            routerIp: "router.local",
+            routerPassword: "secret"
+        });
+        await vi.waitFor(() => expect(routerFrame.evaluate).toHaveBeenCalled());
+        expect(foreignFrame.evaluate).not.toHaveBeenCalled();
+        await service.close({ sessionId: session.id });
+    });
+
+    it("waits for the password field without consuming failed evaluation attempts", async () => {
+        const frame = { evaluate: vi.fn().mockResolvedValue(false), url: () => "http://router.local" };
+        mocks.page.frames.mockReturnValue([frame]);
+        const service = createService({ tokenProvider });
+        const session = await service.create({
+            ownerId: "user-id",
+            routerName: "Router",
+            routerIp: "router.local",
+            routerPassword: "secret"
+        });
+        await vi.waitFor(() => expect(frame.evaluate.mock.calls.length).toBeGreaterThan(4), { timeout: 3000 });
+        expect(logger.error).not.toHaveBeenCalled();
+        frame.evaluate.mockResolvedValue(true);
+        await vi.waitFor(() =>
+            expect(frame.evaluate).toHaveBeenLastCalledWith(
+                expect.any(Function),
+                expect.objectContaining({ password: "secret" })
+            )
+        );
+        await service.close({ sessionId: session.id });
+        const calls = frame.evaluate.mock.calls.length;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(frame.evaluate).toHaveBeenCalledTimes(calls);
+    });
+
+    it("stops and logs autofill after four consecutive frame evaluation failures", async () => {
+        const cause = new Error("Execution context destroyed");
+        const frame = { evaluate: vi.fn().mockRejectedValue(cause), url: () => "http://router.local" };
+        mocks.page.frames.mockReturnValue([frame]);
+        const service = createService({ tokenProvider });
+        const session = await service.create({
+            ownerId: "user-id",
+            routerName: "Router",
+            routerIp: "router.local",
+            routerPassword: "secret"
+        });
+        await vi.waitFor(() => expect(frame.evaluate).toHaveBeenCalledTimes(4), { timeout: 2000 });
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                event: "router.session.autofill_failed",
+                error: expect.objectContaining({ cause: [cause] }),
+                redact: ["secret"]
+            })
+        );
+        await service.close({ sessionId: session.id });
+    });
+
+    it("waits for a pending creation during shutdown and prevents later creations", async () => {
+        const directory = Promise.withResolvers<string>();
+        mocks.mkdtemp.mockReturnValue(directory.promise);
+        const service = createService({ tokenProvider });
+        const creating = service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" });
+        const failed = expect(creating).rejects.toMatchObject({ code: "ROUTER_SESSION_FAILED" });
+        await vi.waitFor(() => expect(mocks.mkdtemp).toHaveBeenCalledOnce());
+        let closed = false;
+        const closing = service.closeAll().then(() => {
+            closed = true;
+        });
+        await Promise.resolve();
+        expect(closed).toBe(false);
+        directory.resolve("/tmp/pending-session");
+        await failed;
+        await closing;
+        expect(service.activeSessionCount).toBe(0);
+        expect(mocks.launch).not.toHaveBeenCalled();
+        expect(mocks.rm).toHaveBeenCalledWith("/tmp/pending-session", { recursive: true, force: true });
+        await expect(
+            service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" })
+        ).rejects.toMatchObject({ status: 503 });
+    });
+
+    it("reuses display and port only after the previous session has closed", async () => {
+        const service = createService({ tokenProvider });
+        const first = await service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" });
+        await service.close({ sessionId: first.id });
+        const second = await service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" });
+        const displays = mocks.spawn.mock.calls.filter(([command]) => command === "Xvfb").map(([, args]) => args[0]);
+        expect(displays).toEqual([":100", ":100"]);
+        await service.close({ sessionId: second.id });
+    });
+
+    it("preserves a failed cleanup for retry and still stops the other processes", async () => {
+        const service = createService({ tokenProvider });
+        const session = await service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" });
+        mocks.browser.close.mockRejectedValueOnce(new Error("Browser unavailable"));
+        await expect(service.close({ sessionId: session.id })).rejects.toMatchObject({ code: "ROUTER_SESSION_FAILED" });
+        expect(service.activeSessionCount).toBe(1);
+        for (const result of mocks.spawn.mock.results) {
+            expect(result.value.kill).toHaveBeenCalledOnce();
+        }
+        expect(mocks.rm).not.toHaveBeenCalled();
+        await service.close({ sessionId: session.id });
+        expect(service.activeSessionCount).toBe(0);
+    });
+
+    it("forces browser termination when graceful cleanup fails", async () => {
+        const browserProcess = createChildProcess();
+        mocks.browser.process.mockReturnValue(browserProcess);
+        mocks.browser.close.mockRejectedValue(new Error("Protocol closed"));
+        const service = createService({ tokenProvider });
+        const session = await service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" });
+        await service.close({ sessionId: session.id });
+        expect(browserProcess.kill).toHaveBeenCalledWith("SIGKILL");
+        expect(service.activeSessionCount).toBe(0);
+        expect(logger.warn).toHaveBeenCalledOnce();
+    });
+
+    it("captures process diagnostics and closes a session after a process exits", async () => {
+        const service = createService({ tokenProvider });
+        await service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" });
+        const process = mocks.spawn.mock.results[1].value;
+        process.stderr.emit("data", "VNC diagnostic");
+        process.exitCode = 1;
+        process.emit("exit", 1, null);
+        await vi.waitFor(() => expect(service.activeSessionCount).toBe(0));
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                event: "router.session.process_failed",
+                error: expect.objectContaining({ message: expect.stringContaining("VNC diagnostic") })
+            })
+        );
+    });
+
+    it("reports loading for requests triggered by back navigation", async () => {
+        const events = new EventEmitter();
+        mocks.page.on.mockImplementation((event, listener) => events.on(event, listener));
+        const service = createService({ tokenProvider });
+        const session = await service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" });
+        const listener = vi.fn();
+        service.subscribe({ sessionId: session.id, token: getViewerToken(session.url), listener });
+        mocks.page.url.mockReturnValue("http://router.local/child");
+        mocks.page.goBack.mockImplementation(async () => {
+            events.emit("request", { resourceType: () => "document" });
+        });
+        await service.navigate({ sessionId: session.id, ownerId: "user-id", action: "back" });
+        expect(listener.mock.calls).toEqual([[{ loading: false }], [{ loading: true }]]);
+        await service.close({ sessionId: session.id });
+    });
+
+    it("retains startup diagnostics when the display process exits before readiness", async () => {
+        mocks.spawn.mockImplementationOnce(() => {
+            const process = createChildProcess();
+            queueMicrotask(() => {
+                process.stderr.emit("data", "Display already in use");
+                process.exitCode = 1;
+                process.emit("exit", 1, null);
+            });
+            return process;
+        });
+        const service = createService({ tokenProvider });
+        await expect(
+            service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" })
+        ).rejects.toMatchObject({
+            code: "ROUTER_SESSION_FAILED",
+            cause: expect.objectContaining({ message: expect.stringContaining("Display already in use") })
+        });
+        expect(service.activeSessionCount).toBe(0);
+        expect(logger.error).toHaveBeenCalledOnce();
+        expect(mocks.launch).not.toHaveBeenCalled();
+        expect(mocks.rm).toHaveBeenCalledOnce();
+    });
+
+    it("does not wait indefinitely for graceful browser shutdown", async () => {
+        vi.useFakeTimers();
+        const browserProcess = createChildProcess();
+        mocks.browser.process.mockReturnValue(browserProcess);
+        mocks.browser.close.mockReturnValue(new Promise(() => {}));
+        const service = createService({ tokenProvider });
+        const session = await service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" });
+        const closing = service.close({ sessionId: session.id });
+        await vi.advanceTimersByTimeAsync(5000);
+        await closing;
+        expect(browserProcess.kill).toHaveBeenCalledWith("SIGKILL");
+        expect(service.activeSessionCount).toBe(0);
+        expect(logger.warn).toHaveBeenCalledOnce();
     });
 
     it("should navigate an active browser session", async () => {
@@ -336,6 +531,17 @@ describe("RouterSessionService", () => {
         expect(mocks.browser.close).toHaveBeenCalledTimes(1);
     });
 
+    it("closes connected VNC sockets when their session closes", async () => {
+        const service = createService({ tokenProvider });
+        const session = await service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" });
+        const socket = await service.openVncSocket({ sessionId: session.id, token: getViewerToken(session.url) });
+        const onError = vi.fn();
+        socket.on("error", onError);
+        await service.close({ sessionId: session.id });
+        expect(socket.destroy).toHaveBeenCalledOnce();
+        expect(onError).not.toHaveBeenCalled();
+    });
+
     it("should limit VNC connections for a browser session", async () => {
         const service = createService({ tokenProvider });
         const session = await service.create({
@@ -386,7 +592,17 @@ function getViewerToken(url: string): string {
 }
 
 function createChildProcess(): RouterSessionTestChildProcess {
-    const childProcess: RouterSessionTestChildProcess = Object.assign(new EventEmitter(), { kill: vi.fn() });
+    const childProcess: RouterSessionTestChildProcess = Object.assign(new EventEmitter(), {
+        kill: vi.fn(),
+        exitCode: null,
+        signalCode: null,
+        stderr: Object.assign(new EventEmitter(), { setEncoding: vi.fn() })
+    });
+    childProcess.kill.mockImplementation(() => {
+        childProcess.signalCode = "SIGKILL";
+        queueMicrotask(() => childProcess.emit("close"));
+        return true;
+    });
     queueMicrotask(() => childProcess.emit("spawn"));
     return childProcess;
 }

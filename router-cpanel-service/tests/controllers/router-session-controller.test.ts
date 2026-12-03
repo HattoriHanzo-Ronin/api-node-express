@@ -1,12 +1,29 @@
 import { createServer } from "node:http";
 import express from "express";
-import type { RequestHandler } from "express";
+import type { RequestHandler, Request, Response, NextFunction } from "express";
 import { describe, expect, it, vi } from "vitest";
+import ApiError from "../../src/utils/error/api-error.js";
 import RouterSessionController from "../../src/controllers/router-session-controller.js";
 import type RouterSessionService from "../../src/services/router-session-service.js";
 import type { RouterSessionResponse } from "../../src/types/router-session/router-session-service.js";
 
 describe("RouterSessionController", () => {
+    it("rejects an invalid status subscription before sending event-stream headers", async () => {
+        const routerSessionService = createRouterSessionService();
+        routerSessionService.subscribe = () => {
+            throw new ApiError({ message: "Invalid session", status: 401 });
+        };
+        const controller = new RouterSessionController({ routerSessionService });
+        const response = await request({
+            handler: controller.streamStatus,
+            method: "GET",
+            path: "/missing?token=invalid",
+            body: {}
+        });
+        expect(response.status).toBe(401);
+        expect(response.body).toEqual({ message: "Invalid session" });
+    });
+
     it("should pass the requested desktop client type to the session service", async () => {
         const routerSessionService = createRouterSessionService({ id: "session-id" });
         const controller = new RouterSessionController({ routerSessionService });
@@ -118,18 +135,32 @@ async function request<Params, ResBody, ReqBody, ReqQuery>({
     body
 }: {
     handler: RequestHandler<Params, ResBody, ReqBody, ReqQuery>;
-    method: "POST" | "DELETE";
+    method: "POST" | "DELETE" | "GET";
     path: string;
     body: object;
 }): Promise<{ status: number; body: unknown }> {
     const app = express();
     app.use(express.json());
+    if (method === "GET") {
+        app.get<Params, ResBody, ReqBody, ReqQuery>("/:sessionId", handler);
+    }
+
     if (method === "POST") {
         app.post<Params, ResBody, ReqBody, ReqQuery>(path === "/" ? "/" : "/:sessionId", handler);
-    } else {
+    }
+
+    if (method === "DELETE") {
         app.delete<Params, ResBody, ReqBody, ReqQuery>("/:sessionId", handler);
     }
 
+    app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
+        if (res.headersSent) {
+            _next(error);
+            return;
+        }
+
+        res.status(error instanceof ApiError ? error.status : 500).json({ message: error.message });
+    });
     const server = createServer(app);
     await new Promise<void>((resolve) => server.listen(0, resolve));
     const address = server.address();
@@ -141,7 +172,7 @@ async function request<Params, ResBody, ReqBody, ReqQuery>({
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
         method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
+        body: method === "GET" ? undefined : JSON.stringify(body)
     });
     const responseBody = response.status === 204 ? undefined : await response.json();
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
