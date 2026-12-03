@@ -50,14 +50,32 @@ export default class RouterAutomationManager implements RouterAutomation {
         this.router = new RouterImplementation({ router });
     }
 
+    /**
+     * Returns router capabilities
+     *
+     * @returns Router capabilities
+     */
     getCapabilities() {
         return this.router.getCapabilities();
     }
 
+    /**
+     * Generates a router whitelist key
+     *
+     * @param params.keys Current router whitelist keys
+     * @returns Generated whitelist key
+     */
     generateKey({ keys }: GeneratedKeysParams) {
         return this.router.generateKey({ keys });
     }
 
+    /**
+     * Creates a whitelist entry in the router
+     *
+     * @param params.key Router whitelist key
+     * @param params.mac Device MAC address
+     * @param params.name Device name
+     */
     async create({ key, mac, name }: AddAllowParams) {
         if (!this.getCapabilities().addAllow) {
             return;
@@ -75,6 +93,12 @@ export default class RouterAutomationManager implements RouterAutomation {
         ]);
     }
 
+    /**
+     * Deletes a whitelist entry from the router
+     *
+     * @param params.key Router whitelist key
+     * @param params.mac Device MAC address
+     */
     async delete({ key, mac }: DeleteAllowParams) {
         if (!this.getCapabilities().deleteAllow) {
             return;

@@ -22,12 +22,27 @@ export default class DefaultFtpOperationsModel {
     private static readonly CLIENT = PostgresClient.getClient();
     private static readonly UPDATE_STATUS_QUERY = "update ftp_operations set status = $2 where id = $1 returning id";
 
+    /**
+     * Returns an operation by its identifier
+     *
+     * @param params.id Operation identifier
+     * @returns Operation or null
+     */
     static async getById({ id }: FtpOperationId): Promise<FtpOperation | null> {
         return DefaultFtpOperationsModel.CLIENT.oneOrNone<FtpOperation>("select * from ftp_operations where id = $1", [
             id
         ]);
     }
 
+    /**
+     * Returns operations matching the filters
+     *
+     * @param [params.statuses] Operation statuses
+     * @param [params.parentId] Parent operation identifier
+     * @param [params.userId] User identifier
+     * @param [params.orderBy] Order column
+     * @returns Matching operations
+     */
     static async getAll({
         statuses,
         parentId,
@@ -45,6 +60,13 @@ export default class DefaultFtpOperationsModel {
         );
     }
 
+    /**
+     * Inserts an operation
+     *
+     * @param params.clientTx Transaction
+     * @param params.operation Operation data
+     * @returns Inserted operation identifier
+     */
     static async insert({ clientTx, operation }: FtpOperationInsert<ITask<unknown>>): Promise<FtpOperationId> {
         const { parent_id, user_id, type, queued } = operation;
         if (queued) {
@@ -62,6 +84,14 @@ export default class DefaultFtpOperationsModel {
         );
     }
 
+    /**
+     * Updates an operation status within a transaction
+     *
+     * @param params.clientTx Transaction
+     * @param params.id Operation identifier
+     * @param params.status Operation status
+     * @returns Updated operation identifier
+     */
     static async updateStatusInTransaction({
         clientTx,
         id,
@@ -82,6 +112,13 @@ export default class DefaultFtpOperationsModel {
         return clientTx.one<FtpOperationId>(DefaultFtpOperationsModel.UPDATE_STATUS_QUERY, [id, status]);
     }
 
+    /**
+     * Updates an operation status
+     *
+     * @param params.id Operation identifier
+     * @param params.status Operation status
+     * @returns Updated operation identifier or null
+     */
     static async updateStatus({ id, status }: FtpOperationStatusUpdate): Promise<FtpOperationId | null> {
         return DefaultFtpOperationsModel.CLIENT.oneOrNone<FtpOperationId>(
             DefaultFtpOperationsModel.UPDATE_STATUS_QUERY,

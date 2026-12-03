@@ -29,10 +29,24 @@ import { FTP_OPERATION_STATUS, FTP_OPERATION_TYPE } from "../../config/constants
 export default class DefaultFtpOperationsFacade<Transaction> implements FtpOperationsFacade<Transaction> {
     constructor(private readonly dependencies: FtpOperationsFacadeDependencies<Transaction>) {}
 
+    /**
+     * Persists an operation in the queue
+     *
+     * @param params.userId User identifier
+     * @param params.type Operation type
+     * @param params.persist Persistence callback
+     * @returns Persisted operation data
+     */
     async persistQueued<Result>(params: FtpQueuePersistenceParams<Result>) {
         return this.dependencies.ftpOperationsService.persistQueued(params);
     }
 
+    /**
+     * Returns an operation with its items
+     *
+     * @param params.id Operation identifier
+     * @returns Operation with its items or null
+     */
     async getById({ id }: FtpOperationId) {
         const operation = await this.dependencies.ftpOperationsService.getById({ id });
         if (!operation) {
@@ -43,6 +57,15 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
         return this.dependencies.ftpOperationsMapper.toDomain({ operation, items });
     }
 
+    /**
+     * Returns operations and their items matching the filters
+     *
+     * @param [params.statuses] Operation statuses
+     * @param [params.parentId] Parent operation identifier
+     * @param [params.userId] User identifier
+     * @param [params.orderBy] Order column
+     * @returns Matching operations with their items
+     */
     async getAll({ statuses, parentId, userId, orderBy }: FtpOperationsFilter) {
         const operations = await this.dependencies.ftpOperationsService.getAll({ statuses, parentId, userId, orderBy });
         return Promise.all(
@@ -55,6 +78,14 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
         );
     }
 
+    /**
+     * Creates an operation
+     *
+     * @param params.clientTx Transaction
+     * @param params.operation Operation data
+     * @param [params.items] Operation items
+     * @returns Created operation and its items
+     */
     async create({
         clientTx,
         operation: { parent_id, user_id, type, queued },
@@ -83,6 +114,15 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
         };
     }
 
+    /**
+     * Moves the cross-volume items into one child MOVE
+     *
+     * @param params.clientTx Transaction
+     * @param params.sourceId Original MOVE identifier
+     * @param params.userId User identifier
+     * @param params.itemIds Item identifiers
+     * @returns Created MOVE and COPY operations
+     */
     async splitMove({ clientTx, sourceId, userId, itemIds }: FtpMoveSplit<Transaction>) {
         const move = await this.create({
             clientTx,
@@ -108,6 +148,15 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
         return { move, copy };
     }
 
+    /**
+     * Completes COPY and prepares its DELETE operation
+     *
+     * @param params.clientTx Transaction
+     * @param params.parentId MOVE identifier
+     * @param params.copyId COPY identifier
+     * @param params.userId User identifier
+     * @returns Created DELETE operation
+     */
     async startMoveDelete({ clientTx, parentId, copyId, userId }: FtpMoveDeleteTransition<Transaction>) {
         await this.dependencies.ftpOperationsService.updateStatusInTransaction({
             clientTx,
@@ -121,18 +170,49 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
         });
     }
 
+    /**
+     * Updates an operation status within an existing transaction
+     *
+     * @param params.clientTx Transaction
+     * @param params.id Operation identifier
+     * @param params.status Operation status
+     * @returns Updated operation identifier
+     */
     async updateStatusInTransaction(params: FtpOperationStatusUpdateTransaction<Transaction>) {
         return this.dependencies.ftpOperationsService.updateStatusInTransaction(params);
     }
 
+    /**
+     * Updates an operation status
+     *
+     * @param params.id Operation identifier
+     * @param params.status Operation status
+     * @returns Updated operation identifier or null
+     */
     async updateStatus({ id, status }: FtpOperationStatusUpdate) {
         return this.dependencies.ftpOperationsService.updateStatus({ id, status });
     }
 
+    /**
+     * Updates an item status
+     *
+     * @param params.id Item identifier
+     * @param params.status Item status
+     * @returns Updated item or null
+     */
     async updateItemStatus({ id, status }: FtpOperationItemStatusUpdate) {
         return this.dependencies.ftpOperationItemsService.updateStatus({ id, status });
     }
 
+    /**
+     * Updates an item destination and optionally its status
+     *
+     * @param params.id Item identifier
+     * @param params.destination_path Destination path
+     * @param [params.status] Item status to save with the destination
+     * @param [params.clientTx] Transaction for the update
+     * @returns Updated item identifier or null
+     */
     async updateItemDestination(params: FtpOperationItemDestinationUpdate<Transaction>) {
         return this.dependencies.ftpOperationItemsService.updateDestination(params);
     }

@@ -125,7 +125,40 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         this.dependencies = dependencies;
     }
 
+    /**
+     * Executes an FTP operation
+     *
+     * @param {ExecuteRequiredFtpOperationParams<SftpClient, Result>["authUser"]} params.authUser Authenticated user
+     * @param [params.operationId] Identifier of the operation holding a reservation
+     * @param params.pool Operation connection type
+     * @param [params.paths] Exclusively locked paths
+     * @param [params.sharedPaths] Shared locked paths
+     * @param [params.treePaths] Exclusively locked paths and their descendants
+     * @param [params.skipLocked] Disabled for this operation
+     * @param [params.readOnly] Whether paths use shared locks
+     * @param [params.transfer] Whether the operation reserves a transfer position
+     * @param [params.onConnectionFailure] Callback when the connection closes
+     * @param params.callback Operation
+     * @returns Operation result
+     */
     async execute<Result>(params: ExecuteRequiredFtpOperationParams<SftpClient, Result>): Promise<Result>;
+
+    /**
+     * Executes an FTP operation
+     *
+     * @param {ExecuteFtpOperationParams<SftpClient, Result>["authUser"]} params.authUser Authenticated user
+     * @param [params.operationId] Identifier of the operation holding a reservation
+     * @param params.pool Operation connection type
+     * @param [params.paths] Exclusively locked paths
+     * @param [params.sharedPaths] Shared locked paths
+     * @param [params.treePaths] Exclusively locked paths and their descendants
+     * @param [params.skipLocked] Whether to omit the operation when a path is locked
+     * @param [params.readOnly] Whether paths use shared locks
+     * @param [params.transfer] Whether the operation reserves a transfer position
+     * @param [params.onConnectionFailure] Callback when the connection closes
+     * @param params.callback Operation
+     * @returns Operation result, or undefined when the operation is omitted
+     */
     async execute<Result>(params: ExecuteFtpOperationParams<SftpClient, Result>): Promise<Result | undefined>;
     async execute<Result>({
         authUser,
@@ -284,16 +317,39 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         }
     }
 
+    /**
+     * Returns whether a user session is active
+     *
+     * @param params.ownerId User identifier
+     * @returns Whether the session is active
+     */
     isActive({ ownerId }: { ownerId: string }) {
         const session = this.sessions.get(ownerId);
         return Boolean(session && this.isSessionActive(session));
     }
 
+    /**
+     * Registers authenticated user activity
+     *
+     * @param {FtpSessionUser} params.authUser Authenticated user
+     */
     async touch({ authUser }: { authUser: FtpSessionUser }) {
         const session = await this.getSession(authUser);
         this.touchSession(session);
     }
 
+    /**
+     * Locks paths for the lifetime of a transfer session
+     *
+     * @param {FtpLockTransferParams["authUser"]} params.authUser Authenticated user
+     * @param [params.operationId] Identifier of the operation holding a reservation
+     * @param params.paths Exclusively locked paths
+     * @param params.sharedPaths Shared locked paths
+     * @param params.treePaths Exclusively locked paths and their descendants
+     * @param [params.sharedTreePaths] Shared locked paths and their descendants
+     * @param [params.onConnectionFailure] Connection failure callback
+     * @returns Lock release function
+     */
     async lockTransfer({
         authUser,
         operationId,
@@ -358,6 +414,14 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         }
     }
 
+    /**
+     * Reserves paths for an operation and its steps
+     *
+     * @param params.operationId Operation identifier
+     * @param {FtpLockReservationParams["authUser"]} params.authUser Authenticated user
+     * @param params.paths Exclusively reserved paths
+     * @param params.treePaths Exclusively reserved paths and descendants
+     */
     async reserveTransfer({ authUser, operationId, paths, treePaths }: FtpLockReservationParams) {
         const session = await this.getSession(authUser);
         ApiError.handle([
@@ -385,6 +449,16 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         }
     }
 
+    /**
+     * Associates acquired locks with an operation
+     *
+     * @param {FtpHeldReservation["authUser"]} params.authUser Authenticated user
+     * @param params.operationId Operation identifier
+     * @param params.paths Locked paths
+     * @param [params.sharedPaths] Paths held with shared locks
+     * @param params.treePaths Locked paths and descendants
+     * @param params.release Lock release function
+     */
     holdTransfer({ authUser, operationId, paths, treePaths, release, sharedPaths = [] }: FtpHeldReservation) {
         const session = this.sessions.get(authUser.id);
         ApiError.handle([
@@ -408,6 +482,12 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         reservations.set(operationId, reservation);
     }
 
+    /**
+     * Releases an operation's reserved paths
+     *
+     * @param {FtpLockReservationId["authUser"]} params.authUser Authenticated user
+     * @param params.operationId Operation identifier
+     */
     releaseReservation({ authUser, operationId }: FtpLockReservationId) {
         const session = this.sessions.get(authUser.id);
         ApiError.handle([
@@ -426,6 +506,9 @@ export default class FtpPooledConnectionManager implements FtpConnectionManager<
         reservation.releases.forEach((release) => release());
     }
 
+    /**
+     * Closes every managed FTP connection
+     */
     async closeAll() {
         this.shutdownController.abort(
             new ApiError({ message: "El gestor SFTP se ha cerrado", apiError: ftpManagerClosed })

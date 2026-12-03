@@ -75,6 +75,12 @@ export default class DefaultSocketSessionsService implements SocketSessionsServi
         ]);
     }
 
+    /**
+     * Creates a socket session for an authenticated user
+     *
+     * @param {AuthUserParams["authUser"]} params.authUser Authenticated user
+     * @returns Socket session
+     */
     create({ authUser }: AuthUserParams) {
         const { id: ownerId, exp } = authUser;
         const ownerSessions = this.ownerSessions.get(ownerId) ?? new Set();
@@ -96,12 +102,26 @@ export default class DefaultSocketSessionsService implements SocketSessionsServi
         return this.toResponse({ session });
     }
 
+    /**
+     * Refreshes an owned socket session
+     *
+     * @param {SocketSessionOwnedParams["authUser"]} params.authUser Authenticated user
+     * @param params.id Session identifier
+     * @returns Socket session
+     */
     refresh({ authUser, id }: SocketSessionOwnedParams) {
         const session = this.getOwned({ authUser, id });
         this.touch({ session, exp: authUser.exp });
         return this.toResponse({ session });
     }
 
+    /**
+     * Associates a socket with its session
+     *
+     * @param {SocketSessionConnectParams<WebSocket>["authUser"]} params.authUser Authenticated user
+     * @param params.id Session identifier
+     * @param params.webSocket Socket connection
+     */
     async connect({ authUser, id, webSocket }: SocketSessionConnectParams<WebSocket>) {
         const session = this.getOwned({ authUser, id });
         ApiError.handle([
@@ -140,6 +160,13 @@ export default class DefaultSocketSessionsService implements SocketSessionsServi
         }
     }
 
+    /**
+     * Subscribes a socket to entity changes
+     *
+     * @param params.id Session identifier
+     * @param params.webSocket Socket connection
+     * @param params.entities Entity identifiers
+     */
     subscribe({ id, webSocket, entities }: SocketSessionSubscribeParams<WebSocket>) {
         const session = this.sessions.get(id);
         ApiError.handle([
@@ -154,6 +181,13 @@ export default class DefaultSocketSessionsService implements SocketSessionsServi
         session!.entities = new Set(entities);
     }
 
+    /**
+     * Sends an entity change notification
+     *
+     * @param params.entity Changed entity
+     * @param params.data Event data
+     * @param params.ownerId Owner identifier
+     */
     notify({ entity, data, ownerId }: SocketSessionNotification) {
         for (const session of this.sessions.values()) {
             if ((ownerId !== undefined && session.ownerId !== ownerId) || !session.entities.has(entity)) {
@@ -179,20 +213,40 @@ export default class DefaultSocketSessionsService implements SocketSessionsServi
         }
     }
 
+    /**
+     * Detaches a socket from its session
+     *
+     * @param params.id Session identifier
+     * @param params.webSocket Socket connection
+     */
     disconnect({ id, webSocket }: SocketSessionConnectionParams<WebSocket>) {
         const session = this.sessions.get(id);
         this.disconnectSession({ session, webSocket });
     }
 
+    /**
+     * Deletes an owned session
+     *
+     * @param {SocketSessionOwnedParams["authUser"]} params.authUser Authenticated user
+     * @param params.id Session identifier
+     */
     close({ authUser, id }: SocketSessionOwnedParams) {
         const session = this.getOwned({ authUser, id });
         this.delete({ session });
     }
 
+    /**
+     * Deletes a session after authentication fails
+     *
+     * @param params.id Session identifier
+     */
     invalidate({ id }: SocketSessionId) {
         this.delete({ session: this.sessions.get(id) });
     }
 
+    /**
+     * Closes every managed session
+     */
     closeAll() {
         for (const session of [...this.sessions.values()]) {
             this.delete({ session });

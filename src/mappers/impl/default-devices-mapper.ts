@@ -22,6 +22,12 @@ export default class DefaultDevicesMapper implements DevicesMapper {
         this.routerAutomation = routerAutomation;
     }
 
+    /**
+     * Separates devices and connections from persistence rows
+     *
+     * @param source Device persistence rows
+     * @returns Devices and connections
+     */
     createDeviceSource(source: AllowedDevice[]) {
         const connections: Connection[] = [];
         const deviceIds = new Set<string>();
@@ -41,6 +47,12 @@ export default class DefaultDevicesMapper implements DevicesMapper {
         return { devices, connections };
     }
 
+    /**
+     * Maps persistence routers to automation sources
+     *
+     * @param source Router persistence rows
+     * @returns Router automation sources
+     */
     routersToAutomation(source: RouterAllowedDevice[]) {
         const routers = new Map<string, RouterAutomationSource>();
         for (const row of source) {
@@ -56,6 +68,13 @@ export default class DefaultDevicesMapper implements DevicesMapper {
         return [...routers.values()];
     }
 
+    /**
+     * Maps a persisted device to the domain model
+     *
+     * @param params.source Persisted device
+     * @param params.connections Device connections
+     * @returns Device
+     */
     deviceToDomain({ source, connections }: DeviceMapperParams) {
         const device = Object.fromEntries(
             Object.entries(source).filter(([, value]) => value !== null)
@@ -68,6 +87,13 @@ export default class DefaultDevicesMapper implements DevicesMapper {
         return { ...device, capabilities: routerImpl.getCapabilities(), connections };
     }
 
+    /**
+     * Maps persisted devices to the domain model
+     *
+     * @param params.devices Persisted devices
+     * @param params.connectionsByDevice Connections by device identifier
+     * @returns Devices
+     */
     devicesToDomain({ devices, connectionsByDevice }: DevicesMapperParams) {
         return devices.map((device) => {
             return this.deviceToDomain({ source: device, connections: connectionsByDevice.get(device.id) ?? [] });

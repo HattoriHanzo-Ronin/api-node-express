@@ -22,6 +22,12 @@ import type {
 export default class DefaultFtpOperationItemsModel {
     private static readonly CLIENT = PostgresClient.getClient();
 
+    /**
+     * Returns the items of an operation
+     *
+     * @param params.operation_id Operation identifier
+     * @returns Operation items
+     */
     static async getByOperation({ operation_id }: FtpOperationItemsByOperation): Promise<FtpOperationItem[]> {
         return DefaultFtpOperationItemsModel.CLIENT.any<FtpOperationItem>(
             "select * from ftp_operation_items where operation_id = $1",
@@ -29,6 +35,13 @@ export default class DefaultFtpOperationItemsModel {
         );
     }
 
+    /**
+     * Inserts operation items
+     *
+     * @param params.clientTx Transaction
+     * @param params.items Item data
+     * @returns Inserted items
+     */
     static async insertMany({
         clientTx,
         items
@@ -39,6 +52,15 @@ export default class DefaultFtpOperationItemsModel {
         );
     }
 
+    /**
+     * Transfers operation items within a transaction
+     *
+     * @param params.clientTx Transaction
+     * @param params.sourceId Source operation identifier
+     * @param params.destinationId Destination operation identifier
+     * @param params.itemIds Item identifiers
+     * @returns Number of transferred items
+     */
     static async transfer({
         clientTx,
         sourceId,
@@ -52,6 +74,12 @@ export default class DefaultFtpOperationItemsModel {
         return result.rowCount;
     }
 
+    /**
+     * Resets operation items within a transaction
+     *
+     * @param params.clientTx Transaction
+     * @param params.operation_id Operation identifier
+     */
     static async reset({ clientTx, operation_id }: FtpOperationItemsReset<ITask<unknown>>): Promise<void> {
         await clientTx.none("update ftp_operation_items set status = $2 where operation_id = $1", [
             operation_id,
@@ -59,6 +87,13 @@ export default class DefaultFtpOperationItemsModel {
         ]);
     }
 
+    /**
+     * Updates an item status
+     *
+     * @param params.id Item identifier
+     * @param params.status Item status
+     * @returns Updated item or null
+     */
     static async updateStatus({ id, status }: FtpOperationItemStatusUpdate): Promise<FtpOperationItemId | null> {
         return DefaultFtpOperationItemsModel.CLIENT.oneOrNone<FtpOperationItemId>(
             "update ftp_operation_items set status = $2 where id = $1 returning id",
@@ -66,6 +101,15 @@ export default class DefaultFtpOperationItemsModel {
         );
     }
 
+    /**
+     * Updates an item destination and optionally its status
+     *
+     * @param params.id Item identifier
+     * @param params.destination_path Destination path
+     * @param [params.status] Item status to save with the destination
+     * @param [params.clientTx] Transaction for the update
+     * @returns Updated item identifier or null
+     */
     static async updateDestination({
         id,
         destination_path,
