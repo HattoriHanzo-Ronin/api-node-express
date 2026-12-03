@@ -73,6 +73,7 @@ export default interface RouterSessionService<Connection> {
      * @param params.sessionId Browser session identifier
      * @param params.token Viewer token
      * @param params.listener Status update listener
+     * @param [params.onClose] Callback invoked when the session closes
      * @returns Function that removes the subscription
      * @throws {ApiError} When the session or token is invalid
      */

@@ -23,6 +23,11 @@ export default class NoVncGateway implements VncGateway<Server> {
         this.webSocketServer = new WebSocketServer({ noServer: true });
     }
 
+    /**
+     * Attaches the VNC WebSocket upgrade handler to a HTTP server
+     *
+     * @param params.server HTTP server
+     */
     attach({ server }: AttachVncGatewayParams<Server>) {
         server.on("upgrade", (request, socket, head) => {
             let url;
@@ -45,6 +50,9 @@ export default class NoVncGateway implements VncGateway<Server> {
         });
     }
 
+    /**
+     * Closes every active WebSocket
+     */
     close() {
         this.webSocketServer.clients.forEach((client) => client.close());
         this.webSocketServer.close();
@@ -141,10 +149,6 @@ export default class NoVncGateway implements VncGateway<Server> {
             return Buffer.concat(data);
         }
 
-        if (data instanceof ArrayBuffer) {
-            return Buffer.from(data);
-        }
-
-        return Buffer.from(data);
+        return data instanceof ArrayBuffer ? Buffer.from(data) : data;
     }
 }
