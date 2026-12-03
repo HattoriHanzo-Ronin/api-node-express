@@ -192,6 +192,7 @@ describe("ThumbnailService queue", () => {
         complete(childProcesses[0]);
         complete(childProcesses[1]);
         await Promise.all([first, second]);
+        await vi.advanceTimersByTimeAsync(0);
         const completed = logger.info.mock.calls
             .map(([record]) => record)
             .filter(({ event }) => event === "thumbnail.batch.completed");
@@ -203,24 +204,38 @@ describe("ThumbnailService queue", () => {
         }
     });
 
-    it("includes batches that contributed before the next CPU sample", async () => {
+    it("attributes one sample to consecutive batches that finished before it", async () => {
         service.registerBatch({ id: "batch-1", userId: "user-1", files: [{ id: "first", size: 1 }] });
         service.registerBatch({ id: "batch-2", userId: "user-2", files: [{ id: "second", size: 1 }] });
+        const background = service.create({ id: "unbatched" });
+        await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledOnce());
+
         const first = service.create({ id: "first", batchId: "batch-1" });
-        const second = service.create({ id: "second", batchId: "batch-2" });
         await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledTimes(2));
         complete(childProcesses[1]);
-        await second;
-        resourceUsage.cpu = 500000;
-        await vi.advanceTimersByTimeAsync(1000);
-        complete(childProcesses[0]);
         await first;
-        expect(logger.info).toHaveBeenCalledWith(
-            expect.objectContaining({
-                event: "thumbnail.batch.completed",
-                context: expect.stringMatching(/Batch: batch-1\n.*Sampled container batches: batch-1, batch-2/s)
-            })
-        );
+
+        const second = service.create({ id: "second", batchId: "batch-2" });
+        await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledTimes(3));
+        complete(childProcesses[2]);
+        await second;
+        expect(logger.info).not.toHaveBeenCalledWith(expect.objectContaining({ event: "thumbnail.batch.completed" }));
+
+        resourceUsage.cpu = 500000;
+        resourceUsage.memory = 700;
+        await vi.advanceTimersByTimeAsync(1000);
+        const completed = logger.info.mock.calls
+            .map(([record]) => record)
+            .filter(({ event }) => event === "thumbnail.batch.completed");
+        expect(completed).toHaveLength(2);
+        for (const { context } of completed) {
+            expect(context).toContain("Sampled container batches: batch-1, batch-2");
+            expect(context).toContain("Container peak memory: 70%");
+            expect(context).toContain("Unbatched work observed: true");
+        }
+
+        complete(childProcesses[0]);
+        await background;
     });
 
     it("should queue requests until the generator admits them", async () => {
@@ -258,6 +273,7 @@ describe("ThumbnailService queue", () => {
         expect(logger.info).not.toHaveBeenCalledWith(expect.objectContaining({ event: "thumbnail.batch.completed" }));
         complete(childProcesses[1]);
         await second;
+        await vi.advanceTimersByTimeAsync(0);
         expect(logger.info).toHaveBeenCalledWith(
             expect.objectContaining({
                 event: "thumbnail.batch.completed",
@@ -320,6 +336,7 @@ describe("ThumbnailService queue", () => {
         await vi.advanceTimersByTimeAsync(1000);
         complete(childProcesses[0]);
         await pending;
+        await vi.advanceTimersByTimeAsync(0);
         expect(logger.info).toHaveBeenCalledWith(
             expect.objectContaining({
                 event: "thumbnail.batch.completed",

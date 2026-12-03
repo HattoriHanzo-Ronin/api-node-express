@@ -5,7 +5,8 @@ import createApp from "../../src/app.js";
 import ApiError from "../../src/utils/error/api-error.js";
 import ThumbnailController from "../../src/controllers/thumbnail-controller.js";
 
-vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => ({ error: vi.fn() }) } }));
+const logger = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
 
 describe("Thumbnail routes", () => {
     it("forwards rejected controller promises without a wrapper", async () => {
@@ -37,6 +38,39 @@ describe("Thumbnail routes", () => {
                     resolve();
                 });
             });
+        }
+    });
+
+    it("keeps unexpected request errors while excluding known JSON parser rejections", async () => {
+        logger.error.mockClear();
+        const error = Object.assign(new Error("Unexpected request failure"), { status: 400 });
+        const service = { create: vi.fn().mockRejectedValue(error), registerBatch: vi.fn() };
+        const app = createApp({ thumbnailController: new ThumbnailController({ thumbnailService: service }) });
+        const server = createServer(app);
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        try {
+            const { port } = server.address() as AddressInfo;
+            const baseUrl = `http://127.0.0.1:${port}/thumbnail`;
+            for (const [body, status] of [
+                ["{", 400],
+                [" ".repeat(110_000), 413]
+            ] as const) {
+                const response = await fetch(`${baseUrl}/batches`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body
+                });
+                expect(response.status).toBe(status);
+                await response.json();
+            }
+
+            expect(logger.error).not.toHaveBeenCalled();
+            const failure = await fetch(`${baseUrl}/media-id`, { method: "POST" });
+            expect(failure.status).toBe(400);
+            await failure.json();
+            expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ error }));
+        } finally {
+            await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
         }
     });
 
