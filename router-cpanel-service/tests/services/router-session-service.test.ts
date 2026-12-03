@@ -253,6 +253,38 @@ describe("RouterSessionService", () => {
         ).rejects.toMatchObject({ status: 503 });
     });
 
+    it("retries unfinished cleanup before enforcing the active user limit", async () => {
+        const params = { ownerId: "user-id", routerName: "Router", routerIp: "router.local" };
+        const service = createService({ tokenProvider });
+        mocks.launch.mockRejectedValueOnce(new Error("Chromium failed to start"));
+        mocks.rm.mockRejectedValueOnce(new Error("Profile could not be removed"));
+
+        await expect(service.create(params)).rejects.toMatchObject({ code: "ROUTER_SESSION_FAILED" });
+        const session = await service.create(params);
+        expect(mocks.rm).toHaveBeenCalledTimes(2);
+        await service.close({ sessionId: session.id });
+    });
+
+    it("disposes status subscriptions when the panel session closes", async () => {
+        const service = createService({ tokenProvider });
+        const { id: sessionId, url } = await service.create({
+            ownerId: "user-id",
+            routerName: "Router",
+            routerIp: "router.local"
+        });
+        const token = getViewerToken(url);
+        const onClose = vi.fn();
+        const removedOnClose = vi.fn();
+        service.subscribe({ sessionId, token, listener: vi.fn(), onClose });
+        const unsubscribe = service.subscribe({ sessionId, token, listener: vi.fn(), onClose: removedOnClose });
+        unsubscribe();
+
+        await service.close({ sessionId });
+
+        expect(onClose).toHaveBeenCalledOnce();
+        expect(removedOnClose).not.toHaveBeenCalled();
+    });
+
     it("reuses display and port only after the previous session has closed", async () => {
         const service = createService({ tokenProvider });
         const first = await service.create({ ownerId: "user-id", routerName: "Router", routerIp: "router.local" });

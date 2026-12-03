@@ -24,6 +24,40 @@ describe("RouterSessionController", () => {
         expect(response.body).toEqual({ message: "Invalid session" });
     });
 
+    it("ends the status response when the session closes", async () => {
+        const routerSessionService = createRouterSessionService();
+        const unsubscribe = vi.fn(() => true);
+        let closeStatus: (() => void) | undefined;
+        routerSessionService.subscribe = ({ listener, onClose }) => {
+            closeStatus = onClose;
+            listener({ loading: false });
+            return unsubscribe;
+        };
+        const controller = new RouterSessionController({ routerSessionService });
+        const app = express();
+        app.get("/:sessionId", controller.streamStatus);
+        const server = createServer(app);
+        await new Promise<void>((resolve) => server.listen(0, resolve));
+
+        try {
+            const address = server.address();
+            if (!address || typeof address === "string") {
+                throw new Error("Test server does not expose a TCP address");
+            }
+
+            const response = await fetch(`http://127.0.0.1:${address.port}/session-id?token=token`, {
+                signal: AbortSignal.timeout(2000)
+            });
+            expect(response.headers.get("content-type")).toContain("text/event-stream");
+            closeStatus?.();
+            await expect(response.text()).resolves.toBe('data: {"loading":false}\n\n');
+            expect(unsubscribe).toHaveBeenCalledOnce();
+        } finally {
+            server.closeAllConnections();
+            await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+        }
+    });
+
     it("should pass the requested desktop client type to the session service", async () => {
         const routerSessionService = createRouterSessionService({ id: "session-id" });
         const controller = new RouterSessionController({ routerSessionService });
