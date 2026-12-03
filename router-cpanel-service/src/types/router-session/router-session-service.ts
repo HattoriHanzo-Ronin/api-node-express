@@ -49,6 +49,7 @@ export type OpenRouterSessionVncSocketParams = {
 
 export type SubscribeRouterSessionStatusParams = Omit<OpenRouterSessionVncSocketParams, "signal"> & {
     listener: RouterSessionStatusListener;
+    onClose?: () => void;
 };
 
 export type MarkRouterSessionInteractionParams = Omit<OpenRouterSessionVncSocketParams, "signal">;

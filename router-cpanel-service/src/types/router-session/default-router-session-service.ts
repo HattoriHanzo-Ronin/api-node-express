@@ -89,6 +89,9 @@ export type CloseRouterSessionInternalParams = CloseRouterSessionParams & {
     reason: "requested" | "expired" | "replaced" | "shutdown" | "process_failed";
 };
 
+export type ReleaseRouterSessionParams = ScheduleRouterSessionCloseParams &
+    Pick<CloseRouterSessionInternalParams, "reason">;
+
 export type RouterSessionProcessParams = { process?: ChildProcess };
 
 export type ScheduleRouterSessionCloseParams = { session: RouterSession };

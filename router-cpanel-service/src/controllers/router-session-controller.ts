@@ -67,7 +67,14 @@ export default class RouterSessionController {
                 res.write(`data: ${JSON.stringify(data)}\n\n`);
             }
         };
-        const unsubscribe = this.routerSessionService.subscribe({ sessionId, token, listener });
+        const unsubscribe = this.routerSessionService.subscribe({
+            sessionId,
+            token,
+            listener,
+            onClose: () => {
+                res.end();
+            }
+        });
         res.set({
             "Cache-Control": "no-cache",
             Connection: "keep-alive",
@@ -77,7 +84,7 @@ export default class RouterSessionController {
             listener(current);
         }
 
-        req.once("close", unsubscribe);
+        res.once("close", unsubscribe);
     };
 
     markInteraction: MarkRouterSessionInteractionHandler = (req, res) => {
