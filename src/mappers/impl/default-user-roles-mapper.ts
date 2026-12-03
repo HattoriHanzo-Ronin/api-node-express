@@ -10,6 +10,12 @@ const { admin } = USER_ROLE;
  * @author HattoriHanzo-Ronin
  */
 export default class DefaultUserRolesMapper {
+    /**
+     * Maps persistence roles to ACL data by user
+     *
+     * @param source Persistence roles
+     * @returns User ACL data
+     */
     static rolesByUsersToDomain(source: UserRole[]): Map<string, UserAcl> {
         const aclByUser = new Map<string, UserAcl>();
         for (const { user_id: userId, role, scope } of source) {
@@ -29,6 +35,14 @@ export default class DefaultUserRolesMapper {
         return aclByUser;
     }
 
+    /**
+     * Maps roles to persistence rows
+     *
+     * @param params.userId User identifier
+     * @param params.roles User roles
+     * @param params.scope Administrative scope
+     * @returns Persistence role assignments
+     */
     static rolesToPersistence({ userId, roles, scope }: UserRolesMapperParams): UserRole[] | undefined {
         if (!roles) {
             return undefined;

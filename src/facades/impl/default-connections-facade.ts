@@ -15,15 +15,35 @@ import type {
 export default class DefaultConnectionsFacade<Transaction> implements ConnectionsFacade<Transaction> {
     constructor(private readonly dependencies: ConnectionsFacadeDependencies<Transaction>) {}
 
+    /**
+     * Returns connections by device identifier
+     *
+     * @param params.devicesId Device identifiers
+     * @returns Connections by device
+     */
     async getByDevices({ devicesId }: ConnectionsByDevicesParams) {
         const source = await this.dependencies.connectionsService.getByDevices({ devicesId });
         return this.dependencies.connectionsMapper.connectionsByDeviceToDomain(source);
     }
 
+    /**
+     * Maps connections by device identifier
+     *
+     * @param params.source Persistence connections
+     * @returns Connections by device
+     */
     connectionsByDeviceToDomain({ source }: ConnectionsSourceParams) {
         return this.dependencies.connectionsMapper.connectionsByDeviceToDomain(source);
     }
 
+    /**
+     * Creates device connections
+     *
+     * @param params.clientTx Transaction client
+     * @param params.deviceId Device identifier
+     * @param params.connections Device connections
+     * @returns Created connections
+     */
     async createMany({ clientTx, deviceId, connections }: CreateConnectionsParams<Transaction>) {
         const source = await this.dependencies.connectionsService.createMany({
             clientTx,
@@ -32,6 +52,15 @@ export default class DefaultConnectionsFacade<Transaction> implements Connection
         return this.dependencies.connectionsMapper.connectionsToDomain(source);
     }
 
+    /**
+     * Updates device connections
+     *
+     * @param params.clientTx Transaction client
+     * @param params.deviceId Device identifier
+     * @param params.connections Device connections
+     * @param params.oldConnections Current connections
+     * @returns Updated connections
+     */
     async update({ clientTx, deviceId, connections, oldConnections }: UpdateConnectionsParams<Transaction>) {
         const source = await this.dependencies.connectionsService.update({
             clientTx,

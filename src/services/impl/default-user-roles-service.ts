@@ -23,14 +23,35 @@ export default class DefaultUserRolesService<Transaction> implements UserRolesSe
         this.userRolesModel = userRolesModel;
     }
 
+    /**
+     * Returns roles assigned to users
+     *
+     * @param params.usersId User identifiers
+     * @returns User role assignments
+     */
     async getByUsers({ usersId }: UsersByIdParams) {
         return this.userRolesModel.getByUsers({ usersId });
     }
 
+    /**
+     * Creates user role assignments
+     *
+     * @param params.clientTx Transaction client
+     * @param params.userRoles User role assignments
+     * @returns Created user role assignments
+     */
     async createMany({ clientTx, userRoles }: CreateUserRolesParams<Transaction>) {
         return this.writeRoles({ clientTx, userRoles });
     }
 
+    /**
+     * Replaces roles assigned to a user
+     *
+     * @param params.clientTx Transaction client
+     * @param params.userId User identifier
+     * @param params.userRoles User role assignments
+     * @returns Updated user role assignments
+     */
     async replace({ clientTx, userId, userRoles }: ReplaceUserRolesParams<Transaction>) {
         return this.writeRoles({ clientTx, userId, userRoles });
     }

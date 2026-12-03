@@ -126,14 +126,37 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
 
     constructor(private readonly dependencies: FtpFacadeDependencies<Transaction>) {}
 
+    /**
+     * Returns FTP directory content
+     *
+     * @param params.dir Directory path
+     * @param {FtpFacadeDirectoryParams["authUser"]} params.authUser Authenticated user
+     * @returns Directory entries and hash
+     */
     async dir({ dir, authUser }: FtpFacadeDirectoryParams) {
         return this.listDirectory({ dir, authUser });
     }
 
+    /**
+     * Streams a temporary media resource
+     *
+     * @param params.id Media session identifier
+     * @param params.range Requested byte range
+     * @param params.method HTTP method
+     * @param params.stream Destination stream
+     */
     async streamMedia({ id, range, method, stream }: FtpMediaParams<ServerResponse>) {
         await this.dependencies.ftpService.streamMedia({ id, range, method, stream });
     }
 
+    /**
+     * Returns a cached thumbnail
+     *
+     * @param params.dir Directory path
+     * @param params.name File name
+     * @param {FtpThumbnailParams["authUser"]} params.authUser Authenticated user
+     * @returns Thumbnail or null
+     */
     async getThumbnail({ dir, name, authUser }: FtpThumbnailParams) {
         let bufferMap = this.dependencies.memoryCache.get(authUser.id, dir);
         if (!bufferMap) {
@@ -154,6 +177,14 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         return thumbnail ?? null;
     }
 
+    /**
+     * Creates a directory
+     *
+     * @param params.dir Parent directory
+     * @param params.name Directory name
+     * @param {FtpFacadeMakeDirParams["authUser"]} params.authUser Authenticated user
+     * @returns Updated directory
+     */
     async makeDir({ dir, name, authUser }: FtpFacadeMakeDirParams) {
         await this.runQueued({
             authUser,
@@ -171,6 +202,15 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         return this.refreshDirectory({ dir, authUser });
     }
 
+    /**
+     * Copies FTP entries
+     *
+     * @param params.dir Source directory
+     * @param params.entries Entries to copy
+     * @param params.destination Destination directory
+     * @param {FtpFacadeMoveParams["authUser"]} params.authUser Authenticated user
+     * @returns Updated destination directory
+     */
     async copy({ dir, entries, destination, authUser }: FtpFacadeMoveParams) {
         return this.runQueued({
             authUser,
@@ -270,6 +310,15 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         }
     }
 
+    /**
+     * Moves FTP entries
+     *
+     * @param params.dir Source directory
+     * @param params.entries Entries to move
+     * @param params.destination Destination directory
+     * @param {FtpFacadeMoveParams["authUser"]} params.authUser Authenticated user
+     * @returns Updated source and destination directories
+     */
     async move({ dir, entries, destination, authUser }: FtpFacadeMoveParams) {
         return this.runQueued({
             authUser,
@@ -333,6 +382,15 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         }
     }
 
+    /**
+     * Renames an FTP entry
+     *
+     * @param params.dir Directory path
+     * @param params.entry Entry to rename
+     * @param params.newName New entry name
+     * @param {FtpFacadeRenameParams["authUser"]} params.authUser Authenticated user
+     * @returns Updated directory
+     */
     async rename({ dir, entry, newName, authUser }: FtpFacadeRenameParams) {
         const renamedEntry = await this.runQueued({
             authUser,
@@ -359,6 +417,14 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         return this.refreshDirectory({ dir, authUser });
     }
 
+    /**
+     * Creates an upload session
+     *
+     * @param params.dir Directory path
+     * @param params.entries Upload entries
+     * @param {FtpFacadeCreateUploadParams["authUser"]} params.authUser Authenticated user
+     * @returns Upload session
+     */
     async createUpload({ dir, entries, authUser }: FtpFacadeCreateUploadParams) {
         const [first, ...rest] = new Set(entries.map(({ path: entryPath }) => entryPath.split("/")[0]));
         const toItem = (name: string) => ({ source_path: null, destination_path: path.posix.join(dir, name) });
@@ -464,6 +530,16 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         }
     }
 
+    /**
+     * Uploads a session entry
+     *
+     * @param params.id Session identifier
+     * @param params.entryPath Entry path
+     * @param params.offset Chunk offset
+     * @param params.file Uploaded file
+     * @param {FtpFacadeUploadParams<UploadedFile>["authUser"]} params.authUser Authenticated user
+     * @returns Next offset
+     */
     async uploadEntry({ id, entryPath, offset, file, authUser }: FtpFacadeUploadParams<UploadedFile>) {
         try {
             return await this.dependencies.ftpService.upload({ id, entryPath, offset, file, authUser });
@@ -476,6 +552,13 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         }
     }
 
+    /**
+     * Completes an upload session
+     *
+     * @param params.id Session identifier
+     * @param {FtpFacadeTransferParams["authUser"]} params.authUser Authenticated user
+     * @returns Updated directory
+     */
     async completeUpload({ id, authUser }: FtpFacadeTransferParams) {
         let completing = false;
         try {
@@ -527,6 +610,12 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         }
     }
 
+    /**
+     * Cancels a transfer session
+     *
+     * @param params.id Session identifier
+     * @param {FtpFacadeTransferParams["authUser"]} params.authUser Authenticated user
+     */
     async cancelTransfer({ id, authUser }: FtpFacadeTransferParams) {
         const operation = this.uploadOperations.get(id);
         if (operation?.ownerId === authUser.id) {
@@ -545,14 +634,39 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         await this.dependencies.ftpService.cancelTransfer({ id, authUser });
     }
 
+    /**
+     * Creates a download session
+     *
+     * @param params.dir Directory path
+     * @param params.entries Download entries
+     * @param {FtpFacadeEntriesParams["authUser"]} params.authUser Authenticated user
+     * @returns Download session
+     */
     async createDownload({ dir, entries, authUser }: FtpFacadeEntriesParams) {
         return this.dependencies.ftpService.createDownload({ dir, entries, authUser });
     }
 
+    /**
+     * Downloads a session entry
+     *
+     * @param params.id Session identifier
+     * @param params.entryPath Entry path
+     * @param params.offset Byte offset
+     * @param {FtpFacadeDownloadParams<FtpDownloadStream>["authUser"]} params.authUser Authenticated user
+     * @param params.stream Destination stream
+     */
     async downloadEntry({ id, entryPath, offset, authUser, stream }: FtpFacadeDownloadParams<FtpDownloadStream>) {
         await this.dependencies.ftpService.download({ id, entryPath, offset, authUser, stream });
     }
 
+    /**
+     * Deletes FTP entries
+     *
+     * @param params.dir Directory path
+     * @param params.entries Entries to delete
+     * @param {FtpFacadeEntriesParams["authUser"]} params.authUser Authenticated user
+     * @returns Updated directory
+     */
     async delete({ dir, entries, authUser }: FtpFacadeEntriesParams) {
         return this.runQueued({
             authUser,
