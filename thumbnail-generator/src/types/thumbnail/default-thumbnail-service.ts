@@ -8,6 +8,7 @@ export type ThumbnailJob = CreateThumbnailParams & {
 
 export type ThumbnailBatch = {
     startedAt: number;
+    finishedAt?: number;
     pending: number;
     userId: string;
     files: Map<string, NodeJS.Timeout>;
