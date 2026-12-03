@@ -11,7 +11,8 @@ const {
     deviceIpAlreadyInUse,
     connectionMacAlreadyExists,
     userUsernameAlreadyExists,
-    refreshTokenUserNotFound
+    refreshTokenUserNotFound,
+    invalidToken
 } = API_ERROR;
 
 /**
@@ -23,6 +24,7 @@ export default class PostgresErrors {
     private static readonly LOGGER = Logger.getLogger(PostgresErrors);
     private static readonly UNIQUE_VIOLATION = "23505";
     private static readonly FOREIGN_KEY_VIOLATION = "23503";
+    private static readonly CHECK_VIOLATION = "23514";
 
     /**
      * Translates whitelist PostgreSQL errors
@@ -156,8 +158,15 @@ export default class PostgresErrors {
             return;
         }
 
-        const { code } = error;
+        const { code, constraint } = error;
         ApiError.handle([
+            {
+                condition: code === PostgresErrors.CHECK_VIOLATION && constraint === "refresh_tokens_user_active",
+                message: "Token no válido",
+                status: 401,
+                apiError: invalidToken,
+                cause: error
+            },
             {
                 condition: code === PostgresErrors.FOREIGN_KEY_VIOLATION,
                 message: "El usuario no existe",

@@ -192,7 +192,8 @@ const authFacade = new DefaultAuthFacade({
     usersFacade,
     refreshTokensService,
     accessTokenProvider,
-    refreshTokenProvider
+    refreshTokenProvider,
+    tx
 });
 const authController = new AuthController({ authFacade });
 

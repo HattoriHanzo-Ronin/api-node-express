@@ -1,1 +1,1 @@
-export type CreateRefreshTokenParams = { userId: string; token: string };
+export type CreateRefreshTokenParams<Transaction> = { userId: string; token: string; clientTx?: Transaction };
