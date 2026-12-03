@@ -16,6 +16,7 @@ import type {
     UpdateDeviceFacadeParams
 } from "../../types/devices/devices-facade.js";
 import type { DeviceId, RouterIdParams } from "../../types/devices/devices-model.js";
+import type { RouterAutomationSource } from "../../types/devices/devices-mapper.js";
 import type { ConnectionData } from "../../types/connections/connections-model.js";
 import type { RouterAutomationPayload } from "../../types/utils/router-automation.js";
 import ApiError from "../../utils/error/api-error.js";
@@ -24,7 +25,8 @@ import API_ERROR from "../../config/errors.js";
 import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
-const { deviceOperationCompleted } = LOG_EVENT;
+const { deviceOperationCompleted, routerRollbackFailed: routerRollbackFailedEvent } = LOG_EVENT;
+const { devices: devicesEntity, whitelist } = SOCKET_ENTITY;
 
 const { routerCpanelNotRouter, routerAddFailed, routerDeleteFailed, routerRollbackFailed } = API_ERROR;
 
@@ -38,23 +40,40 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
 
     constructor(private readonly dependencies: DevicesFacadeDependencies<Transaction>) {}
 
+    /**
+     * Returns all devices
+     *
+     * @returns Devices and version
+     */
     async getAll() {
         const [versionResult, result] = await Promise.all([
-            this.dependencies.dataVersionsFacade.getById({ id: SOCKET_ENTITY.devices }),
+            this.dependencies.dataVersionsFacade.getById({ id: devicesEntity }),
             this.dependencies.devicesService.getAll()
         ]);
         const { version } = versionResult;
         return { version, data: await this.mapResult({ result }) };
     }
 
+    /**
+     * Returns a device by identifier
+     *
+     * @param params.id Device identifier
+     * @returns Device
+     */
     async getById({ id }: DeviceId) {
         const result = await this.dependencies.devicesService.getById({ id });
         return this.mapResult({ id, result });
     }
 
+    /**
+     * Returns devices allowed on a router
+     *
+     * @param params.routerId Router identifier
+     * @returns Devices and versions
+     */
     async getAllowedDevices({ routerId }: RouterIdParams) {
         const [version, result] = await Promise.all([
-            this.getVersions([SOCKET_ENTITY.devices, SOCKET_ENTITY.whitelist]),
+            this.getVersions(),
             this.dependencies.devicesService.getAllowedDevices({ routerId })
         ]);
         const { devices, connections } = this.dependencies.devicesMapper.createDeviceSource(result);
@@ -64,9 +83,15 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         return { version, data: this.dependencies.devicesMapper.devicesToDomain({ devices, connectionsByDevice }) };
     }
 
+    /**
+     * Returns devices not allowed on a router
+     *
+     * @param params.routerId Router identifier
+     * @returns Devices and versions
+     */
     async getNotAllowedDevices({ routerId }: RouterIdParams) {
         const [version, result] = await Promise.all([
-            this.getVersions([SOCKET_ENTITY.devices, SOCKET_ENTITY.whitelist]),
+            this.getVersions(),
             this.dependencies.devicesService.getNotAllowedDevices({ routerId })
         ]);
         const { devices, connections } = this.dependencies.devicesMapper.createDeviceSource(result);
@@ -76,6 +101,16 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         return { version, data: this.dependencies.devicesMapper.devicesToDomain({ devices, connectionsByDevice }) };
     }
 
+    /**
+     * Creates a router control panel session
+     *
+     * @param {CreateDeviceRouterCpanelParams["authUser"]} params.authUser Authenticated user
+     * @param params.routerId Router identifier
+     * @param params.language Viewer language
+     * @param params.clientType Viewer client type
+     * @param params.theme Viewer theme
+     * @returns Router control panel session
+     */
     async createRouterCpanel({ authUser, routerId, language, clientType, theme }: CreateDeviceRouterCpanelParams) {
         const router = await this.getById({ id: routerId });
         ApiError.handle([
@@ -99,16 +134,35 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         });
     }
 
+    /**
+     * Navigates a router control panel session
+     *
+     * @param {NavigateDeviceRouterCpanelParams["authUser"]} params.authUser Authenticated user
+     * @param params.sessionId Session identifier
+     * @param params.action Navigation action
+     */
     async navigateRouterCpanel({ authUser, sessionId, action }: NavigateDeviceRouterCpanelParams) {
         await this.dependencies.routerCpanel.navigate({ sessionId, ownerId: authUser.id, action });
     }
 
+    /**
+     * Closes a router control panel session
+     *
+     * @param {CloseDeviceRouterCpanelParams["authUser"]} params.authUser Authenticated user
+     * @param params.sessionId Session identifier
+     */
     async closeRouterCpanel({ authUser, sessionId }: CloseDeviceRouterCpanelParams) {
         await this.dependencies.routerCpanel.close({ sessionId, ownerId: authUser.id });
     }
 
+    /**
+     * Creates a device
+     *
+     * @param params.device Device data
+     * @returns Created device
+     */
     async create({ device }: CreateDeviceParams) {
-        const result = await this.dependencies.tx(async (clientTx) => {
+        const { result, versions } = await this.dependencies.tx(async (clientTx) => {
             const { connections, ...newDevice } = device;
             const result = await this.dependencies.devicesService.create({
                 clientTx,
@@ -119,11 +173,16 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
                 deviceId: result.id,
                 connections
             });
-            return this.dependencies.devicesMapper.deviceToDomain({ source: result, connections: deviceConnections });
+            const versions = await this.dependencies.dataVersionsFacade.getChanged({ clientTx });
+            return {
+                result: this.dependencies.devicesMapper.deviceToDomain({
+                    source: result,
+                    connections: deviceConnections
+                }),
+                versions
+            };
         });
-        await this.dependencies.socketSessionsFacade.notify({
-            entities: [SOCKET_ENTITY.devices, SOCKET_ENTITY.whitelist]
-        });
+        this.dependencies.socketSessionsFacade.notify({ versions });
         DefaultDevicesFacade.LOGGER.info({
             event: deviceOperationCompleted,
             message: "Device operation completed",
@@ -132,6 +191,12 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         return result;
     }
 
+    /**
+     * Updates a device
+     *
+     * @param params.data Device data
+     * @returns Updated device
+     */
     async update({ data }: UpdateDeviceFacadeParams) {
         const started = performance.now();
         const { id, connections, ...newData } = data;
@@ -142,8 +207,8 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         let oldConnections = currentConnections;
         const { name: oldDeviceName } = oldDevice;
         const isNameUpdated = newDataName && newDataName !== oldDeviceName;
-        const result = await this.dependencies.tx(async (clientTx) => {
-            let device;
+        const { result, versions } = await this.dependencies.tx(async (clientTx) => {
+            const routers = connections || isNameUpdated ? await this.getAllowedRouters(id, clientTx) : [];
             const onlyUpdateConnections = Object.values(newData).every((value) => value === null) && connections;
             const result = onlyUpdateConnections
                 ? oldDevice
@@ -157,45 +222,45 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
                     await routerImpl.delete({ key, ...delDevice });
                     await routerImpl.create({ key, ...addDevice, name: oldDeviceName });
                 };
-                device = this.dependencies.devicesMapper.deviceToDomain({ source: result, connections });
-                await this.executeRouterOperation(device, callback, rollbackCallback);
+                const device = this.dependencies.devicesMapper.deviceToDomain({ source: result, connections });
+                await this.executeRouterOperation(device, routers, callback, rollbackCallback);
             };
             const excludeProcessedConnections = (connections: ConnectionData[]) => {
                 return oldConnections.filter(
                     ({ ctype }) => !connections.some(({ ctype: connectionCtype }) => ctype === connectionCtype)
                 );
             };
-            if (connections) {
-                const { deletedConnections, updatedConnections } = await this.dependencies.connectionsFacade.update({
-                    clientTx,
-                    deviceId: result.id,
-                    connections,
-                    oldConnections
+            const connectionChanges = connections
+                ? await this.dependencies.connectionsFacade.update({
+                      clientTx,
+                      deviceId: result.id,
+                      connections,
+                      oldConnections
+                  })
+                : undefined;
+            const versions = await this.dependencies.dataVersionsFacade.getChanged({ clientTx });
+            const { deletedConnections, updatedConnections } = connectionChanges ?? {};
+            if (deletedConnections) {
+                const device = this.dependencies.devicesMapper.deviceToDomain({
+                    source: result,
+                    connections: deletedConnections
                 });
-                if (deletedConnections) {
-                    device = this.dependencies.devicesMapper.deviceToDomain({
-                        source: result,
-                        connections: deletedConnections
-                    });
-                    await this.deleteRouterWhitelist(device);
-                    oldConnections = excludeProcessedConnections(deletedConnections);
-                }
+                await this.deleteRouterWhitelist(device, routers);
+                oldConnections = excludeProcessedConnections(deletedConnections);
+            }
 
-                if (updatedConnections) {
-                    await updateRouterWhitelist(updatedConnections);
-                    oldConnections = excludeProcessedConnections(updatedConnections);
-                }
+            if (updatedConnections) {
+                await updateRouterWhitelist(updatedConnections);
+                oldConnections = excludeProcessedConnections(updatedConnections);
             }
 
             if (isNameUpdated) {
                 await updateRouterWhitelist(oldConnections.map((connection) => ({ device_id: id, ...connection })));
             }
 
-            return result;
+            return { result, versions };
         });
-        await this.dependencies.socketSessionsFacade.notify({
-            entities: [SOCKET_ENTITY.devices, SOCKET_ENTITY.whitelist]
-        });
+        this.dependencies.socketSessionsFacade.notify({ versions });
         const device = await this.mapResult({ id, result });
         DefaultDevicesFacade.LOGGER.info({
             event: deviceOperationCompleted,
@@ -205,14 +270,32 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         return device;
     }
 
+    /**
+     * Deletes a device
+     *
+     * @param params.id Device identifier
+     * @returns Device identifier
+     */
     async delete({ id }: DeviceId) {
         const started = performance.now();
         const device = await this.getById({ id });
-        await this.deleteRouterWhitelist(device);
-        const result = await this.dependencies.devicesService.delete({ id });
-        await this.dependencies.socketSessionsFacade.notify({
-            entities: [SOCKET_ENTITY.devices, SOCKET_ENTITY.whitelist]
+        const deletion = await this.dependencies.tx(async (clientTx) => {
+            const routers = await this.getAllowedRouters(id, clientTx);
+            const result = await this.dependencies.devicesService.delete({ id, clientTx });
+            if (result === null) {
+                return null;
+            }
+
+            const versions = await this.dependencies.dataVersionsFacade.getChanged({ clientTx });
+            await this.deleteRouterWhitelist(device, routers);
+            return { result, versions };
         });
+        if (deletion === null) {
+            return { id };
+        }
+
+        const { result, versions } = deletion;
+        this.dependencies.socketSessionsFacade.notify({ versions });
         DefaultDevicesFacade.LOGGER.info({
             event: deviceOperationCompleted,
             message: "Device operation completed",
@@ -223,13 +306,10 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
 
     private async executeRouterOperation(
         { id, name, connections }: Device,
+        routers: RouterAutomationSource[],
         callback: RouterOperation,
         rollbackCallback: RouterRollback
     ): Promise<void> {
-        const source = await this.dependencies.devicesService.getRoutersByAllowedDevice({
-            allowedDeviceId: id
-        });
-        const routers = this.dependencies.devicesMapper.routersToAutomation(source);
         const updatedRouters = new Map<string, UpdatedRouter>();
         let currentMac;
         for (const router of routers) {
@@ -255,19 +335,14 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
                     }
                 }
             } catch (err) {
-                const restoredRouters: string[] = [];
                 const addFailed = err instanceof ApiError && err.code === routerAddFailed;
-                const apiError = err instanceof ApiError ? err.code : undefined;
                 const affectedRouters = addFailed ? [routerName] : [];
-                let message;
-                for (const [
-                    updatedRouterName,
-                    { routerId: updatedRouterId, routerImpl, updatedMacs }
-                ] of updatedRouters) {
-                    let currentUpdatedMac;
+                const restoredRouters: string[] = [];
+                for (const [routerName, { routerId, routerImpl, updatedMacs }] of updatedRouters) {
+                    let currentMac;
                     try {
                         for (const { key, addDevice, delDevice } of updatedMacs) {
-                            currentUpdatedMac = delDevice.mac;
+                            currentMac = delDevice.mac;
                             await rollbackCallback({
                                 key,
                                 addDevice: delDevice,
@@ -275,35 +350,36 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
                                 routerImpl
                             });
                         }
-                        restoredRouters.push(updatedRouterName);
-                    } catch (err) {
-                        updatedRouters.forEach((_, key) => {
-                            if (!restoredRouters.includes(key) && key !== updatedRouterName) {
-                                affectedRouters.push(key);
+                        restoredRouters.push(routerName);
+                    } catch (error) {
+                        for (const pendingRouter of updatedRouters.keys()) {
+                            if (!restoredRouters.includes(pendingRouter) && pendingRouter !== routerName) {
+                                affectedRouters.push(pendingRouter);
                             }
-                        });
-                        message =
-                            `Error al tratar de recuperar la mac ${currentUpdatedMac} en el router ${updatedRouterName}\n` +
+                        }
+
+                        const message =
+                            `Error al tratar de recuperar la mac ${currentMac} en el router ${routerName}\n` +
                             `Routers afectados: ${affectedRouters.join(", ")}`;
                         DefaultDevicesFacade.LOGGER.warn({
-                            event: LOG_EVENT.routerRollbackFailed,
+                            event: routerRollbackFailedEvent,
                             message: "Router whitelist rollback failed",
-                            context: `Router: ${updatedRouterId}\nDevice: ${id}\nOther affected routers: ${affectedRouters.join(", ") || "none"}`
+                            context: `Router: ${routerId}\nDevice: ${id}\nOther affected routers: ${affectedRouters.join(", ") || "none"}`
                         });
                         ApiError.handle([
                             {
                                 condition:
-                                    err instanceof ApiError &&
-                                    (err.code === routerAddFailed || err.code === routerDeleteFailed),
+                                    error instanceof ApiError &&
+                                    (error.code === routerAddFailed || error.code === routerDeleteFailed),
                                 message,
                                 apiError: routerRollbackFailed,
-                                cause: err
+                                cause: error
                             }
                         ]);
-                        throw err;
+                        throw error;
                     }
                 }
-                message =
+                const message =
                     `Error al actualizar la mac ${currentMac}, ha quedado eliminada de la lista en el router ${routerName}` +
                     ` debe restaurarla de forma manual`;
                 ApiError.handle([
@@ -311,13 +387,13 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
                         condition: addFailed,
                         execute: () => {
                             DefaultDevicesFacade.LOGGER.warn({
-                                event: LOG_EVENT.routerRollbackFailed,
+                                event: routerRollbackFailedEvent,
                                 message: "Router whitelist entry could not be restored",
                                 context: `Router: ${routerId}\nDevice: ${id}\nOther affected routers: none`
                             });
                         },
                         message,
-                        apiError,
+                        apiError: routerAddFailed,
                         cause: err
                     }
                 ]);
@@ -326,16 +402,24 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         }
     }
 
-    private async deleteRouterWhitelist(device: Device): Promise<void> {
+    private async deleteRouterWhitelist(device: Device, routers: RouterAutomationSource[]): Promise<void> {
         const callback: RouterOperation = ({ key, delDevice, routerImpl }) => routerImpl.delete({ key, ...delDevice });
         const rollbackCallback: RouterRollback = async ({ key, addDevice, routerImpl }) => {
             await routerImpl.create({ key, ...addDevice, name: device.name });
         };
-        await this.executeRouterOperation(device, callback, rollbackCallback);
+        await this.executeRouterOperation(device, routers, callback, rollbackCallback);
     }
 
-    private async getVersions(ids: string[]): Promise<Record<string, string>> {
-        return this.dependencies.dataVersionsFacade.getById({ id: ids });
+    private async getAllowedRouters(id: DeviceId["id"], clientTx: Transaction): Promise<RouterAutomationSource[]> {
+        const source = await this.dependencies.devicesService.getRoutersByAllowedDevice({
+            allowedDeviceId: id,
+            clientTx
+        });
+        return this.dependencies.devicesMapper.routersToAutomation(source);
+    }
+
+    private async getVersions(): Promise<Record<string, string>> {
+        return this.dependencies.dataVersionsFacade.getById({ id: [devicesEntity, whitelist] });
     }
 
     private async mapResult(params: MapDeviceResult): Promise<Device>;

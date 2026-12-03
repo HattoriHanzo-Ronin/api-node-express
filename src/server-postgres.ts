@@ -85,7 +85,7 @@ const dataVersionsFacade = new DefaultDataVersionsFacade({
 });
 
 const socketSessionsService = new DefaultSocketSessionsService();
-const socketSessionsFacade = new DefaultSocketSessionsFacade({ socketSessionsService, dataVersionsFacade });
+const socketSessionsFacade = new DefaultSocketSessionsFacade({ socketSessionsService });
 const socketSessionsController = new SocketSessionsController({ socketSessionsFacade });
 
 const memoryCache = new MemoryCache();
@@ -151,6 +151,7 @@ const whitelistService = new DefaultWhitelistService({
 const whitelistFacade = new DefaultWhitelistFacade({
     whitelistService,
     devicesFacade,
+    dataVersionsFacade,
     routerAutomation,
     socketSessionsFacade,
     tx

@@ -92,7 +92,7 @@ export default interface DevicesFacade {
      * Deletes a device
      *
      * @param params.id Device identifier
-     * @returns Deleted device identifier or null
+     * @returns Device identifier
      */
-    delete(params: DeviceId): Promise<DeviceId | null>;
+    delete(params: DeviceId): Promise<DeviceId>;
 }

@@ -5,6 +5,7 @@ import type {
     UserAuthentication,
     UserBasicInfo,
     UserCredentials,
+    DeleteUserParams,
     UserId,
     UserPasswordCheck
 } from "../types/users/users-model.js";
@@ -66,7 +67,8 @@ export default interface UsersModel<Transaction> {
      * Deletes a user
      *
      * @param params.id User identifier
+     * @param [params.clientTx] Transaction client
      * @returns Deleted user identifier
      */
-    delete(params: UserId): Promise<UserId | null>;
+    delete(params: DeleteUserParams<Transaction>): Promise<UserId | null>;
 }

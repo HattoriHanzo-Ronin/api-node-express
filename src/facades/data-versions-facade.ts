@@ -1,7 +1,11 @@
-import type { DataVersion, DataVersionId } from "../types/data-versions/data-versions-model.js";
+import type {
+    ChangedDataVersionsParams,
+    DataVersion,
+    DataVersionId
+} from "../types/data-versions/data-versions-model.js";
 import type { DataVersionsId } from "../types/data-versions/data-versions-facade.js";
 
-export default interface DataVersionsFacade {
+export default interface DataVersionsFacade<Transaction> {
     /**
      * Returns data versions by their resource identifiers
      *
@@ -10,4 +14,11 @@ export default interface DataVersionsFacade {
      */
     getById(params: DataVersionId): Promise<Pick<DataVersion, "version">>;
     getById(params: DataVersionsId): Promise<Record<string, string>>;
+
+    /**
+     * Returns the versions written in the current transaction
+     * @param params.clientTx Transaction client
+     * @returns Changed versions
+     */
+    getChanged(params: ChangedDataVersionsParams<Transaction>): Promise<Record<string, string>>;
 }

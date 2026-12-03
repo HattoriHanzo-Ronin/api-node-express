@@ -1,5 +1,9 @@
 import type DataVersionsService from "../data-versions-service.js";
-import type { DataVersionId, DataVersionIds } from "../../types/data-versions/data-versions-model.js";
+import type {
+    ChangedDataVersionsParams,
+    DataVersionId,
+    DataVersionIds
+} from "../../types/data-versions/data-versions-model.js";
 import type { DataVersionsServiceDependencies } from "../../types/data-versions/default-data-versions-service.js";
 
 /**
@@ -7,18 +11,34 @@ import type { DataVersionsServiceDependencies } from "../../types/data-versions/
  *
  * @author HattoriHanzo-Ronin
  */
-export default class DefaultDataVersionsService implements DataVersionsService {
-    private readonly dataVersionsModel: DataVersionsServiceDependencies["dataVersionsModel"];
+export default class DefaultDataVersionsService<Transaction = unknown> implements DataVersionsService<Transaction> {
+    private readonly dataVersionsModel: DataVersionsServiceDependencies<Transaction>["dataVersionsModel"];
 
-    constructor({ dataVersionsModel }: DataVersionsServiceDependencies) {
+    constructor({ dataVersionsModel }: DataVersionsServiceDependencies<Transaction>) {
         this.dataVersionsModel = dataVersionsModel;
     }
 
-    async getById({ id }: DataVersionId) {
-        return this.dataVersionsModel.getById({ id });
+    /**
+     * Returns a data version by its resource identifier
+     *
+     * @param params.id Resource identifier
+     * @returns Data version
+     */
+    async getById(params: DataVersionId) {
+        return this.dataVersionsModel.getById(params);
     }
 
-    async getByIds({ ids }: DataVersionIds) {
-        return this.dataVersionsModel.getByIds({ ids });
+    /**
+     * Returns data versions by their resource identifiers
+     *
+     * @param params.ids Resource identifiers
+     * @returns Data versions
+     */
+    async getByIds(params: DataVersionIds) {
+        return this.dataVersionsModel.getByIds(params);
+    }
+
+    async getChanged(params: ChangedDataVersionsParams<Transaction>) {
+        return this.dataVersionsModel.getChanged(params);
     }
 }

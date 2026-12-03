@@ -22,3 +22,5 @@ export type UserPasswordCheck = UserId & Pick<UserInsert, "password">;
 export type PasswordCheckResult = Record<string, boolean>;
 export type InsertUserParams<Transaction> = { clientTx: Transaction; user: UserInsert };
 export type UpdateUserParams<Transaction> = { clientTx: Transaction; id: string; data: UserUpdate };
+
+export type DeleteUserParams<Transaction> = UserId & { clientTx?: Transaction };

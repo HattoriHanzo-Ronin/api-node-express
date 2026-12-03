@@ -12,6 +12,7 @@ import type {
     CreateUserParams,
     GetUserParams,
     GetUserWithoutAuthParams,
+    UpdatedUserResponse,
     UpdateUserParams,
     UserResponse
 } from "../../types/users/users-facade.js";
@@ -25,6 +26,7 @@ import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
 const { admin } = USER_ROLE;
+const { users: usersEntity } = SOCKET_ENTITY;
 const { userNotFound, aclPermissionDenied } = API_ERROR;
 
 /**
@@ -37,9 +39,15 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
 
     constructor(private readonly dependencies: UsersFacadeDependencies<Transaction>) {}
 
+    /**
+     * Returns all users accessible by the authenticated user
+     *
+     * @param {AuthUserParams["authUser"]} params.authUser Authenticated user
+     * @returns User collection
+     */
     async getAll({ authUser }: AuthUserParams) {
         const [versionResult, result] = await Promise.all([
-            this.dependencies.dataVersionsFacade.getById({ id: SOCKET_ENTITY.users }),
+            this.dependencies.dataVersionsFacade.getById({ id: usersEntity }),
             this.dependencies.usersService.getAll()
         ]);
         const { version } = versionResult;
@@ -51,7 +59,21 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
         return { version, data };
     }
 
+    /**
+     * Returns a user by identifier
+     *
+     * @param params.id User identifier
+     * @returns User data with roles and scope
+     */
     async getById(params: GetUserWithoutAuthParams): Promise<MappedUser>;
+
+    /**
+     * Returns a user by identifier
+     *
+     * @param {GetUserParams["authUser"]} [params.authUser] Authenticated user
+     * @param params.id User identifier
+     * @returns User data visible to the authenticated user
+     */
     async getById(params: GetUserParams): Promise<UserResponse>;
     async getById({ authUser, id }: GetUserParams): Promise<UserResponse> {
         const result = await this.dependencies.usersService.getById({ id });
@@ -79,12 +101,26 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
         return this.filterAcl({ authUser, source: user });
     }
 
+    /**
+     * Returns an authenticated user
+     *
+     * @param params.username Username
+     * @param params.password User password
+     * @returns Authenticated user
+     */
     async authenticate({ username, password }: UserCredentials) {
         const { id } = await this.dependencies.usersService.authenticate({ username, password });
         const aclByUser = await this.dependencies.userRolesFacade.getByUsers({ usersId: [id] });
         return this.dependencies.usersMapper.userToDomain({ source: { id, username }, acl: aclByUser.get(id) });
     }
 
+    /**
+     * Creates a user
+     *
+     * @param {CreateUserParams["authUser"]} params.authUser Authenticated user
+     * @param params.user User data
+     * @returns Created user
+     */
     async create({ authUser, user }: CreateUserParams) {
         const { roles, scope: userScope, ...newUser } = user;
         let userRoles = roles;
@@ -95,7 +131,7 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
             userRoles = authScope!;
         }
 
-        const result = await this.dependencies.tx(async (clientTx) => {
+        const { result, versions } = await this.dependencies.tx(async (clientTx) => {
             const result = await this.dependencies.usersService.create({ clientTx, user: newUser });
             const acl = await this.dependencies.userRolesFacade.createMany({
                 clientTx,
@@ -104,9 +140,10 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
                 scope: userScope
             } as UserRolesWriteParams<Transaction>);
             const createdUser = this.dependencies.usersMapper.userToDomain({ source: result, acl });
-            return this.filterAcl({ authUser, source: createdUser });
+            const versions = await this.dependencies.dataVersionsFacade.getChanged({ clientTx });
+            return { result: this.filterAcl({ authUser, source: createdUser }), versions };
         });
-        await this.dependencies.socketSessionsFacade.notify({ entities: [SOCKET_ENTITY.users] });
+        this.dependencies.socketSessionsFacade.notify({ versions });
         DefaultUsersFacade.LOGGER.info({
             event: LOG_EVENT.userOperationCompleted,
             message: "User created",
@@ -115,6 +152,14 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
         return result;
     }
 
+    /**
+     * Updates a user
+     *
+     * @param {UpdateUserParams["authUser"]} params.authUser Authenticated user
+     * @param params.data User data to update
+     * @param params.changePassword Whether the current password challenge was validated
+     * @returns Updated user
+     */
     async update({ authUser, data, changePassword = false }: UpdateUserParams) {
         let userRoles: Role[];
         let userScope: Role[] | undefined;
@@ -191,17 +236,19 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
                 }
             }
         ]);
-        const result = await this.dependencies.tx(async (clientTx) => {
+        const { result, versions } = await this.dependencies.tx(async (clientTx) => {
             const onlyUpdateAcl = Object.keys(newData).length === 0 && superAdmin;
             const result = onlyUpdateAcl
                 ? user
                 : await this.dependencies.usersService.update({ clientTx, id: updatedUserId, data: newData });
+            let response: UpdatedUserResponse = result;
             if (!isAdmin) {
                 const { username } = result!;
-                return { username };
+                response = { username };
             }
 
-            if (superAdmin) {
+            if (isAdmin && superAdmin) {
+                response = { ...result, roles: userRoles, scope: userScope };
                 const isUpdatedRoles =
                     updatedUserRoles &&
                     (updatedUserRoles.length !== userRoles.length ||
@@ -220,15 +267,14 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
                         roles: updatedUserRoles ?? userRoles,
                         scope: updatedUserScope ?? userScope
                     } as UserRolesWriteParams<Transaction>);
-                    return this.dependencies.usersMapper.userToDomain({ source: result!, acl });
+                    response = this.dependencies.usersMapper.userToDomain({ source: result!, acl });
                 }
-
-                return { ...result, roles: userRoles, scope: userScope };
             }
 
-            return result;
+            const versions = await this.dependencies.dataVersionsFacade.getChanged({ clientTx });
+            return { result: response, versions };
         });
-        await this.dependencies.socketSessionsFacade.notify({ entities: [SOCKET_ENTITY.users] });
+        this.dependencies.socketSessionsFacade.notify({ versions });
         DefaultUsersFacade.LOGGER.info({
             event: LOG_EVENT.userOperationCompleted,
             message: "User updated",
@@ -237,22 +283,43 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
         return result;
     }
 
+    /**
+     * Changes the authenticated user's password
+     *
+     * @param {ChangePasswordParams["authUser"]} params.authUser Authenticated user
+     * @param params.currentPassword Current password
+     * @param params.newPassword New password
+     */
     async changePassword({ authUser, currentPassword, newPassword }: ChangePasswordParams) {
         const { id } = authUser;
         await this.dependencies.usersService.checkPassword({ id, password: currentPassword });
         await this.update({ authUser, data: { id, password: newPassword }, changePassword: true });
     }
 
+    /**
+     * Deletes a user
+     *
+     * @param {GetUserParams["authUser"]} [params.authUser] Authenticated user
+     * @param params.id User identifier
+     * @returns User identifier
+     */
     async delete({ authUser, id }: GetUserParams) {
         await this.getById({ authUser, id });
-        const result = await this.dependencies.usersService.delete({ id });
-        await this.dependencies.socketSessionsFacade.notify({ entities: [SOCKET_ENTITY.users] });
-        DefaultUsersFacade.LOGGER.info({
-            event: LOG_EVENT.userOperationCompleted,
-            message: "User deleted",
-            context: `${authUser ? `User: ${authUser.id}\n` : ""}Affected user: ${id}\nOperation: delete`
+        const { result, versions } = await this.dependencies.tx(async (clientTx) => {
+            const result = await this.dependencies.usersService.delete({ id, clientTx });
+            const versions = result === null ? {} : await this.dependencies.dataVersionsFacade.getChanged({ clientTx });
+            return { result, versions };
         });
-        return result;
+        if (result !== null) {
+            this.dependencies.socketSessionsFacade.notify({ versions });
+            DefaultUsersFacade.LOGGER.info({
+                event: LOG_EVENT.userOperationCompleted,
+                message: "User deleted",
+                context: `${authUser ? `User: ${authUser.id}\n` : ""}Affected user: ${id}\nOperation: delete`
+            });
+        }
+
+        return result ?? { id };
     }
 
     private allowedManage({ authUser, userRoles }: AllowedManageParams): boolean {

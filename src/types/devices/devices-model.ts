@@ -37,6 +37,8 @@ export type AllowedDevice = DeviceAllowedInfo & ConnectionData;
 export type RouterAllowedDevice = DeviceRouterInfo & RouterConnection;
 
 export type RouterIdParams = { routerId: string };
-export type AllowedDeviceIdParams = { allowedDeviceId: string };
+export type AllowedDeviceIdParams<Transaction> = { allowedDeviceId: string; clientTx?: Transaction };
 export type InsertDeviceParams<Transaction> = { clientTx: Transaction; device: DeviceInsert };
 export type UpdateDeviceParams<Transaction> = { clientTx: Transaction; id: string; data: DeviceUpdate };
+
+export type DeleteDeviceParams<Transaction> = DeviceId & { clientTx?: Transaction };

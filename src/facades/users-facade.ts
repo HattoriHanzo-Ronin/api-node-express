@@ -73,7 +73,7 @@ export default interface UsersFacade {
      *
      * @param params.authUser Authenticated user
      * @param params.id User identifier
-     * @returns Deleted user identifier, or null
+     * @returns User identifier
      */
-    delete(params: GetUserParams): Promise<UserId | null>;
+    delete(params: GetUserParams): Promise<UserId>;
 }

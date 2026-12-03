@@ -3,4 +3,6 @@ import type { SocketEntity, SocketSessionSubscribeParams } from "./socket-sessio
 
 export type SocketSessionFacadeSubscribeParams<Socket> = AuthUserParams & SocketSessionSubscribeParams<Socket>;
 
-export type SocketSessionsVersionsNotification = { entities: Exclude<SocketEntity, "ftp">[] };
+export type SocketSessionsVersionsNotification = {
+    versions: Partial<Record<Exclude<SocketEntity, "ftp">, string>>;
+};

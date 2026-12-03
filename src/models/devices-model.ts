@@ -2,6 +2,7 @@ import type {
     AllowedDevice,
     AllowedDeviceIdParams,
     Device,
+    DeleteDeviceParams,
     DeviceId,
     InsertDeviceParams,
     RouterAllowedDevice,
@@ -45,9 +46,10 @@ export default interface DevicesModel<Transaction> {
      * Returns routers associated with an allowed device
      *
      * @param params.allowedDeviceId Device identifier
+     * @param [params.clientTx] Transaction client
      * @returns Associated routers
      */
-    getRoutersByAllowedDevice(params: AllowedDeviceIdParams): Promise<RouterAllowedDevice[]>;
+    getRoutersByAllowedDevice(params: AllowedDeviceIdParams<Transaction>): Promise<RouterAllowedDevice[]>;
 
     /**
      * Inserts a device
@@ -72,7 +74,8 @@ export default interface DevicesModel<Transaction> {
      * Deletes a device
      *
      * @param params.id Device identifier
+     * @param [params.clientTx] Transaction client
      * @returns Deleted device identifier or null
      */
-    delete(params: DeviceId): Promise<DeviceId | null>;
+    delete(params: DeleteDeviceParams<Transaction>): Promise<DeviceId | null>;
 }
