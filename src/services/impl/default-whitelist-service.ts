@@ -2,8 +2,6 @@ import type WhitelistService from "../whitelist-service.js";
 import type { WhitelistServiceDependencies } from "../../types/whitelist/default-whitelist-service.js";
 import type { DeleteWhitelistParams, InsertWhitelistParams } from "../../types/whitelist/whitelist-model.js";
 import type { GetWhitelistKeyParams } from "../../types/whitelist/whitelist-service.js";
-import ApiError from "../../utils/error/api-error.js";
-import API_ERROR from "../../config/errors.js";
 
 /**
  * Default whitelist service
@@ -13,10 +11,24 @@ import API_ERROR from "../../config/errors.js";
 export default class DefaultWhitelistService<Transaction> implements WhitelistService<Transaction> {
     constructor(private readonly dependencies: WhitelistServiceDependencies<Transaction>) {}
 
+    /**
+     * Generates a whitelist key for a router
+     *
+     * @param params.routerId Router identifier
+     * @param params.generateKey Key generator
+     * @returns Generated key
+     */
     async getKey({ routerId, generateKey }: GetWhitelistKeyParams) {
         return generateKey(await this.dependencies.whitelistModel.getKeys({ routerId }));
     }
 
+    /**
+     * Creates a whitelist entry
+     *
+     * @param params.clientTx Transaction client
+     * @param params.whitelist Whitelist entry
+     * @returns Insertion result
+     */
     async create({ clientTx, whitelist }: InsertWhitelistParams<Transaction>) {
         try {
             return await this.dependencies.whitelistModel.insert({ clientTx, whitelist });
@@ -26,16 +38,15 @@ export default class DefaultWhitelistService<Transaction> implements WhitelistSe
         }
     }
 
-    async delete({ clientTx, routerId, mac }: DeleteWhitelistParams<Transaction>) {
-        const result = await this.dependencies.whitelistModel.delete({ clientTx, routerId, mac });
-        ApiError.handle([
-            {
-                condition: !result,
-                message: "El dispositivo no se encuentra autorizado",
-                status: 404,
-                apiError: API_ERROR.whitelistNotAllowed
-            }
-        ]);
-        return result!;
+    /**
+     * Deletes a whitelist entry
+     *
+     * @param params.clientTx Transaction client
+     * @param params.routerId Router identifier
+     * @param params.mac Connection MAC address
+     * @returns Deleted key or null
+     */
+    async delete(params: DeleteWhitelistParams<Transaction>) {
+        return this.dependencies.whitelistModel.delete(params);
     }
 }

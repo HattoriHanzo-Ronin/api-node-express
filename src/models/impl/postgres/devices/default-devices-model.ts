@@ -3,6 +3,7 @@ import type {
     AllowedDevice,
     AllowedDeviceIdParams,
     Device,
+    DeleteDeviceParams,
     DeviceId,
     InsertDeviceParams,
     RouterAllowedDevice,
@@ -24,14 +25,31 @@ const { columnsWithAlias } = PostgresDbUtils;
 export default class DefaultDevicesModel {
     private static readonly CLIENT = PostgresClient.getClient();
 
+    /**
+     * Returns all devices
+     *
+     * @returns Devices
+     */
     static async getAll() {
         return DefaultDevicesModel.CLIENT.any<Device>(`select * from devices`);
     }
 
+    /**
+     * Returns a device by identifier
+     *
+     * @param params.id Device identifier
+     * @returns Device or null
+     */
     static async getById({ id }: DeviceId) {
         return DefaultDevicesModel.CLIENT.oneOrNone<Device>("select * from devices where id = $1", [id]);
     }
 
+    /**
+     * Returns devices allowed on a router
+     *
+     * @param params.routerId Router identifier
+     * @returns Allowed devices
+     */
     static async getAllowedDevices({ routerId }: RouterIdParams) {
         return DefaultDevicesModel.CLIENT.any<AllowedDevice>(
             `select ${columnsWithAlias(allowedInfo, "d")}, c.ctype, c.mac
@@ -43,6 +61,12 @@ export default class DefaultDevicesModel {
         );
     }
 
+    /**
+     * Returns devices not allowed on a router
+     *
+     * @param params.routerId Router identifier
+     * @returns Devices not allowed on the router
+     */
     static async getNotAllowedDevices({ routerId }: RouterIdParams) {
         return DefaultDevicesModel.CLIENT.any<AllowedDevice>(
             `select ${columnsWithAlias(allowedInfo, "d")}, c.ctype, c.mac
@@ -54,8 +78,15 @@ export default class DefaultDevicesModel {
         );
     }
 
-    static async getRoutersByAllowedDevice({ allowedDeviceId }: AllowedDeviceIdParams) {
-        return DefaultDevicesModel.CLIENT.any<RouterAllowedDevice>(
+    /**
+     * Returns routers associated with an allowed device
+     *
+     * @param params.allowedDeviceId Device identifier
+     * @param [params.clientTx] Transaction client
+     * @returns Associated routers
+     */
+    static async getRoutersByAllowedDevice({ allowedDeviceId, clientTx }: AllowedDeviceIdParams<ITask<unknown>>) {
+        return (clientTx ?? DefaultDevicesModel.CLIENT).any<RouterAllowedDevice>(
             `select ${columnsWithAlias(routerInfo, "d")}, c.ctype, c.mac, w.key
              from devices d
              join whitelist w on w.router_id = d.id
@@ -65,10 +96,25 @@ export default class DefaultDevicesModel {
         );
     }
 
+    /**
+     * Inserts a device
+     *
+     * @param params.clientTx Transaction client
+     * @param params.device Device data
+     * @returns Inserted device
+     */
     static async insert({ clientTx, device }: InsertDeviceParams<ITask<unknown>>) {
         return clientTx.one<Device>(PostgresClient.helpers().insert(device, insert) + " returning *");
     }
 
+    /**
+     * Updates a device
+     *
+     * @param params.clientTx Transaction client
+     * @param params.id Device identifier
+     * @param params.data Device data
+     * @returns Updated device or null
+     */
     static async update({ clientTx, id, data }: UpdateDeviceParams<ITask<unknown>>) {
         return clientTx.oneOrNone<Device>(
             PostgresClient.helpers().update(data, update) + " where id = $1 returning *",
@@ -76,7 +122,17 @@ export default class DefaultDevicesModel {
         );
     }
 
-    static async delete({ id }: DeviceId) {
-        return DefaultDevicesModel.CLIENT.oneOrNone<DeviceId>("delete from devices where id = $1 returning id", [id]);
+    /**
+     * Deletes a device
+     *
+     * @param params.id Device identifier
+     * @param [params.clientTx] Transaction client
+     * @returns Deleted device identifier or null
+     */
+    static async delete({ id, clientTx }: DeleteDeviceParams<ITask<unknown>>) {
+        return (clientTx ?? DefaultDevicesModel.CLIENT).oneOrNone<DeviceId>(
+            "delete from devices where id = $1 returning id",
+            [id]
+        );
     }
 }

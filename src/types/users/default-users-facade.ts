@@ -12,7 +12,7 @@ import type { UserAcl } from "../user-roles/user-roles-mapper.js";
 export type UsersFacadeDependencies<Transaction> = {
     usersService: UsersService<Transaction>;
     usersMapper: UsersMapper;
-    dataVersionsFacade: DataVersionsFacade;
+    dataVersionsFacade: DataVersionsFacade<Transaction>;
     userRolesFacade: UserRolesFacade<Transaction>;
     socketSessionsFacade: SocketSessionsFacade<WebSocket>;
     tx: <Result>(callback: (clientTx: Transaction) => Result | Promise<Result>) => Promise<Result>;

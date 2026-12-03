@@ -26,7 +26,7 @@ export default interface WhitelistService<Transaction> {
      * @param params.clientTx Transaction client
      * @param params.routerId Router identifier
      * @param params.mac Connection MAC address
-     * @returns Deleted key
+     * @returns Deleted key or null
      */
-    delete(params: DeleteWhitelistParams<Transaction>): Promise<Pick<Whitelist, "key">>;
+    delete(params: DeleteWhitelistParams<Transaction>): Promise<Pick<Whitelist, "key"> | null>;
 }

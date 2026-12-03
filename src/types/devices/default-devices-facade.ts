@@ -14,7 +14,7 @@ import type { AddAllowParams, DeleteAllowParams } from "../utils/router-automati
 export type DevicesFacadeDependencies<Transaction> = {
     devicesService: DevicesService<Transaction>;
     devicesMapper: DevicesMapper;
-    dataVersionsFacade: DataVersionsFacade;
+    dataVersionsFacade: DataVersionsFacade<Transaction>;
     connectionsFacade: ConnectionsFacade<Transaction>;
     routerAutomation: DevicesMapperDependencies["routerAutomation"];
     routerCpanel: RouterCpanel;

@@ -42,9 +42,9 @@ export default interface SocketSessionsFacade<Socket> {
     /**
      * Notifies subscribed sockets about an entity change
      *
-     * @param params.entities Changed entities whose versions must be queried
+     * @param params.versions Committed versions keyed by entity
      */
-    notify(params: SocketSessionsVersionsNotification): Promise<void>;
+    notify(params: SocketSessionsVersionsNotification): void;
     /**
      * Notifies subscribed sockets with supplied event data
      *
