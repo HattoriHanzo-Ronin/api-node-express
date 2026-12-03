@@ -7,7 +7,7 @@ const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(),
 vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
 
 const createUsersFacadeMock = () => ({ authenticate: vi.fn(), getById: vi.fn() });
-const createRefreshTokensServiceMock = () => ({ getByToken: vi.fn(), create: vi.fn(), delete: vi.fn() });
+const createRefreshTokensServiceMock = () => ({ create: vi.fn(), delete: vi.fn() });
 const createAccessTokenProviderMock = () => ({ create: vi.fn(() => "access-token"), verify: vi.fn() });
 const createRefreshTokenProviderMock = () => {
     return {
@@ -21,7 +21,14 @@ describe("AuthFacade", () => {
     let refreshTokensService: ReturnType<typeof createRefreshTokensServiceMock>;
     let accessTokenProvider: ReturnType<typeof createAccessTokenProviderMock>;
     let refreshTokenProvider: ReturnType<typeof createRefreshTokenProviderMock>;
-    let authFacade: AuthFacade;
+    let authFacade: AuthFacade<object>;
+    const clientTx = {};
+    const commit = vi.fn();
+    const tx = async <Result>(callback: (client: object) => Result | Promise<Result>) => {
+        const result = await callback(clientTx);
+        commit();
+        return result;
+    };
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -30,10 +37,11 @@ describe("AuthFacade", () => {
         accessTokenProvider = createAccessTokenProviderMock();
         refreshTokenProvider = createRefreshTokenProviderMock();
         authFacade = new AuthFacade({
-            usersFacade: usersFacade as unknown as AuthFacadeDependencies["usersFacade"],
+            usersFacade: usersFacade as unknown as AuthFacadeDependencies<object>["usersFacade"],
             refreshTokensService,
             accessTokenProvider,
-            refreshTokenProvider
+            refreshTokenProvider,
+            tx
         });
     });
 
@@ -61,7 +69,7 @@ describe("AuthFacade", () => {
             expect(accessTokenProvider.create).toHaveBeenCalledWith({
                 payload: { id: "1", roles: ["ADMIN"], scope: ["ADMIN"] }
             });
-            expect(refreshTokenProvider.create).toHaveBeenCalledWith({ payload: { id: "1" } });
+            expect(refreshTokenProvider.create).toHaveBeenCalledWith({ payload: { id: "1", jti: expect.any(String) } });
         });
     });
 
@@ -72,47 +80,116 @@ describe("AuthFacade", () => {
 
     describe("refresh", () => {
         it("should refresh an existing session", async () => {
-            refreshTokensService.getByToken.mockResolvedValue(undefined);
             usersFacade.getById.mockResolvedValue({ id: "1", username: "admin", roles: ["ADMIN"], scope: ["ADMIN"] });
-            const result = await authFacade.refresh({ refreshToken: "refresh-token" });
+            refreshTokensService.delete.mockResolvedValue({ user_id: "1" });
+            const result = await authFacade.refresh({ refreshToken: "previous-token" });
             expect(result).toEqual({
                 user: { id: "1", username: "admin", roles: ["ADMIN"], scope: ["ADMIN"] },
                 accessToken: "access-token",
                 refreshToken: "refresh-token"
             });
-            expect(refreshTokensService.getByToken).toHaveBeenCalledWith({ token: "refresh-token" });
-            expect(refreshTokensService.delete).toHaveBeenCalledWith({ token: "refresh-token" });
+            expect(refreshTokensService.create).toHaveBeenCalledWith({
+                clientTx,
+                userId: "1",
+                token: "refresh-token"
+            });
+            expect(refreshTokensService.delete).toHaveBeenCalledWith({ clientTx, token: "previous-token" });
+            expect(refreshTokensService.create).toHaveBeenCalledBefore(refreshTokensService.delete);
+            expect(refreshTokensService.delete).toHaveBeenCalledBefore(commit);
             expect(usersFacade.getById).toHaveBeenCalledWith({ id: "1" });
+            expect(refreshTokenProvider.verify).toHaveBeenCalledBefore(usersFacade.getById);
             expect(accessTokenProvider.create).toHaveBeenCalledWith({
                 payload: { id: "1", roles: ["ADMIN"], scope: ["ADMIN"] }
             });
         });
 
-        it("should revoke invalid refresh tokens", async () => {
-            refreshTokensService.getByToken.mockRejectedValue(
-                new ApiError({ message: "Token no válido", apiError: API_ERROR.invalidToken })
-            );
-            await expect(authFacade.refresh({ refreshToken: "refresh-token" })).rejects.toThrow("Token no válido");
-            expect(refreshTokensService.delete).toHaveBeenCalledWith({ token: "refresh-token" });
+        it.each([API_ERROR.userNotFound, API_ERROR.aclPermissionDenied])(
+            "maps lookup error %s to an invalid token",
+            async (code) => {
+                usersFacade.getById.mockRejectedValue(new ApiError({ message: "User lookup failed", apiError: code }));
+                await expect(authFacade.refresh({ refreshToken: "previous-token" })).rejects.toMatchObject({
+                    status: 401,
+                    code: API_ERROR.invalidToken
+                });
+                expect(refreshTokensService.create).not.toHaveBeenCalled();
+                expect(refreshTokensService.delete).not.toHaveBeenCalled();
+                expect(commit).not.toHaveBeenCalled();
+            }
+        );
+
+        it("aborts renewal when another request has already deleted the previous token", async () => {
+            usersFacade.getById.mockResolvedValue({ id: "1", username: "admin", roles: ["ADMIN"], scope: ["ADMIN"] });
+            refreshTokensService.delete.mockResolvedValue(null);
+            await expect(authFacade.refresh({ refreshToken: "previous-token" })).rejects.toMatchObject({
+                status: 401,
+                code: API_ERROR.invalidToken
+            });
+            expect(commit).not.toHaveBeenCalled();
         });
 
-        it("should rethrow unexpected errors", async () => {
-            refreshTokensService.getByToken.mockRejectedValue(new Error("Database error"));
+        it.each([API_ERROR.refreshTokenUserNotFound, API_ERROR.internalError])(
+            "maps rotation error %s to an invalid token",
+            async (code) => {
+                usersFacade.getById.mockResolvedValue({
+                    id: "1",
+                    username: "admin",
+                    roles: ["ADMIN"],
+                    scope: ["ADMIN"]
+                });
+                refreshTokensService.create.mockRejectedValue(
+                    new ApiError({
+                        message: "El usuario no existe",
+                        status: 404,
+                        apiError: code
+                    })
+                );
+                await expect(authFacade.refresh({ refreshToken: "previous-token" })).rejects.toMatchObject({
+                    status: 401,
+                    code: API_ERROR.invalidToken
+                });
+                expect(refreshTokensService.delete).not.toHaveBeenCalled();
+                expect(commit).not.toHaveBeenCalled();
+            }
+        );
+
+        it("deletes a stored invalid refresh token before returning the validation error", async () => {
+            const error = new ApiError({ message: "Token no válido", status: 401, apiError: API_ERROR.invalidToken });
+            refreshTokensService.delete.mockResolvedValue({ user_id: "1" });
+            refreshTokenProvider.verify.mockImplementationOnce(() => {
+                throw error;
+            });
+            await expect(authFacade.refresh({ refreshToken: "refresh-token" })).rejects.toMatchObject({
+                status: 401,
+                code: API_ERROR.invalidToken
+            });
+            expect(usersFacade.getById).not.toHaveBeenCalled();
+            expect(refreshTokensService.create).not.toHaveBeenCalled();
+            expect(refreshTokensService.delete).toHaveBeenCalledExactlyOnceWith({ token: "refresh-token" });
+            expect(commit).not.toHaveBeenCalled();
+        });
+
+        it("aborts the transaction when inserting the replacement fails", async () => {
+            usersFacade.getById.mockResolvedValue({ id: "1", username: "admin", roles: ["ADMIN"], scope: ["ADMIN"] });
+            refreshTokensService.create.mockRejectedValue(new Error("Database error"));
             await expect(authFacade.refresh({ refreshToken: "refresh-token" })).rejects.toThrow("Database error");
             expect(refreshTokensService.delete).not.toHaveBeenCalled();
+            expect(commit).not.toHaveBeenCalled();
         });
 
-        it("should not revoke a token for a non-API error with the same code", async () => {
-            const error = { code: API_ERROR.invalidToken };
-            refreshTokensService.getByToken.mockRejectedValue(error);
+        it("propagates an unexpected user lookup failure", async () => {
+            const error = new Error("Database error");
+            usersFacade.getById.mockRejectedValue(error);
             await expect(authFacade.refresh({ refreshToken: "refresh-token" })).rejects.toBe(error);
+            expect(refreshTokensService.create).not.toHaveBeenCalled();
             expect(refreshTokensService.delete).not.toHaveBeenCalled();
+            expect(commit).not.toHaveBeenCalled();
         });
     });
 
     describe("logout", () => {
         it("should revoke an existing session", async () => {
-            await authFacade.logout({ refreshToken: "refresh-token" });
+            refreshTokensService.delete.mockResolvedValue({ user_id: "1" });
+            await expect(authFacade.logout({ refreshToken: "refresh-token" })).resolves.toBeNull();
             expect(refreshTokensService.delete).toHaveBeenCalledWith({ token: "refresh-token" });
         });
     });

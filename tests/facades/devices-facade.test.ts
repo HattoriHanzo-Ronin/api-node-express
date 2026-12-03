@@ -15,12 +15,13 @@ const createDevicesServiceMock = () => ({
     getById: vi.fn(),
     getAllowedDevices: vi.fn(),
     getNotAllowedDevices: vi.fn(),
-    getRoutersByAllowedDevice: vi.fn(),
+    getRoutersByAllowedDevice: vi.fn().mockResolvedValue([]),
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn()
 });
 const createDataVersionsMock = () => ({
+    getChanged: vi.fn().mockResolvedValue({ devices: "2" }),
     getById: vi.fn(({ id }: { id: string | string[] }) => {
         if (Array.isArray(id)) {
             return Promise.resolve({ devices: "2", whitelist: "3" });
@@ -159,7 +160,9 @@ describe("DevicesFacade", () => {
             deviceId: "device-1",
             connections: [{ mac: "AA:BB:CC:DD:EE:01", ctype: "LAN" }]
         });
-        expect(socketSessionsFacade.notify).toHaveBeenCalledWith({ entities: ["devices", "whitelist"] });
+        expect(dataVersionsFacade.getChanged).toHaveBeenCalledWith({ clientTx: {} });
+        expect(dataVersionsFacade.getById).not.toHaveBeenCalled();
+        expect(socketSessionsFacade.notify).toHaveBeenCalledWith({ versions: { devices: "2" } });
     });
 
     it("should create a router control panel session from a stored router", async () => {
@@ -262,7 +265,7 @@ describe("DevicesFacade", () => {
         });
     });
 
-    it("should delete router whitelist entries before deleting the device", async () => {
+    it("deletes the device and synchronizes its router whitelist entries", async () => {
         vi.spyOn(devicesFacade, "getById").mockResolvedValue({
             id: "device-1",
             name: "Desktop",
@@ -278,13 +281,33 @@ describe("DevicesFacade", () => {
             }
         ]);
         devicesService.delete.mockResolvedValue({ id: "device-1" });
+        dataVersionsFacade.getChanged.mockResolvedValue({ devices: "2", whitelist: "3" });
 
         await expect(devicesFacade.delete({ id: "device-1" })).resolves.toEqual({ id: "device-1" });
         expect(routerAutomation.mock.results[0].value.delete).toHaveBeenCalledWith({
             key: "white_list_1",
             mac: "AA:BB:CC:DD:EE:01"
         });
-        expect(devicesService.delete).toHaveBeenCalledWith({ id: "device-1" });
+        expect(devicesService.delete).toHaveBeenCalledWith({ id: "device-1", clientTx: {} });
+        expect(socketSessionsFacade.notify).toHaveBeenCalledWith({ versions: { devices: "2", whitelist: "3" } });
+    });
+
+    it("returns the device id without changing routers when no row was deleted", async () => {
+        const mac = "AA:BB:CC:DD:EE:01";
+        vi.spyOn(devicesFacade, "getById").mockResolvedValue({
+            id: "device-1",
+            name: "Desktop",
+            type: "CLIENT",
+            connections: [{ mac, ctype: "LAN" }]
+        });
+        devicesService.getRoutersByAllowedDevice.mockResolvedValue([
+            { id: "router-1", name: "Router", connections: [{ mac, ctype: "LAN", key: "white_list_1" }] }
+        ]);
+        devicesService.delete.mockResolvedValue(null);
+
+        await expect(devicesFacade.delete({ id: "device-1" })).resolves.toEqual({ id: "device-1" });
+        expect(routerAutomation).not.toHaveBeenCalled();
+        expect(socketSessionsFacade.notify).not.toHaveBeenCalled();
     });
 
     it("preserves the router error code when updating a whitelist entry fails", async () => {
@@ -357,7 +380,8 @@ describe("DevicesFacade", () => {
                 context: "Router: router-1\nDevice: device-1\nOther affected routers: none"
             })
         );
-        expect(devicesService.delete).not.toHaveBeenCalled();
+        expect(devicesService.delete).toHaveBeenCalledWith({ id: "device-1", clientTx: {} });
+        expect(socketSessionsFacade.notify).not.toHaveBeenCalled();
     });
 
     it("logs routers still awaiting recovery after a rollback fails", async () => {

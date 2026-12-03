@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DefaultDataVersionsService from "../../src/services/impl/default-data-versions-service.js";
 
-const createModelMock = () => ({ getById: vi.fn(), getByIds: vi.fn() });
+const createModelMock = () => ({ getById: vi.fn(), getByIds: vi.fn(), getChanged: vi.fn() });
 
 describe("DataVersionsService", () => {
     let model: ReturnType<typeof createModelMock>;

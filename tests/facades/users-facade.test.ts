@@ -24,7 +24,10 @@ const createUsersServiceMock = () => ({
     update: vi.fn(),
     delete: vi.fn()
 });
-const createDataVersionsFacadeMock = () => ({ getById: vi.fn().mockResolvedValue({ version: "4" }) });
+const createDataVersionsFacadeMock = () => ({
+    getById: vi.fn().mockResolvedValue({ version: "4" }),
+    getChanged: vi.fn().mockResolvedValue({ users: "4" })
+});
 const createUserRolesFacadeMock = () => ({
     getByUsers: vi.fn().mockResolvedValue(new Map()),
     createMany: vi.fn(),
@@ -170,7 +173,7 @@ describe("UsersFacade", () => {
                 roles: ["FTP"],
                 scope: undefined
             });
-            expect(socketSessionsFacade.notify).toHaveBeenCalledWith({ entities: ["users"] });
+            expect(socketSessionsFacade.notify).toHaveBeenCalledWith({ versions: { users: "4" } });
         });
     });
 
@@ -350,13 +353,27 @@ describe("UsersFacade", () => {
             usersService.delete.mockResolvedValue({ id: "1" });
             const result = await usersFacade.delete({ authUser: ADMIN_FTP, id: "1" });
             expect(result).toEqual({ id: "1" });
-            expect(usersService.delete).toHaveBeenCalledWith({ id: "1" });
+            expect(usersService.delete).toHaveBeenCalledWith({ id: "1", clientTx: {} });
             expect(logger.info).toHaveBeenCalledWith(
                 expect.objectContaining({
                     event: "user.operation.completed",
                     context: "User: 1\nAffected user: 1\nOperation: delete"
                 })
             );
+        });
+
+        it("returns the id without logging a deletion when no row was deleted", async () => {
+            vi.spyOn(usersFacade, "getById").mockResolvedValue({
+                id: "1",
+                username: "user",
+                active: true,
+                created_at: new Date("2024-01-01T00:00:00Z"),
+                updated_at: new Date("2024-01-01T00:00:00Z")
+            });
+            usersService.delete.mockResolvedValue(null);
+
+            await expect(usersFacade.delete({ authUser: ADMIN_FTP, id: "1" })).resolves.toEqual({ id: "1" });
+            expect(logger.info).not.toHaveBeenCalled();
         });
     });
 });
