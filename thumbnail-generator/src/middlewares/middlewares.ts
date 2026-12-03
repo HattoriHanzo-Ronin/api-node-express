@@ -35,7 +35,12 @@ export default class Middlewares {
     static errorHandler: ErrorRequestHandler = (err: MiddlewareError, req, res, next): void => {
         const isApiError = err instanceof ApiError;
         const status = err.status ?? 500;
-        if (!isApiError) {
+        const expectedJsonError =
+            err instanceof Error &&
+            "type" in err &&
+            ((status === 400 && err.type === "entity.parse.failed") ||
+                (status === 413 && err.type === "entity.too.large"));
+        if (!isApiError && !expectedJsonError) {
             Middlewares.LOGGER.error({
                 event: LOG_EVENT.httpRequestFailed,
                 message: "Thumbnail request failed",

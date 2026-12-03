@@ -77,6 +77,14 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
     private readonly sampleBatches = new Set<string>();
     private sampleUnbatchedWork = false;
 
+    /**
+     * Creates a JPEG thumbnail from a media session
+     *
+     * @param params.id Media session identifier
+     * @param [params.batchId] Batch identifier
+     * @param [params.signal] Request cancellation signal
+     * @returns JPEG thumbnail
+     */
     create({ id, batchId, signal }: CreateThumbnailParams) {
         return new Promise<Buffer>((resolve, reject) => {
             const job: ThumbnailJob = {
@@ -110,6 +118,13 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         });
     }
 
+    /**
+     * Registers a thumbnail batch
+     *
+     * @param params.id Batch identifier
+     * @param params.userId User identifier
+     * @param params.files Media identifiers and sizes
+     */
     registerBatch({ id, userId, files }: RegisterThumbnailBatchParams) {
         const batch: ThumbnailBatch = {
             startedAt: performance.now(),
@@ -422,12 +437,17 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
     }
 
     private finishBatch(id: string, batch: ThumbnailBatch): void {
-        if (!batch.pending && !batch.files.size) {
-            this.logBatch(id, batch);
+        if (batch.pending || batch.files.size) {
+            return;
+        }
+
+        batch.finishedAt = performance.now();
+        if (!this.sampleBatches.has(id)) {
+            this.logBatch(id, batch, batch.finishedAt);
         }
     }
 
-    private logBatch(id: string, batch: ThumbnailBatch): void {
+    private logBatch(id: string, batch: ThumbnailBatch, finishedAt: number): void {
         this.batches.delete(id);
         let event: string = thumbnailBatchCompleted;
         let message = "Thumbnail batch completed";
@@ -449,7 +469,7 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         DefaultThumbnailService.LOGGER.info({
             event,
             message,
-            context: `User: ${batch.userId}\nBatch: ${id}\nFiles: ${batch.totalFiles}\nGenerated: ${batch.generated}\nFailed: ${batch.failed}\nCancelled: ${batch.cancelled}\nExpired: ${batch.expired}\nSource size: ${batch.totalSize} bytes\nDuration: ${performance.now() - batch.startedAt} ms\nPeak active jobs: ${batch.peakActive}\nSampled container batches: ${[...batch.resourceBatches].join(", ") || "unavailable"}\nUnbatched work observed: ${batch.unbatchedWorkObserved}\nContainer peak CPU: ${batch.peakCpu === undefined ? "unavailable" : `${batch.peakCpu * 100}%`}\nCPU target: ${thumbnailCpuTarget}%\nCPU target reached: ${batch.peakCpu === undefined ? "unknown" : batch.peakCpu * 100 >= thumbnailCpuTarget}\nContainer peak memory: ${batch.peakMemory === undefined ? "unavailable" : `${batch.peakMemory * 100}%`}\nMemory target: ${thumbnailMemoryTarget}%\nMemory target reached: ${batch.peakMemory === undefined ? "unknown" : batch.peakMemory * 100 >= thumbnailMemoryTarget}\nSampling interval: ${thumbnailSchedulerInterval} ms`
+            context: `User: ${batch.userId}\nBatch: ${id}\nFiles: ${batch.totalFiles}\nGenerated: ${batch.generated}\nFailed: ${batch.failed}\nCancelled: ${batch.cancelled}\nExpired: ${batch.expired}\nSource size: ${batch.totalSize} bytes\nDuration: ${finishedAt - batch.startedAt} ms\nPeak active jobs: ${batch.peakActive}\nSampled container batches: ${[...batch.resourceBatches].join(", ") || "unavailable"}\nUnbatched work observed: ${batch.unbatchedWorkObserved}\nContainer peak CPU: ${batch.peakCpu === undefined ? "unavailable" : `${batch.peakCpu * 100}%`}\nCPU target: ${thumbnailCpuTarget}%\nCPU target reached: ${batch.peakCpu === undefined ? "unknown" : batch.peakCpu * 100 >= thumbnailCpuTarget}\nContainer peak memory: ${batch.peakMemory === undefined ? "unavailable" : `${batch.peakMemory * 100}%`}\nMemory target: ${thumbnailMemoryTarget}%\nMemory target reached: ${batch.peakMemory === undefined ? "unknown" : batch.peakMemory * 100 >= thumbnailMemoryTarget}\nSampling interval: ${thumbnailSchedulerInterval} ms`
         });
     }
 
@@ -466,6 +486,11 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
 
     private stopScheduler(): void {
         if (this.queue.length || this.active || !this.scheduler) {
+            return;
+        }
+
+        if ([...this.sampleBatches].some((id) => this.batches.get(id)?.finishedAt !== undefined)) {
+            this.updateScheduler();
             return;
         }
 
@@ -497,7 +522,10 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
                 this.schedulerSampling = false;
                 if (this.scheduler && version !== this.schedulerVersion) {
                     this.updateScheduler();
+                    return;
                 }
+
+                this.stopScheduler();
             });
     }
 
@@ -508,32 +536,13 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
      */
     private async adjustConcurrency(version: number): Promise<void> {
         const usage = await this.getResourceUsage(version);
-        if (!usage) {
-            return;
-        }
-
         if (!this.scheduler || version !== this.schedulerVersion) {
             return;
         }
 
-        const activeBatches = [...this.batches].filter(([, { active }]) => active > 0);
-        const batchJobs = activeBatches.reduce((total, [, { active }]) => total + active, 0);
-        for (const [, batch] of activeBatches) {
-            if (usage.cpu !== undefined) {
-                batch.peakCpu = Math.max(batch.peakCpu ?? 0, usage.cpu);
-            }
-
-            batch.peakMemory = Math.max(batch.peakMemory ?? 0, usage.memory);
-            batch.unbatchedWorkObserved ||= this.sampleUnbatchedWork;
-            for (const id of this.sampleBatches) {
-                batch.resourceBatches.add(id);
-            }
-        }
-
-        this.sampleBatches.clear();
-        this.sampleUnbatchedWork = this.active > batchJobs;
-        for (const [id] of activeBatches) {
-            this.sampleBatches.add(id);
+        this.recordBatchSample(usage);
+        if (!usage) {
+            return;
         }
 
         if (usage.cpu === undefined) {
@@ -548,6 +557,51 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         }
 
         this.drainQueue();
+    }
+
+    /**
+     * Attributes the shared sample to every batch that worked during its interval
+     *
+     * @param usage Container resource usage, or null when unavailable
+     */
+    private recordBatchSample(usage: ResourceUsage | null): void {
+        for (const id of this.sampleBatches) {
+            const batch = this.batches.get(id);
+            if (!batch) {
+                continue;
+            }
+
+            if (usage) {
+                if (usage.cpu !== undefined) {
+                    batch.peakCpu = Math.max(batch.peakCpu ?? 0, usage.cpu);
+                }
+
+                batch.peakMemory = Math.max(batch.peakMemory ?? 0, usage.memory);
+                batch.unbatchedWorkObserved ||= this.sampleUnbatchedWork;
+                for (const contributor of this.sampleBatches) {
+                    batch.resourceBatches.add(contributor);
+                }
+            }
+
+            if (batch.finishedAt !== undefined) {
+                this.logBatch(id, batch, batch.finishedAt);
+            }
+        }
+
+        if (!usage) {
+            return;
+        }
+
+        this.sampleBatches.clear();
+        let batchJobs = 0;
+        for (const [id, { active }] of this.batches) {
+            if (active > 0) {
+                this.sampleBatches.add(id);
+                batchJobs += active;
+            }
+        }
+
+        this.sampleUnbatchedWork = this.active > batchJobs;
     }
 
     /**
