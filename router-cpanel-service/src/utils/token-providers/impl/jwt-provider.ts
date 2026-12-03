@@ -1,5 +1,5 @@
 import jwt from "jsonwebtoken";
-import { API_ERROR } from "../../../config/errors.js";
+import API_ERROR from "../../../config/errors.js";
 import ApiError from "../../error/api-error.js";
 import type TokenProvider from "../token-provider.js";
 import type { CreateTokenParams, VerifyTokenParams } from "../../../types/utils/token-provider.js";
@@ -21,13 +21,14 @@ export default class JwtProvider<Payload extends object> implements TokenProvide
         const { routerSessionInvalid } = API_ERROR;
         try {
             const payload = jwt.verify(token, this.dependencies.secret);
-            if (typeof payload === "string") {
-                throw new ApiError({
+            ApiError.handle([
+                {
+                    condition: typeof payload === "string",
                     message: "Sesión no válida",
                     status: 401,
                     apiError: routerSessionInvalid
-                });
-            }
+                }
+            ]);
 
             return payload as Payload;
         } catch (err) {

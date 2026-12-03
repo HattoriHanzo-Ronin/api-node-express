@@ -1,11 +1,10 @@
-import { WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import type { Server } from "node:http";
-import type { Socket } from "node:net";
 import type { RawData } from "ws";
 import type VncGateway from "../vnc-gateway.js";
-import type RouterSessionService from "../../../services/router-session-service.js";
+import type { AttachVncGatewayParams } from "../../../types/utils/vnc-gateway.js";
 import type { BridgeVncConnectionParams, NoVncGatewayDependencies } from "../../../types/utils/no-vnc-gateway.js";
-import { LOG_EVENT } from "../../../config/log-events.js";
+import LOG_EVENT from "../../../config/log-events.js";
 import ApiError from "../../error/api-error.js";
 import Logger from "../../logger/logger.js";
 
@@ -24,9 +23,16 @@ export default class NoVncGateway implements VncGateway<Server> {
         this.webSocketServer = new WebSocketServer({ noServer: true });
     }
 
-    attach({ server }: { server: Server }) {
+    attach({ server }: AttachVncGatewayParams<Server>) {
         server.on("upgrade", (request, socket, head) => {
-            const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+            let url;
+            try {
+                url = new URL(request.url ?? "/", "http://localhost");
+            } catch {
+                socket.destroy();
+                return;
+            }
+
             const match = url.pathname.match(/^\/vnc\/([^/]+)\/socket$/);
             if (!match) {
                 socket.destroy();
@@ -44,11 +50,34 @@ export default class NoVncGateway implements VncGateway<Server> {
         this.webSocketServer.close();
     }
 
+    /**
+     * Cancels pending connections and bridges viewer traffic while connected
+     *
+     * @param params.webSocket Viewer connection
+     * @param params.sessionId Session identifier
+     * @param params.token Viewer token
+     */
     private async bridge({ webSocket, sessionId, token }: BridgeVncConnectionParams): Promise<void> {
         const { vncSocketFailed, vncConnectionFailed, vncDisconnected } = LOG_EVENT;
         let failureLogged = false;
+        let vncSocket:
+            Awaited<ReturnType<NoVncGatewayDependencies["routerSessionService"]["openVncSocket"]>> | undefined;
+        const controller = new AbortController();
+        webSocket.once("close", (code) => {
+            controller.abort();
+            vncSocket?.destroy();
+            if (!failureLogged && (code === 1006 || code === 1011)) {
+                NoVncGateway.LOGGER.warn({
+                    event: vncDisconnected,
+                    message: "VNC WebSocket disconnected unexpectedly",
+                    context: `Session: ${sessionId}\nCode: ${code}`
+                });
+            }
+        });
         webSocket.on("error", (error) => {
             failureLogged = true;
+            controller.abort();
+            vncSocket?.destroy();
             NoVncGateway.LOGGER.error({
                 event: vncSocketFailed,
                 message: "VNC WebSocket failed",
@@ -56,10 +85,13 @@ export default class NoVncGateway implements VncGateway<Server> {
                 error
             });
         });
-        let vncSocket: Awaited<ReturnType<RouterSessionService<Socket>["openVncSocket"]>>;
         try {
-            vncSocket = await this.routerSessionService.openVncSocket({ sessionId, token });
+            vncSocket = await this.routerSessionService.openVncSocket({ sessionId, token, signal: controller.signal });
         } catch (error) {
+            if (controller.signal.aborted) {
+                return;
+            }
+
             if (!(error instanceof ApiError)) {
                 NoVncGateway.LOGGER.error({
                     event: vncConnectionFailed,
@@ -73,27 +105,26 @@ export default class NoVncGateway implements VncGateway<Server> {
             return;
         }
 
+        if (controller.signal.aborted || webSocket.readyState !== WebSocket.OPEN) {
+            vncSocket.destroy();
+            return;
+        }
+
+        const connectedSocket = vncSocket;
         webSocket.on("message", (data: RawData) => {
             this.routerSessionService.refresh({ sessionId });
-            vncSocket.write(NoVncGateway.toBuffer(data));
+            connectedSocket.write(NoVncGateway.toBuffer(data));
         });
-        webSocket.once("close", (code) => {
-            if (!failureLogged && (code === 1006 || code === 1011)) {
-                NoVncGateway.LOGGER.warn({
-                    event: vncDisconnected,
-                    message: "VNC WebSocket disconnected unexpectedly",
-                    context: `Session: ${sessionId}\nCode: ${code}`
-                });
-            }
-
-            vncSocket.destroy();
-        });
-        vncSocket.on("data", (data) => {
+        connectedSocket.on("data", (data) => {
             this.routerSessionService.refresh({ sessionId });
             webSocket.send(data);
         });
-        vncSocket.once("close", () => webSocket.close());
-        vncSocket.once("error", (error) => {
+        connectedSocket.once("close", () => webSocket.close());
+        connectedSocket.once("error", (error) => {
+            if (controller.signal.aborted || error.name === "AbortError") {
+                return;
+            }
+
             failureLogged = true;
             NoVncGateway.LOGGER.error({
                 event: vncSocketFailed,

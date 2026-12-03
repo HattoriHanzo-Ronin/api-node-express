@@ -1,5 +1,7 @@
 export type RouterClientType = "desktop" | "mobile";
+
 export type RouterTheme = "dark" | "light";
+
 export type RouterNavigationAction = "back" | "reload";
 
 export type RouterSessionStatus = {
@@ -42,10 +44,11 @@ export type RefreshRouterSessionParams = {
 export type OpenRouterSessionVncSocketParams = {
     sessionId: string;
     token: string;
+    signal?: AbortSignal;
 };
 
-export type SubscribeRouterSessionStatusParams = OpenRouterSessionVncSocketParams & {
+export type SubscribeRouterSessionStatusParams = Omit<OpenRouterSessionVncSocketParams, "signal"> & {
     listener: RouterSessionStatusListener;
 };
 
-export type MarkRouterSessionInteractionParams = OpenRouterSessionVncSocketParams;
+export type MarkRouterSessionInteractionParams = Omit<OpenRouterSessionVncSocketParams, "signal">;

@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { availableParallelism, totalmem } from "node:os";
-import { LOG_EVENT } from "../../config/log-events.js";
+import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../logger/logger.js";
 import type { ResourceMonitorDependencies, ResourcePeak, ResourceSample } from "../../types/utils/resource-monitor.js";
+
+const { resourceMonitorFailed, resourcePeak } = LOG_EVENT;
 
 /**
  * Reports peak container resources
@@ -20,6 +22,8 @@ export default class ResourceMonitor {
     private cpuPeak?: ResourcePeak;
     private memoryPeak?: ResourcePeak;
     private warned = false;
+    private generation = 0;
+    private stopped = false;
 
     constructor(dependencies: ResourceMonitorDependencies) {
         this.dependencies = dependencies;
@@ -33,6 +37,8 @@ export default class ResourceMonitor {
             return;
         }
 
+        this.stopped = false;
+        const generation = ++this.generation;
         this.interval = setInterval(() => void this.sample(), ResourceMonitor.SAMPLE_INTERVAL);
         this.interval.unref();
         if (!this.reportTimer) {
@@ -40,7 +46,7 @@ export default class ResourceMonitor {
         }
 
         void (this.pending ?? Promise.resolve()).then(() => {
-            if (this.interval && this.dependencies.activeSessions()) {
+            if (this.interval && generation === this.generation && this.dependencies.activeSessions()) {
                 this.previous = undefined;
                 void this.sample();
             }
@@ -51,6 +57,7 @@ export default class ResourceMonitor {
      * Pauses sampling when no sessions remain
      */
     pause(): void {
+        this.generation += 1;
         clearInterval(this.interval);
         this.interval = undefined;
         this.previous = undefined;
@@ -60,13 +67,16 @@ export default class ResourceMonitor {
      * Stops sampling and reports the remaining peak
      */
     async stop(): Promise<void> {
-        if (!this.interval && !this.reportTimer) {
+        if (this.stopped) {
             return;
         }
 
+        this.stopped = true;
+        this.generation += 1;
         clearInterval(this.interval);
         clearTimeout(this.reportTimer);
         this.interval = undefined;
+        this.reportTimer = undefined;
         await this.pending;
         this.report("shutdown");
     }
@@ -82,8 +92,11 @@ export default class ResourceMonitor {
         return this.pending;
     }
 
+    /**
+     * Discards stale samples before updating shared container peaks
+     */
     private async collect(): Promise<void> {
-        const sessions = this.dependencies.activeSessions();
+        const generation = this.generation;
         try {
             const { cpuUsage, cpuLimit, memoryBytes, memoryLimit } = await this.readUsage();
             if (
@@ -97,29 +110,42 @@ export default class ResourceMonitor {
                 throw new Error("Invalid container resource statistics");
             }
 
+            if (generation !== this.generation || !this.interval || this.stopped) {
+                return;
+            }
+
+            const sessions = this.dependencies.activeSessions();
+            if (!sessions) {
+                return;
+            }
+
             const time = performance.now();
             const timestamp = new Date().toISOString();
             const memory = memoryBytes / memoryLimit;
-            if (sessions > 0 && Number.isFinite(memory) && (!this.memoryPeak || memory > this.memoryPeak.value)) {
+            if (Number.isFinite(memory) && (!this.memoryPeak || memory > this.memoryPeak.value)) {
                 this.memoryPeak = { value: memory, sessions, timestamp };
             }
 
-            if (sessions > 0 && this.previous && time - this.previous.time >= 1_000) {
+            if (this.previous && time - this.previous.time >= ResourceMonitor.SAMPLE_INTERVAL) {
                 const cpu = (cpuUsage - this.previous.usage) / ((time - this.previous.time) * 1000 * cpuLimit);
                 if (Number.isFinite(cpu) && cpu >= 0 && (!this.cpuPeak || cpu > this.cpuPeak.value)) {
                     this.cpuPeak = { value: cpu, sessions, timestamp };
                 }
             }
 
-            if (!this.previous || time - this.previous.time >= 1_000) {
+            if (!this.previous || time - this.previous.time >= ResourceMonitor.SAMPLE_INTERVAL) {
                 this.previous = { usage: cpuUsage, time };
             }
 
             this.warned = false;
         } catch (error) {
+            if (generation !== this.generation || this.stopped) {
+                return;
+            }
+
             if (!this.warned) {
                 ResourceMonitor.LOGGER.warn({
-                    event: LOG_EVENT.resourceMonitorFailed,
+                    event: resourceMonitorFailed,
                     message: "Container resource usage is unavailable",
                     error
                 });
@@ -128,6 +154,11 @@ export default class ResourceMonitor {
         }
     }
 
+    /**
+     * Reads cgroup v2 statistics with a cgroup v1 fallback
+     *
+     * @returns Container CPU and memory measurements
+     */
     private async readUsage(): Promise<ResourceSample> {
         try {
             const [stat, maximum, memory, limit] = await Promise.all([
@@ -161,7 +192,14 @@ export default class ResourceMonitor {
         }
     }
 
+    /**
+     * Schedules the next report using the server clock
+     */
     private scheduleReport(): void {
+        if (this.stopped) {
+            return;
+        }
+
         const next = new Date();
         next.setHours(this.dependencies.reportHour, 0, 0, 0);
         if (next.getTime() <= Date.now()) {
@@ -170,6 +208,10 @@ export default class ResourceMonitor {
 
         this.reportTimer = setTimeout(() => {
             void (this.interval ? this.sample() : Promise.resolve()).then(() => {
+                if (this.stopped) {
+                    return;
+                }
+
                 this.report("scheduled");
                 this.scheduleReport();
             });
@@ -177,6 +219,11 @@ export default class ResourceMonitor {
         this.reportTimer.unref();
     }
 
+    /**
+     * Reports and resets the peaks accumulated during active sessions
+     *
+     * @param reason Report trigger
+     */
     private report(reason: string): void {
         if (!this.cpuPeak && !this.memoryPeak) {
             return;
@@ -189,7 +236,7 @@ export default class ResourceMonitor {
             ? `${this.memoryPeak.value * 100}% (sessions: ${this.memoryPeak.sessions}, at: ${this.memoryPeak.timestamp})`
             : "unavailable";
         ResourceMonitor.LOGGER.info({
-            event: LOG_EVENT.resourcePeak,
+            event: resourcePeak,
             message: "Router panel container resource peak",
             context: `Reason: ${reason}\nCPU peak: ${cpu}\nCPU limit reached: ${this.cpuPeak ? this.cpuPeak.value >= 1 : "unknown"}\nMemory peak: ${memory}\nMemory limit reached: ${this.memoryPeak ? this.memoryPeak.value >= 1 : "unknown"}\nSampling interval: ${ResourceMonitor.SAMPLE_INTERVAL} ms`
         });

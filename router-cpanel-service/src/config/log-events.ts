@@ -7,6 +7,7 @@ const LOG_EVENT = Object.freeze({
     sessionCreated: "router.session.created",
     sessionClosed: "router.session.closed",
     sessionNavigated: "router.session.navigated",
+    sessionProcessFailed: "router.session.process_failed",
     sessionCleanupFailed: "router.session.cleanup_failed",
     sessionAutofillFailed: "router.session.autofill_failed",
     sessionOperationFailed: "router.session.operation_failed",
@@ -17,4 +18,4 @@ const LOG_EVENT = Object.freeze({
     resourceMonitorFailed: "router.resources.unavailable"
 } as const);
 
-export { LOG_EVENT };
+export default LOG_EVENT;
