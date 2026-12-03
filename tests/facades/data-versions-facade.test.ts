@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DefaultDataVersionsFacade from "../../src/facades/impl/default-data-versions-facade.js";
 
-const createServiceMock = () => ({ getById: vi.fn(), getByIds: vi.fn() });
+const createServiceMock = () => ({ getById: vi.fn(), getByIds: vi.fn(), getChanged: vi.fn() });
 const createMapperMock = () => ({ versionsToDomain: vi.fn() });
 
 describe("DataVersionsFacade", () => {

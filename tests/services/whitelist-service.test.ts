@@ -74,10 +74,10 @@ describe("WhitelistService", () => {
             expect(whitelistModel.delete).toHaveBeenCalledWith(data);
         });
 
-        it("should fail if whitelist entry does not exist", async () => {
+        it("returns null if the whitelist entry does not exist", async () => {
             const data = { clientTx: {}, routerId: "router-1", mac: "AA:BB:CC:DD:EE:01" };
             whitelistModel.delete.mockResolvedValue(null);
-            await expect(whitelistService.delete(data)).rejects.toThrow("El dispositivo no se encuentra autorizado");
+            await expect(whitelistService.delete(data)).resolves.toBeNull();
         });
     });
 });

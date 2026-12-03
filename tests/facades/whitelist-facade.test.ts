@@ -22,8 +22,14 @@ describe("WhitelistFacade", () => {
     let devicesFacade: ReturnType<typeof createDevicesFacadeMock>;
     let routerAutomation: ReturnType<typeof createRouterAutomationMock>;
     let socketSessionsFacade: ReturnType<typeof createSocketSessionsMock>;
+    let dataVersionsFacade: { getById: ReturnType<typeof vi.fn>; getChanged: ReturnType<typeof vi.fn> };
     let whitelistFacade: WhitelistFacade<object>;
-    const tx = async <Result>(cb: (clientTx: object) => Result | Promise<Result>): Promise<Result> => cb({});
+    const clientTx = {};
+    const tx = async <Result>(cb: (clientTx: object) => Result | Promise<Result>): Promise<Result> => {
+        const result = await cb(clientTx);
+        expect(socketSessionsFacade.notify).not.toHaveBeenCalled();
+        return result;
+    };
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -31,10 +37,12 @@ describe("WhitelistFacade", () => {
         devicesFacade = createDevicesFacadeMock();
         routerAutomation = createRouterAutomationMock();
         socketSessionsFacade = createSocketSessionsMock();
+        dataVersionsFacade = { getById: vi.fn(), getChanged: vi.fn().mockResolvedValue({ whitelist: "6" }) };
         whitelistFacade = new WhitelistFacade({
             whitelistService,
             devicesFacade,
             routerAutomation,
+            dataVersionsFacade,
             socketSessionsFacade,
             tx
         } as unknown as WhitelistFacadeDependencies<object>);
@@ -72,7 +80,8 @@ describe("WhitelistFacade", () => {
             name: "Desktop",
             mac: "AA:BB:CC:DD:EE:01"
         });
-        expect(socketSessionsFacade.notify).toHaveBeenCalledWith({ entities: ["whitelist"] });
+        expect(dataVersionsFacade.getChanged).toHaveBeenCalledWith({ clientTx });
+        expect(socketSessionsFacade.notify).toHaveBeenCalledWith({ versions: { whitelist: "6" } });
         expect(logger.info).toHaveBeenCalledWith(
             expect.objectContaining({
                 event: "whitelist.operation.completed",
@@ -108,7 +117,39 @@ describe("WhitelistFacade", () => {
             key: "white_list_1",
             mac: "AA:BB:CC:DD:EE:01"
         });
-        expect(socketSessionsFacade.notify).toHaveBeenCalledWith({ entities: ["whitelist"] });
+        expect(dataVersionsFacade.getChanged).toHaveBeenCalledWith({ clientTx });
+        expect(socketSessionsFacade.notify).toHaveBeenCalledWith({ versions: { whitelist: "6" } });
+    });
+
+    it("returns the device and MAC when the entry is already absent", async () => {
+        const allowedDevice = { id: "device-1", mac: "AA:BB:CC:DD:EE:01" };
+        devicesFacade.getById
+            .mockResolvedValueOnce({ id: allowedDevice.id, name: "Desktop", connections: [{ mac: allowedDevice.mac }] })
+            .mockResolvedValueOnce({ id: "router-1", name: "Router", model: "TP-Link Archer AX53" });
+        whitelistService.delete.mockResolvedValue(null);
+
+        await expect(whitelistFacade.delete({ routerId: "router-1", allowedDevice })).resolves.toEqual(allowedDevice);
+        expect(routerAutomation.mock.results[0].value.delete).not.toHaveBeenCalled();
+        expect(socketSessionsFacade.notify).not.toHaveBeenCalled();
+    });
+
+    it("leaves the router untouched if reading the transaction version fails", async () => {
+        const mac = "AA:BB:CC:DD:EE:01";
+        const failure = new Error("Version read failed");
+        devicesFacade.getById
+            .mockResolvedValueOnce({ id: "device-1", name: "Desktop", connections: [{ mac, ctype: "LAN" }] })
+            .mockResolvedValueOnce({ id: "router-1", name: "Router", model: "TP-Link Archer AX53" });
+        whitelistService.getKey.mockResolvedValue("white_list_1");
+        dataVersionsFacade.getChanged.mockRejectedValue(failure);
+
+        await expect(
+            whitelistFacade.create({ routerId: "router-1", allowedDevice: { id: "device-1", mac } })
+        ).rejects.toBe(failure);
+
+        const { create, delete: remove } = routerAutomation.mock.results[0].value;
+        expect(create).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        expect(socketSessionsFacade.notify).not.toHaveBeenCalled();
     });
 
     it("should fail when mac does not belong to allowed device", async () => {

@@ -9,11 +9,13 @@ vi.mock("../../src/utils/logger/logger.js", () => {
 import RefreshTokensService from "../../src/services/impl/default-refresh-tokens-service.js";
 import PostgresErrors from "../../src/utils/error/postgres/postgres-errors.js";
 
-const createRefreshTokensModelMock = () => ({ getByToken: vi.fn(), insert: vi.fn(), delete: vi.fn() });
+const createRefreshTokensModelMock = () => ({ insert: vi.fn(), delete: vi.fn() });
 
 describe("RefreshTokensService", () => {
     let refreshTokensModel: ReturnType<typeof createRefreshTokensModelMock>;
-    let refreshTokensService: RefreshTokensService;
+    let refreshTokensService: RefreshTokensService<object>;
+
+    const clientTx = {};
 
     beforeEach(() => {
         refreshTokensModel = createRefreshTokensModelMock();
@@ -23,26 +25,12 @@ describe("RefreshTokensService", () => {
         });
     });
 
-    describe("getByToken", () => {
-        it("should validate an existing refresh token", async () => {
-            refreshTokensModel.getByToken.mockResolvedValue({ user_id: "1", token: "refresh-token" });
-            await expect(refreshTokensService.getByToken({ token: "refresh-token" })).resolves.toBeUndefined();
-            expect(refreshTokensModel.getByToken).toHaveBeenCalledWith({ token: "refresh-token" });
-        });
-
-        it("should fail if refresh token does not exist", async () => {
-            refreshTokensModel.getByToken.mockResolvedValue(null);
-            await expect(refreshTokensService.getByToken({ token: "refresh-token" })).rejects.toThrow(
-                "Token no válido"
-            );
-        });
-    });
-
     describe("create", () => {
-        it("should create a refresh token", async () => {
+        it("passes the transaction client when creating a refresh token", async () => {
             refreshTokensModel.insert.mockResolvedValue(null);
-            await refreshTokensService.create({ userId: "1", token: "refresh-token" });
+            await refreshTokensService.create({ clientTx, userId: "1", token: "refresh-token" });
             expect(refreshTokensModel.insert).toHaveBeenCalledWith({
+                clientTx,
                 refreshToken: { user_id: "1", token: "refresh-token" }
             });
         });
@@ -56,6 +44,19 @@ describe("RefreshTokensService", () => {
             );
         });
 
+        it("rejects issuance when the database trigger refuses to create the token", async () => {
+            refreshTokensModel.insert.mockRejectedValue(
+                Object.assign(new DatabaseError("User is inactive", 0, "error"), {
+                    code: "23514",
+                    constraint: "refresh_tokens_user_active"
+                })
+            );
+
+            await expect(
+                refreshTokensService.create({ clientTx, userId: "1", token: "refresh-token" })
+            ).rejects.toMatchObject({ status: 401 });
+        });
+
         it("should rethrow unexpected errors", async () => {
             refreshTokensModel.insert.mockRejectedValue(new Error("Database error"));
             await expect(refreshTokensService.create({ userId: "1", token: "refresh-token" })).rejects.toThrow(
@@ -65,10 +66,19 @@ describe("RefreshTokensService", () => {
     });
 
     describe("delete", () => {
-        it("should delete a refresh token", async () => {
-            refreshTokensModel.delete.mockResolvedValue(null);
-            await expect(refreshTokensService.delete({ token: "refresh-token" })).resolves.toBeNull();
-            expect(refreshTokensModel.delete).toHaveBeenCalledWith({ token: "refresh-token" });
+        it("returns the owner identifier of the deleted refresh token", async () => {
+            refreshTokensModel.delete.mockResolvedValue({ user_id: "1" });
+            await expect(refreshTokensService.delete({ clientTx, token: "refresh-token" })).resolves.toEqual({
+                user_id: "1"
+            });
+            expect(refreshTokensModel.delete).toHaveBeenCalledWith({ clientTx, token: "refresh-token" });
+        });
+
+        it("propagates deletion failures", async () => {
+            const error = new Error("Database error");
+            refreshTokensModel.delete.mockRejectedValue(error);
+
+            await expect(refreshTokensService.delete({ clientTx, token: "refresh-token" })).rejects.toBe(error);
         });
     });
 });

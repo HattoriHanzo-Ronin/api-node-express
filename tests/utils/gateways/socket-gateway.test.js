@@ -34,6 +34,17 @@ describe("SocketEventsGateway", () => {
         await new Promise((resolve) => server.close(resolve));
     });
 
+    it("closes the socket when the upgrade URL cannot be parsed", () => {
+        const parse = vi.spyOn(URL, "parse").mockReturnValueOnce(null);
+        const socket = { destroy: vi.fn() };
+        try {
+            server.emit("upgrade", { url: "/events/session-id", headers: {} }, socket, Buffer.alloc(0));
+            expect(socket.destroy).toHaveBeenCalledOnce();
+        } finally {
+            parse.mockRestore();
+        }
+    });
+
     it("should authenticate and subscribe from the first message", async () => {
         const webSocket = await openSocket(`${origin}/events/session-id`);
         webSocket.send(JSON.stringify({ accessToken: "access-token", entities: ["devices"] }));
