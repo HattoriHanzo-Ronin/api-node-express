@@ -40,6 +40,12 @@ export default class DefaultDataVersionsFacade<Transaction = unknown> implements
         return this.dependencies.dataVersionsService.getById({ id });
     }
 
+    /**
+     * Returns the versions written in the current transaction
+     *
+     * @param params.clientTx Transaction client
+     * @returns Changed versions
+     */
     async getChanged(params: ChangedDataVersionsParams<Transaction>) {
         const { dataVersionsMapper, dataVersionsService } = this.dependencies;
         return dataVersionsMapper.versionsToDomain(await dataVersionsService.getChanged(params));
