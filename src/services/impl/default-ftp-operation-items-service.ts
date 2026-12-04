@@ -70,10 +70,11 @@ export default class DefaultFtpOperationItemsService<Transaction> implements Ftp
      *
      * @param params.id Item identifier
      * @param params.status Item status
+     * @param [params.clientTx] Transaction for the update
      * @returns Updated item or null
      */
-    async updateStatus({ id, status }: FtpOperationItemStatusUpdate) {
-        return this.ftpOperationItemsModel.updateStatus({ id, status });
+    async updateStatus(params: FtpOperationItemStatusUpdate<Transaction>) {
+        return this.ftpOperationItemsModel.updateStatus(params);
     }
 
     /**

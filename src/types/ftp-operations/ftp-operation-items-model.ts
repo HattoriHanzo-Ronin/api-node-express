@@ -30,7 +30,8 @@ export type FtpOperationItemInsert<Transaction> = {
     items: Omit<FtpOperationItem, "id" | "status">[];
 };
 
-export type FtpOperationItemStatusUpdate = FtpOperationItemId & Pick<FtpOperationItem, "status">;
+export type FtpOperationItemStatusUpdate<Transaction> = FtpOperationItemId &
+    Pick<FtpOperationItem, "status"> & { clientTx?: Transaction };
 
 export type FtpOperationItemDestinationUpdate<Transaction> = FtpOperationItemId &
     Pick<FtpOperationItem, "destination_path"> &
