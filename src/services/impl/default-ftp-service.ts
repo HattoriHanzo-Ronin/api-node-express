@@ -2279,14 +2279,6 @@ export default class DefaultFtpService implements FtpService<
                 signal: AbortSignal.any([signal, AbortSignal.timeout(ftpMediaSessionTimeout)])
             });
             if (!response.ok) {
-                if (response.status >= 500) {
-                    DefaultFtpService.LOGGER.warn({
-                        event: backgroundFailed,
-                        message: "Thumbnail service request failed",
-                        context: `Request: ${id}\nBatch: ${batchId}\nHTTP status: ${response.status}`
-                    });
-                }
-
                 return null;
             }
 
