@@ -38,6 +38,12 @@ export default class DefaultDataVersionsService<Transaction = unknown> implement
         return this.dataVersionsModel.getByIds(params);
     }
 
+    /**
+     * Returns the versions written in the current transaction
+     *
+     * @param params.clientTx Transaction client
+     * @returns Changed versions
+     */
     async getChanged(params: ChangedDataVersionsParams<Transaction>) {
         return this.dataVersionsModel.getChanged(params);
     }
