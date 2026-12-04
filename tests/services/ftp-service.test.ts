@@ -550,6 +550,24 @@ describe("FtpService", () => {
             await ftpService.getThumbnails({ dir: "media", names: ["photo.PNG"], authUser, callback: vi.fn() });
         });
 
+        it("leaves logging of generator HTTP errors to the generator", async () => {
+            vi.stubGlobal(
+                "fetch",
+                vi.fn(async (url: string) => {
+                    if (url.endsWith("/batches")) {
+                        return new Response(null, { status: 204 });
+                    }
+
+                    return Response.json({ code: "THUMBNAIL_GENERATION_FAILED" }, { status: 500 });
+                })
+            );
+            const callback = vi.fn();
+            await ftpService.getThumbnails({ dir: "media", names: ["photo.PNG"], authUser, callback });
+            expect(callback).toHaveBeenCalledWith({ name: "photo.PNG", thumbnail: null });
+            expect(logger.warn).not.toHaveBeenCalled();
+            expect(logger.error).not.toHaveBeenCalled();
+        });
+
         it("returns null when the generator response exceeds the allowed size", async () => {
             vi.stubGlobal(
                 "fetch",
@@ -1862,7 +1880,7 @@ describe("FtpService", () => {
             expect(execute).toHaveBeenCalledWith(expect.objectContaining({ pool: "transfer" }));
         });
 
-        it("lists the upload destination once after both writes and reuses the result on completion", async () => {
+        it("finishes concurrent upload entries without capturing an early directory listing", async () => {
             const session = await ftpService.createUpload({
                 dir: "upload",
                 entries: [
@@ -1890,23 +1908,21 @@ describe("FtpService", () => {
             await first;
             expect(mockClient.list).not.toHaveBeenCalledWith("upload");
 
-            const entries = [{ name: "photos" }];
-            const execute = vi.spyOn(ftpConnectionManager, "execute");
-            mockClient.list.mockResolvedValueOnce(entries);
             b.end("b");
             await second;
-            expect(mockClient.list.mock.calls.filter(([dir]) => dir === "upload")).toHaveLength(1);
+            expect(mockClient.list).not.toHaveBeenCalledWith("upload");
 
             const onComplete = vi.fn(async () => {});
             await ftpService.completeUpload({ id: session.id, authUser, onComplete });
-            expect(onComplete).toHaveBeenCalledExactlyOnceWith({ dir: "upload", entries });
-            expect(execute).not.toHaveBeenCalled();
+            expect(onComplete).toHaveBeenCalledExactlyOnceWith({
+                dir: "upload",
+                onConnectionFailure: expect.any(Function)
+            });
         });
 
-        it("lists a directory-only upload before releasing its preparation connection", async () => {
+        it("completes a directory-only upload", async () => {
             const execute = vi.spyOn(ftpConnectionManager, "execute");
-            const entries = [{ name: "empty" }];
-            mockClient.list.mockResolvedValueOnce([]).mockResolvedValueOnce(entries);
+            mockClient.list.mockResolvedValueOnce([]);
             const session = await ftpService.createUpload({
                 dir: "upload",
                 entries: [{ path: "empty", type: "DIR" }],
@@ -1916,7 +1932,10 @@ describe("FtpService", () => {
             await ftpService.completeUpload({ id: session.id, authUser, onComplete });
 
             expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pool: "transfer" }));
-            expect(onComplete).toHaveBeenCalledExactlyOnceWith({ dir: "upload", entries });
+            expect(onComplete).toHaveBeenCalledExactlyOnceWith({
+                dir: "upload",
+                onConnectionFailure: expect.any(Function)
+            });
         });
 
         it("should reject completion while files are pending", async () => {
