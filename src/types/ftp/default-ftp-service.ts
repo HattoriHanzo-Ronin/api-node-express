@@ -54,7 +54,6 @@ export type FtpUploadState = {
     onExpired?: (params: { id: string }) => Promise<void>;
     startedRoots: Set<string>;
     appliedRoots: Set<string>;
-    finalListing?: { entries?: FtpSourceEntry[] };
     cancelled?: boolean;
     connectionLost?: boolean;
     protectedDirs: string[];
@@ -77,8 +76,8 @@ export type FtpDownloadState = {
     cancelled?: boolean;
 };
 
-export type FtpCompleteUploadInput = Omit<FtpCompleteUploadParams<unknown, FtpSourceEntry>, "onComplete"> &
-    Partial<Pick<FtpCompleteUploadParams<unknown, FtpSourceEntry>, "onComplete">>;
+export type FtpCompleteUploadInput = Omit<FtpCompleteUploadParams<unknown>, "onComplete"> &
+    Partial<Pick<FtpCompleteUploadParams<unknown>, "onComplete">>;
 
 export type FtpTransferCleanupParams = { session?: FtpTransferState };
 
@@ -154,8 +153,6 @@ export type FtpRangeParams = { source?: string; size: number };
 export type FtpRange = { start: number; end: number; partial: boolean };
 
 export type FtpAvailableNameParams = { name: string; list: Array<{ name: string }> };
-
-export type FtpUploadListingParams = { client: SftpClient; session: FtpUploadState };
 
 export type FtpChunkCounterParams = { entry: FtpUploadEntry; offset: number; maxSize: number };
 

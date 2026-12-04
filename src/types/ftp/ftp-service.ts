@@ -122,8 +122,8 @@ export type FtpUploadRollbackResult = {
     sizeBytes: number;
 };
 
-export type FtpCompleteUploadParams<Result, SourceEntry> = FtpTransferParams & {
-    onComplete: (params: { dir: string; entries: SourceEntry[] }) => Promise<Result>;
+export type FtpCompleteUploadParams<Result> = FtpTransferParams & {
+    onComplete: (params: Pick<FtpDirectoryListParams, "dir" | "onConnectionFailure">) => Promise<Result>;
 };
 
 export type FtpTransferFileParams = FtpTransferParams & { entryPath: string; offset?: number };
