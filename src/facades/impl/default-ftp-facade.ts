@@ -565,7 +565,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             return await this.dependencies.ftpService.completeUpload<FtpDirectoryResponse>({
                 id,
                 authUser,
-                onComplete: async ({ dir, entries }) => {
+                onComplete: async ({ dir, onConnectionFailure }) => {
                     ApiError.handle([
                         {
                             condition: this.completingUploads.has(id) || this.uploadRollbacks.has(id),
@@ -576,7 +576,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     ]);
                     completing = true;
                     this.completingUploads.add(id);
-                    const result = await this.listDirectory({ dir, authUser, list: async () => entries });
+                    const result = await this.listDirectory({ dir, authUser, pool: "transfer", onConnectionFailure });
                     const operation = this.uploadOperations.get(id);
                     if (operation && operation.ownerId === authUser.id) {
                         await this.dependencies.ftpOperationsFacade.updateStatus({

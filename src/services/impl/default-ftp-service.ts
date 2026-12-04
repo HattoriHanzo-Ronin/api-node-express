@@ -15,7 +15,6 @@ import type {
     FtpMediaState,
     FtpUploadState,
     FtpUploadEntry,
-    FtpUploadListingParams,
     FtpDownloadState,
     FtpDownloadCompletionParams,
     FtpTransferCancellationLog,
@@ -1419,7 +1418,6 @@ export default class DefaultFtpService implements FtpService<
                     }
 
                     DefaultFtpService.ensureUploadActive(session);
-                    await DefaultFtpService.captureUploadListing({ client, session });
                     const timeout = setTimeout(
                         () => void this.expireTransfer({ id }).catch(DefaultFtpService.logBackgroundFailure),
                         ftpTransferSessionTimeout
@@ -1504,7 +1502,6 @@ export default class DefaultFtpService implements FtpService<
         session.activeUploads.add(upload.promise);
         entry.uploading = true;
         entry.uploaded = false;
-        session.finalListing = undefined;
         session.activeStreams.add(uploadedFile.stream);
         try {
             let remotePath =
@@ -1591,7 +1588,6 @@ export default class DefaultFtpService implements FtpService<
                         }
 
                         entry.uploaded = uploaded;
-                        await DefaultFtpService.captureUploadListing({ client, session });
                         return { nextOffset: entry.receivedBytes };
                     }
                 });
@@ -1654,25 +1650,22 @@ export default class DefaultFtpService implements FtpService<
      * Completes an upload and returns its destination callback result
      *
      * @param params.id Session identifier
-     * @param {FtpCompleteUploadParams<Result, FtpSourceEntry>["authUser"]} params.authUser Authenticated user
-     * @param params.onComplete Completion callback with the saved destination listing
+     * @param {FtpCompleteUploadParams<Result>["authUser"]} params.authUser Authenticated user
+     * @param params.onComplete Completion callback with the destination directory
      * @returns Completion callback result
      */
-    async completeUpload<Result>(params: FtpCompleteUploadParams<Result, FtpSourceEntry>): Promise<Result>;
+    async completeUpload<Result>(params: FtpCompleteUploadParams<Result>): Promise<Result>;
     async completeUpload({
         id,
         authUser,
         onComplete = async ({ dir }) => ({ dir })
     }: FtpCompleteUploadInput): Promise<unknown> {
         const session = this.getTransferSession({ id, type: FTP_TRANSFER_TYPE.upload, ownerId: authUser.id });
-        const entries = session.finalListing?.entries;
         ApiError.handle([
             {
-                condition:
-                    !entries ||
-                    [...session.entries.values()].some(
-                        (entry) => !entry.uploaded || (entry.type === fileType && entry.uploading)
-                    ),
+                condition: [...session.entries.values()].some(
+                    (entry) => !entry.uploaded || (entry.type === fileType && entry.uploading)
+                ),
                 message: "La subida contiene archivos pendientes",
                 status: 409,
                 apiError: ftpUploadFailed
@@ -1680,7 +1673,12 @@ export default class DefaultFtpService implements FtpService<
         ]);
         clearTimeout(session.timeout);
         try {
-            const result = await onComplete({ dir: session.dir, entries: entries! });
+            const result = await onComplete({
+                dir: session.dir,
+                onConnectionFailure: () => {
+                    session.connectionLost = true;
+                }
+            });
             this.transferSessions.delete(id);
             const size = DefaultFtpService.transferSize({ session });
             DefaultFtpService.LOGGER.info({
@@ -1689,6 +1687,17 @@ export default class DefaultFtpService implements FtpService<
                 context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: upload\nSize: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
             });
             return result;
+        } catch (error) {
+            if (!session.connectionLost) {
+                throw error;
+            }
+
+            throw DefaultFtpService.ftpError({
+                message: "Error al completar la subida",
+                apiError: ftpUploadFailed,
+                cause: error,
+                context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: upload`
+            });
         } finally {
             if (!this.transferSessions.has(id)) {
                 this.releaseUploadLocks(session);
@@ -2385,15 +2394,6 @@ export default class DefaultFtpService implements FtpService<
         }
 
         return `${baseName} (${copy})${extension}`;
-    }
-
-    private static async captureUploadListing({ client, session }: FtpUploadListingParams): Promise<void> {
-        if (!session.finalListing && [...session.entries.values()].every(({ uploaded }) => uploaded)) {
-            const listing: NonNullable<FtpUploadState["finalListing"]> = {};
-            session.finalListing = listing;
-            listing.entries = await client.list(session.dir);
-            DefaultFtpService.ensureUploadActive(session);
-        }
     }
 
     private static createChunkCounter({ entry, offset, maxSize }: FtpChunkCounterParams): FtpChunkCounter {

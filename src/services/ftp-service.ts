@@ -205,10 +205,10 @@ export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thu
      *
      * @param params.id Session identifier
      * @param params.authUser Authenticated user
-     * @param params.onComplete Completion callback with the saved destination listing
+     * @param params.onComplete Completion callback with the destination directory
      * @returns Completion callback result
      */
-    completeUpload<Result>(params: FtpCompleteUploadParams<Result, SourceEntry>): Promise<Result>;
+    completeUpload<Result>(params: FtpCompleteUploadParams<Result>): Promise<Result>;
 
     /**
      * Cancels a transfer session
