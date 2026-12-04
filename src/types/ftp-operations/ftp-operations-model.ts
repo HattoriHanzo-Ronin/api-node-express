@@ -27,6 +27,8 @@ export type FtpOperationStatusUpdate = FtpOperationId & Pick<FtpOperation, "stat
 
 export type FtpOperationStatusUpdateTransaction<Transaction> = FtpOperationStatusUpdate & { clientTx: Transaction };
 
+export type FtpOperationStatusesUpdate = Pick<FtpOperationStatusUpdate, "status"> & { ids: FtpOperation["id"][] };
+
 export type FtpOperationsFilter = {
     statuses?: FtpOperationStatus[];
     parentId?: string;

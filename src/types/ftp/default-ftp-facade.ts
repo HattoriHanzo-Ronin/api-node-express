@@ -1,3 +1,4 @@
+import type { FtpMoveResponse } from "./ftp-facade.js";
 import type { WebSocket } from "ws";
 import type Cache from "../../utils/cache/cache.js";
 import type FtpService from "../../services/ftp-service.js";
@@ -116,6 +117,8 @@ export type FtpMoveRollback = FtpMoveOperation &
 export type FtpMoveItemTracking = Pick<FtpMoveOperation, "items">;
 
 export type FtpMoveDirectories = Pick<FtpMoveExecution, "dir" | "destination" | "authUser">;
+
+export type FtpMoveDirectoryNotification = FtpMoveDirectories & { result: FtpMoveResponse };
 
 export type FtpMoveDirectoryRefresh = FtpMoveDirectories & FtpTransferCompletion<FtpSourceEntry>;
 

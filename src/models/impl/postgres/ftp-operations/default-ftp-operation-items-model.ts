@@ -92,10 +92,15 @@ export default class DefaultFtpOperationItemsModel {
      *
      * @param params.id Item identifier
      * @param params.status Item status
+     * @param [params.clientTx] Transaction for the update
      * @returns Updated item or null
      */
-    static async updateStatus({ id, status }: FtpOperationItemStatusUpdate): Promise<FtpOperationItemId | null> {
-        return DefaultFtpOperationItemsModel.CLIENT.oneOrNone<FtpOperationItemId>(
+    static async updateStatus({
+        id,
+        status,
+        clientTx
+    }: FtpOperationItemStatusUpdate<ITask<unknown>>): Promise<FtpOperationItemId | null> {
+        return (clientTx ?? DefaultFtpOperationItemsModel.CLIENT).oneOrNone<FtpOperationItemId>(
             "update ftp_operation_items set status = $2 where id = $1 returning id",
             [id, status]
         );

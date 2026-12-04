@@ -198,10 +198,11 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
      *
      * @param params.id Item identifier
      * @param params.status Item status
+     * @param [params.clientTx] Transaction for the update
      * @returns Updated item or null
      */
-    async updateItemStatus({ id, status }: FtpOperationItemStatusUpdate) {
-        return this.dependencies.ftpOperationItemsService.updateStatus({ id, status });
+    async updateItemStatus(params: FtpOperationItemStatusUpdate<Transaction>) {
+        return this.dependencies.ftpOperationItemsService.updateStatus(params);
     }
 
     /**
