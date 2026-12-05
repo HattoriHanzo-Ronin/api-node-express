@@ -27,6 +27,31 @@ const FTP_OPERATION_ITEM_STATUS = Object.freeze({
     restoring: "RESTORING",
     restored: "RESTORED"
 } as const);
+
+const DEVICE_OPERATION_TYPE = Object.freeze({
+    create: "CREATE",
+    update: "UPDATE",
+    delete: "DELETE",
+    whitelistCreate: "WHITELIST_CREATE",
+    whitelistDelete: "WHITELIST_DELETE"
+} as const);
+const DEVICE_OPERATION_STATUS = Object.freeze({
+    pending: "PENDING",
+    inProgress: "IN_PROGRESS",
+    completed: "COMPLETED",
+    rollingBack: "ROLLING_BACK",
+    failed: "FAILED"
+} as const);
+const DEVICE_OPERATION_ITEM_ACTION = Object.freeze({ add: "ADD", delete: "DEL" } as const);
+const DEVICE_OPERATION_ITEM_STATUS = Object.freeze({
+    pending: "PENDING",
+    inProgress: "IN_PROGRESS",
+    completed: "COMPLETED",
+    rollingBack: "ROLLING_BACK",
+    rolledBack: "ROLLED_BACK",
+    failed: "FAILED"
+} as const);
+
 const SOCKET_ENTITY = Object.freeze({
     devices: "devices",
     whitelist: "whitelist",
@@ -45,6 +70,10 @@ export {
     FTP_OPERATION_ITEM_STATUS,
     CONNECTION_TYPE,
     DEVICE_TYPE,
+    DEVICE_OPERATION_TYPE,
+    DEVICE_OPERATION_STATUS,
+    DEVICE_OPERATION_ITEM_ACTION,
+    DEVICE_OPERATION_ITEM_STATUS,
     SOCKET_ENTITY,
     USER_ROLE,
     ROUTER_CPANEL_ACTION,
