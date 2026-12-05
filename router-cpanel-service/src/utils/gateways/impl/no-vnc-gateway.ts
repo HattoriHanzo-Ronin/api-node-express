@@ -23,11 +23,6 @@ export default class NoVncGateway implements VncGateway<Server> {
         this.webSocketServer = new WebSocketServer({ noServer: true });
     }
 
-    /**
-     * Attaches the VNC WebSocket upgrade handler to a HTTP server
-     *
-     * @param params.server HTTP server
-     */
     attach({ server }: AttachVncGatewayParams<Server>) {
         server.on("upgrade", (request, socket, head) => {
             let url;
@@ -50,21 +45,11 @@ export default class NoVncGateway implements VncGateway<Server> {
         });
     }
 
-    /**
-     * Closes every active WebSocket
-     */
     close() {
         this.webSocketServer.clients.forEach((client) => client.close());
         this.webSocketServer.close();
     }
 
-    /**
-     * Cancels pending connections and bridges viewer traffic while connected
-     *
-     * @param params.webSocket Viewer connection
-     * @param params.sessionId Session identifier
-     * @param params.token Viewer token
-     */
     private async bridge({ webSocket, sessionId, token }: BridgeVncConnectionParams): Promise<void> {
         const { vncSocketFailed, vncConnectionFailed, vncDisconnected } = LOG_EVENT;
         let failureLogged = false;

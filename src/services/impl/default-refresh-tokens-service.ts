@@ -11,13 +11,6 @@ import type { CreateRefreshTokenParams } from "../../types/refresh-tokens/refres
 export default class DefaultRefreshTokensService<Transaction> implements RefreshTokensService<Transaction> {
     constructor(private readonly dependencies: RefreshTokensServiceDependencies<Transaction>) {}
 
-    /**
-     * Creates a refresh token
-     *
-     * @param params.userId User identifier
-     * @param params.token Refresh token
-     * @param [params.clientTx] Transaction client
-     */
     async create({ userId, token, clientTx }: CreateRefreshTokenParams<Transaction>) {
         try {
             await this.dependencies.refreshTokensModel.insert({ clientTx, refreshToken: { user_id: userId, token } });
@@ -27,13 +20,6 @@ export default class DefaultRefreshTokensService<Transaction> implements Refresh
         }
     }
 
-    /**
-     * Deletes a refresh token
-     *
-     * @param params.token Refresh token
-     * @param [params.clientTx] Transaction client
-     * @returns Deleted token owner or null
-     */
     async delete(params: DeleteRefreshTokenParams<Transaction>) {
         return this.dependencies.refreshTokensModel.delete(params);
     }

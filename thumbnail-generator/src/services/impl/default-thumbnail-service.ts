@@ -77,14 +77,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
     private readonly sampleBatches = new Set<string>();
     private sampleUnbatchedWork = false;
 
-    /**
-     * Creates a JPEG thumbnail from a media session
-     *
-     * @param params.id Media session identifier
-     * @param [params.batchId] Batch identifier
-     * @param [params.signal] Request cancellation signal
-     * @returns JPEG thumbnail
-     */
     create({ id, batchId, signal }: CreateThumbnailParams) {
         return new Promise<Buffer>((resolve, reject) => {
             const job: ThumbnailJob = {
@@ -118,13 +110,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         });
     }
 
-    /**
-     * Registers a thumbnail batch
-     *
-     * @param params.id Batch identifier
-     * @param params.userId User identifier
-     * @param params.files Media identifiers and sizes
-     */
     registerBatch({ id, userId, files }: RegisterThumbnailBatchParams) {
         const batch: ThumbnailBatch = {
             startedAt: performance.now(),
@@ -161,9 +146,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         this.finishBatch(id, batch);
     }
 
-    /**
-     * Starts queued FFmpeg work while the current resource target allows it
-     */
     private drainQueue(): void {
         while (this.active < this.targetConcurrency && this.queue.length) {
             const job = this.queue.shift();
@@ -235,14 +217,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         }
     }
 
-    /**
-     * Generates a JPEG thumbnail from a temporary media session
-     *
-     * @param params.id Media session identifier
-     * @param [params.batchId] Batch identifier
-     * @param [params.signal] Request cancellation signal
-     * @returns JPEG thumbnail
-     */
     private async generate({ id, batchId, signal }: CreateThumbnailParams): Promise<Buffer> {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), thumbnailTimeout);
@@ -280,14 +254,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         }
     }
 
-    /**
-     * Generates media output while observing request cancellation
-     *
-     * @param params.id Media session identifier
-     * @param [params.batchId] Batch identifier
-     * @param params.signal Generation cancellation signal
-     * @returns JPEG thumbnail
-     */
     private async generateMedia({ id, batchId, signal }: ThumbnailGenerationParams): Promise<Buffer> {
         const mediaUrl = await DefaultThumbnailService.getMediaUrl({ id, signal });
         signal.throwIfAborted();
@@ -529,11 +495,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
             });
     }
 
-    /**
-     * Adjusts queued work admission from the container resource usage
-     *
-     * @param version Scheduler version
-     */
     private async adjustConcurrency(version: number): Promise<void> {
         const usage = await this.getResourceUsage(version);
         if (!this.scheduler || version !== this.schedulerVersion) {
@@ -559,11 +520,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         this.drainQueue();
     }
 
-    /**
-     * Attributes the shared sample to every batch that worked during its interval
-     *
-     * @param usage Container resource usage, or null when unavailable
-     */
     private recordBatchSample(usage: ResourceUsage | null): void {
         for (const id of this.sampleBatches) {
             const batch = this.batches.get(id);
@@ -604,12 +560,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         this.sampleUnbatchedWork = this.active > batchJobs;
     }
 
-    /**
-     * Returns current CPU and memory usage from the container cgroup
-     *
-     * @param version Scheduler version
-     * @returns Memory usage and available CPU ratio, or null when unavailable
-     */
     private async getResourceUsage(version: number): Promise<ResourceUsage | null> {
         try {
             const [cpuStat, cpuMax, memoryCurrent, memoryMax] = await Promise.all([
@@ -636,12 +586,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         }
     }
 
-    /**
-     * Returns container usage from cgroup v1 when cgroup v2 is unavailable
-     *
-     * @param version Scheduler version
-     * @returns Memory usage and available CPU ratio, or null when unavailable
-     */
     private async getLegacyResourceUsage(version: number): Promise<ResourceUsage | null> {
         try {
             const [cpuUsage, cpuQuota, cpuPeriod, memoryCurrent, memoryLimit] = await Promise.all([
@@ -681,15 +625,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         }
     }
 
-    /**
-     * Calculates the CPU delta and current memory ratio from cgroup samples
-     *
-     * @param params.cpuUsage Consumed CPU microseconds
-     * @param params.cpuLimit CPU cores available to the container
-     * @param params.memoryCurrent Consumed memory bytes
-     * @param params.memoryLimit Available memory bytes
-     * @returns Memory usage and available CPU ratio, or null for an invalid sample
-     */
     private calculateUsage({
         cpuUsage,
         cpuLimit,
@@ -712,13 +647,6 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
         return Number.isFinite(cpu) && cpu >= 0 ? { cpu, memory } : null;
     }
 
-    /**
-     * Resolves the internal API hostname before invoking static FFmpeg
-     *
-     * @param params.id Media session identifier
-     * @param params.signal Resolution cancellation signal
-     * @returns Resolved media URL
-     */
     private static async getMediaUrl({ id, signal }: ThumbnailMediaParams): Promise<string> {
         signal.throwIfAborted();
         const mediaUrl = new URL(`/ftp/media/${id}`, apiUrl);

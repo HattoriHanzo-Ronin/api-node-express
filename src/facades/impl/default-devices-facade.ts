@@ -40,11 +40,6 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
 
     constructor(private readonly dependencies: DevicesFacadeDependencies<Transaction>) {}
 
-    /**
-     * Returns all devices
-     *
-     * @returns Devices and version
-     */
     async getAll() {
         const [versionResult, result] = await Promise.all([
             this.dependencies.dataVersionsFacade.getById({ id: devicesEntity }),
@@ -54,23 +49,11 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         return { version, data: await this.mapResult({ result }) };
     }
 
-    /**
-     * Returns a device by identifier
-     *
-     * @param params.id Device identifier
-     * @returns Device
-     */
     async getById({ id }: DeviceId) {
         const result = await this.dependencies.devicesService.getById({ id });
         return this.mapResult({ id, result });
     }
 
-    /**
-     * Returns devices allowed on a router
-     *
-     * @param params.routerId Router identifier
-     * @returns Devices and versions
-     */
     async getAllowedDevices({ routerId }: RouterIdParams) {
         const [version, result] = await Promise.all([
             this.getVersions(),
@@ -83,12 +66,6 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         return { version, data: this.dependencies.devicesMapper.devicesToDomain({ devices, connectionsByDevice }) };
     }
 
-    /**
-     * Returns devices not allowed on a router
-     *
-     * @param params.routerId Router identifier
-     * @returns Devices and versions
-     */
     async getNotAllowedDevices({ routerId }: RouterIdParams) {
         const [version, result] = await Promise.all([
             this.getVersions(),
@@ -101,16 +78,6 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         return { version, data: this.dependencies.devicesMapper.devicesToDomain({ devices, connectionsByDevice }) };
     }
 
-    /**
-     * Creates a router control panel session
-     *
-     * @param {CreateDeviceRouterCpanelParams["authUser"]} params.authUser Authenticated user
-     * @param params.routerId Router identifier
-     * @param params.language Viewer language
-     * @param params.clientType Viewer client type
-     * @param params.theme Viewer theme
-     * @returns Router control panel session
-     */
     async createRouterCpanel({ authUser, routerId, language, clientType, theme }: CreateDeviceRouterCpanelParams) {
         const router = await this.getById({ id: routerId });
         ApiError.handle([
@@ -134,33 +101,14 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         });
     }
 
-    /**
-     * Navigates a router control panel session
-     *
-     * @param {NavigateDeviceRouterCpanelParams["authUser"]} params.authUser Authenticated user
-     * @param params.sessionId Session identifier
-     * @param params.action Navigation action
-     */
     async navigateRouterCpanel({ authUser, sessionId, action }: NavigateDeviceRouterCpanelParams) {
         await this.dependencies.routerCpanel.navigate({ sessionId, ownerId: authUser.id, action });
     }
 
-    /**
-     * Closes a router control panel session
-     *
-     * @param {CloseDeviceRouterCpanelParams["authUser"]} params.authUser Authenticated user
-     * @param params.sessionId Session identifier
-     */
     async closeRouterCpanel({ authUser, sessionId }: CloseDeviceRouterCpanelParams) {
         await this.dependencies.routerCpanel.close({ sessionId, ownerId: authUser.id });
     }
 
-    /**
-     * Creates a device
-     *
-     * @param params.device Device data
-     * @returns Created device
-     */
     async create({ device }: CreateDeviceParams) {
         const { result, versions } = await this.dependencies.tx(async (clientTx) => {
             const { connections, ...newDevice } = device;
@@ -191,12 +139,6 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         return result;
     }
 
-    /**
-     * Updates a device
-     *
-     * @param params.data Device data
-     * @returns Updated device
-     */
     async update({ data }: UpdateDeviceFacadeParams) {
         const started = performance.now();
         const { id, connections, ...newData } = data;
@@ -270,12 +212,6 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         return device;
     }
 
-    /**
-     * Deletes a device
-     *
-     * @param params.id Device identifier
-     * @returns Device identifier
-     */
     async delete({ id }: DeviceId) {
         const started = performance.now();
         const device = await this.getById({ id });

@@ -23,19 +23,11 @@ export default class SftpMonitorGateway implements SocketGateway<Server> {
         this.sftpMonitorService = sftpMonitorService;
     }
 
-    /**
-     * Attaches the gateway to a server
-     *
-     * @param params.server Server that receives gateway connections
-     */
     attach({ server }: { server: Server }) {
         this.server = server;
         server.on("connection", this.onConnection);
     }
 
-    /**
-     * Closes active gateway connections
-     */
     close() {
         this.server?.off("connection", this.onConnection);
         this.server = undefined;

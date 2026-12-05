@@ -39,12 +39,6 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
 
     constructor(private readonly dependencies: UsersFacadeDependencies<Transaction>) {}
 
-    /**
-     * Returns all users accessible by the authenticated user
-     *
-     * @param {AuthUserParams["authUser"]} params.authUser Authenticated user
-     * @returns User collection
-     */
     async getAll({ authUser }: AuthUserParams) {
         const [versionResult, result] = await Promise.all([
             this.dependencies.dataVersionsFacade.getById({ id: usersEntity }),
@@ -59,21 +53,8 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
         return { version, data };
     }
 
-    /**
-     * Returns a user by identifier
-     *
-     * @param params.id User identifier
-     * @returns User data with roles and scope
-     */
     async getById(params: GetUserWithoutAuthParams): Promise<MappedUser>;
 
-    /**
-     * Returns a user by identifier
-     *
-     * @param {GetUserParams["authUser"]} [params.authUser] Authenticated user
-     * @param params.id User identifier
-     * @returns User data visible to the authenticated user
-     */
     async getById(params: GetUserParams): Promise<UserResponse>;
     async getById({ authUser, id }: GetUserParams): Promise<UserResponse> {
         const result = await this.dependencies.usersService.getById({ id });
@@ -101,26 +82,12 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
         return this.filterAcl({ authUser, source: user });
     }
 
-    /**
-     * Returns an authenticated user
-     *
-     * @param params.username Username
-     * @param params.password User password
-     * @returns Authenticated user
-     */
     async authenticate({ username, password }: UserCredentials) {
         const { id } = await this.dependencies.usersService.authenticate({ username, password });
         const aclByUser = await this.dependencies.userRolesFacade.getByUsers({ usersId: [id] });
         return this.dependencies.usersMapper.userToDomain({ source: { id, username }, acl: aclByUser.get(id) });
     }
 
-    /**
-     * Creates a user
-     *
-     * @param {CreateUserParams["authUser"]} params.authUser Authenticated user
-     * @param params.user User data
-     * @returns Created user
-     */
     async create({ authUser, user }: CreateUserParams) {
         const { roles, scope: userScope, ...newUser } = user;
         let userRoles = roles;
@@ -152,14 +119,6 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
         return result;
     }
 
-    /**
-     * Updates a user
-     *
-     * @param {UpdateUserParams["authUser"]} params.authUser Authenticated user
-     * @param params.data User data to update
-     * @param params.changePassword Whether the current password challenge was validated
-     * @returns Updated user
-     */
     async update({ authUser, data, changePassword = false }: UpdateUserParams) {
         let userRoles: Role[];
         let userScope: Role[] | undefined;
@@ -283,26 +242,12 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
         return result;
     }
 
-    /**
-     * Changes the authenticated user's password
-     *
-     * @param {ChangePasswordParams["authUser"]} params.authUser Authenticated user
-     * @param params.currentPassword Current password
-     * @param params.newPassword New password
-     */
     async changePassword({ authUser, currentPassword, newPassword }: ChangePasswordParams) {
         const { id } = authUser;
         await this.dependencies.usersService.checkPassword({ id, password: currentPassword });
         await this.update({ authUser, data: { id, password: newPassword }, changePassword: true });
     }
 
-    /**
-     * Deletes a user
-     *
-     * @param {GetUserParams["authUser"]} [params.authUser] Authenticated user
-     * @param params.id User identifier
-     * @returns User identifier
-     */
     async delete({ authUser, id }: GetUserParams) {
         await this.getById({ authUser, id });
         const { result, versions } = await this.dependencies.tx(async (clientTx) => {

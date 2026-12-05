@@ -17,11 +17,6 @@ export default class ArcherAX53Router extends AbstractRouter {
     private static readonly LOGGER = Logger.getLogger(ArcherAX53Router);
     private browser: Browser | undefined;
 
-    /**
-     * Retrieves supported router capabilities
-     *
-     * @returns Router capabilities
-     */
     getCapabilities() {
         return {
             addAllow: true,
@@ -29,25 +24,11 @@ export default class ArcherAX53Router extends AbstractRouter {
         };
     }
 
-    /**
-     * Generates a router whitelist key
-     *
-     * @param params.keys Current router whitelist keys
-     * @returns Generated whitelist key
-     */
     generateKey(params: GeneratedKeysParams) {
         void params;
         return null;
     }
 
-    /**
-     * Adds a device to the router whitelist
-     *
-     * @param params.key Router whitelist key
-     * @param params.mac Device MAC address
-     * @param params.name Device name
-     * @returns Whether the operation succeeds
-     */
     async addAllow({ name, mac }: AddAllowParams) {
         return this.executeAutomation({
             mac,
@@ -104,13 +85,6 @@ export default class ArcherAX53Router extends AbstractRouter {
         });
     }
 
-    /**
-     * Removes a device from the router whitelist
-     *
-     * @param params.key Router whitelist key
-     * @param params.mac Device MAC address
-     * @returns Whether the operation succeeds
-     */
     async deleteAllow({ mac }: DeleteAllowParams) {
         return this.executeAutomation({
             mac,
@@ -191,11 +165,6 @@ export default class ArcherAX53Router extends AbstractRouter {
         throw new Error(`Router confirmation was not found: ${text}`);
     }
 
-    /**
-     * Opens the router access control page
-     *
-     * @returns Router access control page
-     */
     private async openAccessControl(): Promise<Page> {
         this.browser = await this.getPuppeteerBrowser();
         const page = await this.browser.newPage();

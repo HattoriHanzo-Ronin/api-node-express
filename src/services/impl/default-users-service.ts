@@ -26,21 +26,10 @@ export default class DefaultUsersService<Transaction> implements UsersService<Tr
 
     constructor(private readonly dependencies: UsersServiceDependencies<Transaction>) {}
 
-    /**
-     * Returns all users
-     *
-     * @returns List of users data
-     */
     async getAll() {
         return this.dependencies.usersModel.getAll();
     }
 
-    /**
-     * Returns a user by identifier
-     *
-     * @param params.id User identifier
-     * @returns User data
-     */
     async getById({ id }: UserId) {
         const result = await this.dependencies.usersModel.getById({ id });
         ApiError.handle([
@@ -55,13 +44,6 @@ export default class DefaultUsersService<Transaction> implements UsersService<Tr
         return result!;
     }
 
-    /**
-     * Authenticates a user
-     *
-     * @param params.username Username
-     * @param params.password Password
-     * @returns Authenticated user data
-     */
     async authenticate({ username, password }: UserCredentials) {
         const result = await this.dependencies.usersModel.authenticate({ username, password });
         ApiError.handle([
@@ -79,12 +61,6 @@ export default class DefaultUsersService<Transaction> implements UsersService<Tr
         return result!;
     }
 
-    /**
-     * Checks a user's password
-     *
-     * @param params.id User identifier
-     * @param params.password User password
-     */
     async checkPassword({ id, password }: UserPasswordCheck) {
         const result = await this.dependencies.usersModel.checkPassword({ id, password });
         ApiError.handle([
@@ -97,13 +73,6 @@ export default class DefaultUsersService<Transaction> implements UsersService<Tr
         ]);
     }
 
-    /**
-     * Creates a user
-     *
-     * @param params.clientTx Transaction client
-     * @param params.user User data
-     * @returns Created user data
-     */
     async create({ clientTx, user }: InsertUserParams<Transaction>) {
         try {
             return await this.dependencies.usersModel.insert({ clientTx, user });
@@ -113,14 +82,6 @@ export default class DefaultUsersService<Transaction> implements UsersService<Tr
         }
     }
 
-    /**
-     * Updates a user
-     *
-     * @param params.clientTx Transaction client
-     * @param params.id User identifier
-     * @param params.data User data
-     * @returns Updated user data
-     */
     async update({ clientTx, id, data }: UpdateUserParams<Transaction>) {
         try {
             ValidateUtils.validateNotEmptyObject(data, userEmptyUpdate);
@@ -131,13 +92,6 @@ export default class DefaultUsersService<Transaction> implements UsersService<Tr
         }
     }
 
-    /**
-     * Deletes a user
-     *
-     * @param params.id User identifier
-     * @param [params.clientTx] Transaction client
-     * @returns Deleted user identifier or null
-     */
     async delete(params: DeleteUserParams<Transaction>) {
         return this.dependencies.usersModel.delete(params);
     }

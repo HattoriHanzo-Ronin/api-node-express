@@ -17,11 +17,6 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
     private static readonly LOGGER = Logger.getLogger(TLWDR5620GigabitEditionRouter);
     private client = this.getAxiosClient();
 
-    /**
-     * Retrieves supported router capabilities
-     *
-     * @returns Router capabilities
-     */
     getCapabilities() {
         return {
             addAllow: true,
@@ -29,12 +24,6 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
         };
     }
 
-    /**
-     * Generates a router whitelist key
-     *
-     * @param params.keys Current router whitelist keys
-     * @returns Generated whitelist key
-     */
     generateKey({ keys }: GeneratedKeysParams) {
         let num = 0;
         keys.sort((a, b) => {
@@ -51,14 +40,6 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
         return `white_list_${num + 1}`;
     }
 
-    /**
-     * Adds a device to the router whitelist
-     *
-     * @param params.key Router whitelist key
-     * @param params.mac Device MAC address
-     * @param params.name Device name
-     * @returns Whether the operation succeeds
-     */
     async addAllow({ key, mac, name }: AddAllowParams) {
         return this.postOnRouter({
             data: {
@@ -75,13 +56,6 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
         });
     }
 
-    /**
-     * Removes a device from the router whitelist
-     *
-     * @param params.key Router whitelist key
-     * @param params.mac Device MAC address
-     * @returns Whether the operation succeeds
-     */
     async deleteAllow({ key, mac }: DeleteAllowParams) {
         return this.postOnRouter({
             data: { method: "delete", wlan_access: { name: [key] } },
@@ -91,15 +65,6 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
         });
     }
 
-    /**
-     * Executes a router operation request
-     *
-     * @param params.data Router request payload
-     * @param params.key Router whitelist key
-     * @param params.mac Device MAC address
-     * @param params.operation Router operation
-     * @returns {Promise<boolean>} Returns true when the operation succeeds, otherwise false
-     */
     async postOnRouter({
         data,
         key,
@@ -146,11 +111,6 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
         }
     }
 
-    /**
-     * Authenticates against the router and retrieves a session token
-     *
-     * @returns Router session token
-     */
     async loginOnRouter(): Promise<string> {
         const securityEncode = () => {
             const password = this.getRouter().admin_pass;

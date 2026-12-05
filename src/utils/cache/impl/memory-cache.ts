@@ -23,13 +23,6 @@ export default class MemoryCache implements Cache<MemoryCacheMap<Buffer>> {
     private clearTimeouts: MemoryCacheTimeouts = new Map();
     private size = 0;
 
-    /**
-     * Inserts or updates a cached value
-     *
-     * @param ownerId Cache owner identifier
-     * @param key Cache entry key
-     * @param value Value to cache
-     */
     set(ownerId: string, key: string, value: MemoryCacheMap<Buffer>) {
         let entry = this.cache.get(ownerId);
         if (!entry) {
@@ -54,13 +47,6 @@ export default class MemoryCache implements Cache<MemoryCacheMap<Buffer>> {
         this.clear(ownerId);
     }
 
-    /**
-     * Returns a cached value
-     *
-     * @param ownerId Cache owner identifier
-     * @param key Cache entry key
-     * @returns Cached value or undefined if not found
-     */
     get(ownerId: string, key: string) {
         if (!this.has(ownerId, key)) {
             return undefined;
@@ -86,33 +72,14 @@ export default class MemoryCache implements Cache<MemoryCacheMap<Buffer>> {
         return value;
     }
 
-    /**
-     * Returns cached keys for an owner
-     *
-     * @param ownerId Cache owner identifier
-     * @returns Cached keys
-     */
     keys(ownerId: string) {
         return [...(this.cache.get(ownerId)?.values.keys() ?? [])];
     }
 
-    /**
-     * Checks whether a cached value exists
-     *
-     * @param ownerId Cache owner identifier
-     * @param key Cache entry key
-     * @returns Whether the cached value exists
-     */
     has(ownerId: string, key: string) {
         return this.cache.get(ownerId)?.values.has(key) === true;
     }
 
-    /**
-     * Removes a cached value
-     *
-     * @param ownerId Cache owner identifier
-     * @param key Cache entry key
-     */
     delete(ownerId: string, key: string) {
         if (!this.has(ownerId, key)) {
             return;

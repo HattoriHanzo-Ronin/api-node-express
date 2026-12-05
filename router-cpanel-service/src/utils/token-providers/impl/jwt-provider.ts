@@ -13,23 +13,10 @@ import type { JwtProviderDependencies } from "../../../types/utils/jwt-provider.
 export default class JwtProvider<Payload extends object> implements TokenProvider<Payload> {
     constructor(private readonly dependencies: JwtProviderDependencies) {}
 
-    /**
-     * Creates a signed token
-     *
-     * @param params.payload Token payload
-     * @returns Signed token
-     */
     create({ payload }: CreateTokenParams<Payload>) {
         return jwt.sign(payload, this.dependencies.secret, { expiresIn: this.dependencies.expiresIn });
     }
 
-    /**
-     * Verifies and decodes a token
-     *
-     * @param params.token Signed token
-     * @returns Decoded token payload
-     * @throws {ApiError} When the token is invalid
-     */
     verify({ token }: VerifyTokenParams) {
         const { routerSessionInvalid } = API_ERROR;
         try {

@@ -23,23 +23,10 @@ export default class JwtProvider<
         this.expiresIn = expiresIn;
     }
 
-    /**
-     * Creates a signed token
-     *
-     * @param params.payload Token payload
-     * @returns Signed token
-     */
     create({ payload }: CreateTokenParams<Payload>) {
         return jwt.sign(payload, this.secret, { expiresIn: this.expiresIn });
     }
 
-    /**
-     * Verifies and decodes a token
-     *
-     * @param params.token Signed token
-     * @returns Decoded token payload
-     * @throws {ApiError} When the token is invalid
-     */
     verify({ token }: VerifyTokenParams) {
         try {
             const payload = jwt.verify(token, this.secret);

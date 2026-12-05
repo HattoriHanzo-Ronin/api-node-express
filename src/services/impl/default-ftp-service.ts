@@ -128,38 +128,12 @@ export default class DefaultFtpService implements FtpService<
         this.dependencies = dependencies;
     }
 
-    /**
-     * Returns whether a user session is active
-     *
-     * @param params.ownerId User identifier
-     * @returns Whether the session is active
-     */
     isSessionActive({ ownerId }: FtpOwnerParams) {
         return this.dependencies.ftpConnectionManager.isActive({ ownerId });
     }
 
-    /**
-     * Returns a directory's entries
-     *
-     * @param params.dir Directory path
-     * @param {FtpSessionUser} params.authUser Authenticated user
-     * @param [params.watcher] Disabled for this listing
-     * @param [params.pool] Pool used by the operation requesting the listing
-     * @param [params.onConnectionFailure] Callback when the connection closes
-     * @returns Directory entries
-     */
     async dir(params: FtpDirectoryListParams & { watcher?: false }): Promise<FtpSourceEntry[]>;
 
-    /**
-     * Returns a directory's entries
-     *
-     * @param params.dir Directory path
-     * @param {FtpDirectoryListParams["authUser"]} params.authUser Authenticated user
-     * @param [params.watcher] Whether the request is a background watch
-     * @param [params.pool] Pool used by the operation requesting the listing
-     * @param [params.onConnectionFailure] Callback when the connection closes
-     * @returns Directory entries or undefined if skipped
-     */
     async dir(params: FtpDirectoryListParams): Promise<FtpSourceEntry[] | undefined>;
     async dir({
         dir,
@@ -192,14 +166,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Generates thumbnails for directory entries
-     *
-     * @param params.dir Directory path
-     * @param params.names File names
-     * @param {FtpThumbnailsParams<Buffer>["authUser"]} params.authUser Authenticated user
-     * @param params.callback Thumbnail callback
-     */
     async getThumbnails({ dir, names, authUser, callback }: FtpThumbnailsParams<Buffer>) {
         const batchId = randomUUID();
         const controller = new AbortController();
@@ -310,14 +276,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Streams a temporary media session
-     *
-     * @param params.id Media session identifier
-     * @param params.range Requested range
-     * @param params.method HTTP method
-     * @param params.stream Destination stream
-     */
     async streamMedia({ id, range, method, stream }: FtpMediaParams<ServerResponse>) {
         const session = this.mediaSessions.get(id);
         if (!session) {
@@ -389,14 +347,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Creates a directory
-     *
-     * @param params.dir Parent directory
-     * @param params.name Directory name
-     * @param {FtpMakeDirParams["authUser"]} params.authUser Authenticated user
-     * @param [params.onApplying] Checkpoint before creating the directory
-     */
     async makeDir({ dir, name, authUser, onApplying }: FtpMakeDirParams) {
         try {
             let connectionLost = false;
@@ -447,22 +397,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Copies entries between directories
-     *
-     * @param params.dir Source directory
-     * @param params.entries Entries to copy
-     * @param params.destination Destination directory
-     * @param {FtpCopyParams<FtpSourceEntry>["authUser"]} params.authUser Authenticated user
-     * @param [params.operationId] Identifier of the operation holding a reservation
-     * @param [params.onEntry] Entry callback
-     * @param [params.onComplete] Completion callback with the final operation listings when available
-     * @param [params.recoveryTargets] Exact destinations to resume in entry order
-     * @param [params.onPrepared] Callback before the first destination is modified
-     * @param [params.onStart] Callback before writing an entry
-     * @param [params.onApplied] Callback after writing an entry
-     * @param [params.onFailure] Callback with cleanup and started-item checkpoints before releasing locks
-     */
     async copy({
         dir,
         entries,
@@ -755,24 +689,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Moves entries between directories
-     *
-     * @param params.dir Source directory
-     * @param params.entries Entries to move
-     * @param params.destination Destination directory
-     * @param {FtpMoveExecutionParams<FtpSourceEntry>["authUser"]} params.authUser Authenticated user
-     * @param params.onEntry Entry callback
-     * @param [params.onComplete] Completion callback with the final operation listings when available
-     * @param [params.recoveryTargets] Previously recorded destinations and whether a rename was in progress
-     * @param [params.operationId] Previously recorded move identifier
-     * @param [params.onPrepared] Records resolved paths and returns the move identifier before filesystem changes
-     * @param [params.onStart] Callback before a rename
-     * @param [params.onApplied] Callback after a confirmed rename
-     * @param [params.onDeferred] Callback for a confirmed cross-volume rename failure
-     * @param [params.onFailure] Failure and rollback callback
-     * @returns Entries requiring a cross-volume move and their operation identifier
-     */
     async move({
         dir,
         entries,
@@ -1052,14 +968,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Finishes a move and releases its reserved paths
-     *
-     * @param params.id Move identifier
-     * @param {FtpFinishMoveParams["authUser"]} params.authUser Authenticated user
-     * @param params.rollback Whether to restore previously moved entries
-     * @param [params.copied] Copied entries to restore when needed
-     */
     async finishMove({ id, authUser, rollback, copied = [] }: FtpFinishMoveParams) {
         const pending = this.pendingMoves.get(id);
         ApiError.handle([
@@ -1079,14 +987,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Reserves both sides of a recovered move until its phases finish
-     *
-     * @param params.id Move identifier
-     * @param {FtpMoveReservationParams["authUser"]} params.authUser Session owner
-     * @param params.paths Paths to reserve
-     * @param params.execute Work to execute while holding the reservation
-     */
     async withMoveReservation({ id, authUser, paths, execute }: FtpMoveReservationParams) {
         const roots = paths.flatMap(({ sourcePath, destinationPath }) => [sourcePath, destinationPath]);
         const sharedPaths = roots.flatMap((remotePath) => {
@@ -1119,17 +1019,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Restores the paths of a persisted move
-     *
-     * @param {FtpRestoreMoveParams["authUser"]} params.authUser Session owner
-     * @param params.paths Recorded source and destination paths
-     * @param params.mode Phase that was active before rollback
-     * @param [params.operationId] Existing reservation identifier
-     * @param params.onRestoring Callback before restoring an item
-     * @param params.onRestored Callback after restoring an item
-     * @param params.onConnectionFailure Connection failure callback
-     */
     async restoreMove({
         authUser,
         paths,
@@ -1228,16 +1117,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Renames an entry
-     *
-     * @param params.dir Directory path
-     * @param params.entry Entry to rename
-     * @param params.newName New entry name
-     * @param {FtpRenameParams["authUser"]} params.authUser Authenticated user
-     * @param [params.onApplying] Checkpoint before renaming the entry
-     * @returns Renamed entry
-     */
     async rename({ dir, entry, newName, authUser, onApplying }: FtpRenameParams) {
         try {
             let connectionLost = false;
@@ -1286,16 +1165,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Creates an upload session
-     *
-     * @param params.dir Directory path
-     * @param params.entries Upload entries
-     * @param {FtpCreateUploadParams["authUser"]} params.authUser Authenticated user
-     * @param [params.onPrepared] Callback receiving resolved upload entries
-     * @param [params.onExpired] Callback when the upload expires
-     * @returns Upload session
-     */
     async createUpload({ dir, entries, authUser, onPrepared, onExpired }: FtpCreateUploadParams) {
         const id = randomUUID();
         const session: FtpUploadState = {
@@ -1452,16 +1321,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Uploads a session entry
-     *
-     * @param params.id Session identifier
-     * @param params.entryPath Entry path
-     * @param params.offset Chunk offset
-     * @param params.file Uploaded file
-     * @param {FtpUploadParams<UploadedFile>["authUser"]} params.authUser Authenticated user
-     * @returns Next offset
-     */
     async upload({ id, entryPath, offset = 0, file, authUser }: FtpUploadParams<UploadedFile>) {
         ApiError.handle([
             { condition: !file, message: "Debe proporcionar un archivo", status: 400, apiError: ftpFileRequired }
@@ -1637,23 +1496,8 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Completes an upload session
-     *
-     * @param params.id Session identifier
-     * @param {FtpTransferParams["authUser"]} params.authUser Authenticated user
-     * @returns Completion result
-     */
     async completeUpload(params: FtpTransferParams): Promise<{ dir: string }>;
 
-    /**
-     * Completes an upload and returns its destination callback result
-     *
-     * @param params.id Session identifier
-     * @param {FtpCompleteUploadParams<Result>["authUser"]} params.authUser Authenticated user
-     * @param params.onComplete Completion callback with the destination directory
-     * @returns Completion callback result
-     */
     async completeUpload<Result>(params: FtpCompleteUploadParams<Result>): Promise<Result>;
     async completeUpload({
         id,
@@ -1705,13 +1549,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Cleans up a failed or cancelled upload
-     *
-     * @param params.id Session identifier
-     * @param {FtpTransferParams["authUser"]} params.authUser Authenticated user
-     * @returns Cleanup outcome, recorded received bytes and elapsed time since upload preparation began
-     */
     async rollbackUpload({ id, authUser }: FtpTransferParams) {
         const session = this.getTransferSession({ id, type: FTP_TRANSFER_TYPE.upload, ownerId: authUser.id });
         session.cancelled = true;
@@ -1722,12 +1559,6 @@ export default class DefaultFtpService implements FtpService<
         return { ...result, durationMs: performance.now() - session.startedAt, sizeBytes };
     }
 
-    /**
-     * Cancels a transfer session
-     *
-     * @param params.id Session identifier
-     * @param {FtpTransferParams["authUser"]} params.authUser Authenticated user
-     */
     async cancelTransfer({ id, authUser }: FtpTransferParams) {
         const session = this.getTransferSession({ id, ownerId: authUser.id });
         const completed =
@@ -1741,14 +1572,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Creates a download session
-     *
-     * @param params.dir Directory path
-     * @param params.entries Download entries
-     * @param {FtpEntriesParams["authUser"]} params.authUser Authenticated user
-     * @returns Download session
-     */
     async createDownload({ dir, entries, authUser }: FtpEntriesParams) {
         const id = randomUUID();
         const startedAt = performance.now();
@@ -1831,15 +1654,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Downloads a session entry
-     *
-     * @param params.id Session identifier
-     * @param params.entryPath Entry path
-     * @param params.offset Byte offset
-     * @param {FtpDownloadParams<FtpDownloadStream>["authUser"]} params.authUser Authenticated user
-     * @param params.stream Destination stream
-     */
     async download({ id, entryPath, offset = 0, authUser, stream }: FtpDownloadParams<FtpDownloadStream>) {
         const session = this.getTransferSession({ id, type: FTP_TRANSFER_TYPE.download, ownerId: authUser.id });
         const sourceEntry = session.entries.find(
@@ -2016,21 +1830,6 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
-    /**
-     * Deletes entries from a directory
-     *
-     * @param params.dir Directory path
-     * @param params.entries Entries to delete
-     * @param {FtpDeleteParams<FtpSourceEntry>["authUser"]} params.authUser Authenticated user
-     * @param [params.operationId] Identifier of the operation holding a reservation
-     * @param [params.onEntry] Entry callback
-     * @param [params.onStart] Callback before deleting an entry
-     * @param [params.onApplied] Callback after deleting an entry
-     * @param [params.onConnectionFailure] Callback when the connection closes
-     * @param [params.recovery] Whether to resume an interrupted deletion
-     * @param [params.recursive] Whether to delete directory contents
-     * @param [params.onComplete] Completion callback with a listing on the current connection
-     */
     async delete({
         dir,
         entries,
