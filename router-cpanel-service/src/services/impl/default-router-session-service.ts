@@ -124,19 +124,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         this.dependencies = dependencies;
     }
 
-    /**
-     * Creates a router control panel session
-     *
-     * @param params.ownerId Authenticated user identifier
-     * @param params.routerName Router display name
-     * @param params.routerIp Router control panel IP address
-     * @param [params.routerPassword] Router control panel password
-     * @param [params.language] Viewer language
-     * @param [params.clientType] Viewer client type
-     * @param [params.theme] Viewer theme
-     * @returns Created session
-     * @throws {ApiError} When the session cannot be created or capacity is exhausted
-     */
     async create({
         ownerId,
         routerName,
@@ -149,25 +136,10 @@ export default class DefaultRouterSessionService implements RouterSessionService
         return this.createForOwner({ ownerId, routerName, routerIp, routerPassword, language, clientType, theme });
     }
 
-    /**
-     * Closes a router control panel session
-     *
-     * @param params.sessionId Browser session identifier
-     * @param [params.ownerId] Authenticated user identifier
-     * @throws {ApiError} When the session belongs to another user or cannot be closed
-     */
     async close({ sessionId, ownerId }: CloseRouterSessionParams) {
         await this.closeSession({ sessionId, ownerId, reason: "requested" });
     }
 
-    /**
-     * Navigates a router control panel session
-     *
-     * @param params.sessionId Browser session identifier
-     * @param params.ownerId Authenticated user identifier
-     * @param params.action Navigation action
-     * @throws {ApiError} When the session does not exist or navigation fails
-     */
     async navigate({ sessionId, ownerId, action }: NavigateRouterSessionParams) {
         const started = performance.now();
         const session = this.sessions.get(sessionId);
@@ -232,11 +204,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         }
     }
 
-    /**
-     * Renews a router control panel session inactivity timeout
-     *
-     * @param params.sessionId Browser session identifier
-     */
     refresh({ sessionId }: RefreshRouterSessionParams) {
         const session = this.sessions.get(sessionId);
         if (!session || session.state !== "active") {
@@ -246,15 +213,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         this.scheduleClose({ session });
     }
 
-    /**
-     * Opens a VNC socket for a router control panel session
-     *
-     * @param params.sessionId Browser session identifier
-     * @param params.token Viewer token
-     * @param [params.signal] Connection cancellation signal
-     * @returns Connected VNC socket
-     * @throws {ApiError} When the session or token is invalid, or VNC capacity is exhausted
-     */
     async openVncSocket({ sessionId, token, signal }: OpenRouterSessionVncSocketParams) {
         const session = this.getSession({ sessionId, token });
         ApiError.handle([
@@ -313,16 +271,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         }
     }
 
-    /**
-     * Subscribes to router control panel status updates
-     *
-     * @param params.sessionId Browser session identifier
-     * @param params.token Viewer token
-     * @param params.listener Status update listener
-     * @param [params.onClose] Callback invoked when the session closes
-     * @returns Function that removes the subscription
-     * @throws {ApiError} When the session or token is invalid
-     */
     subscribe({ sessionId, token, listener, onClose }: SubscribeRouterSessionStatusParams) {
         const session = this.getSession({ sessionId, token });
         session.statusListeners.add(listener);
@@ -334,21 +282,11 @@ export default class DefaultRouterSessionService implements RouterSessionService
         };
     }
 
-    /**
-     * Marks a viewer interaction for a router control panel session
-     *
-     * @param params.sessionId Browser session identifier
-     * @param params.token Viewer token
-     * @throws {ApiError} When the session or token is invalid
-     */
     markInteraction({ sessionId, token }: MarkRouterSessionInteractionParams) {
         const session = this.getSession({ sessionId, token });
         this.markLoadingInteraction({ session });
     }
 
-    /**
-     * Closes every active router control panel session
-     */
     async closeAll() {
         this.stopping = true;
         for (const session of this.unfinishedSessions.values()) {
@@ -364,22 +302,10 @@ export default class DefaultRouterSessionService implements RouterSessionService
         await this.retryUnfinishedSessions();
     }
 
-    /**
-     * Returns the number of registered sessions whose resources remain allocated
-     *
-     * @returns Registered session count
-     */
     get activeSessionCount(): number {
         return this.sessions.size;
     }
 
-    /**
-     * Shares concurrent close requests for the same session
-     *
-     * @param params.sessionId Session identifier
-     * @param [params.ownerId] Authenticated user identifier
-     * @param params.reason Close reason
-     */
     private async closeSession({ sessionId, ownerId, reason }: CloseRouterSessionInternalParams): Promise<void> {
         const session = this.sessions.get(sessionId);
         if (!session) {
@@ -414,12 +340,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         await closing;
     }
 
-    /**
-     * Releases a session after every owned resource has stopped
-     *
-     * @param params.session Session whose resources must be released
-     * @param params.reason Close reason
-     */
     private async releaseSession({ session, reason }: ReleaseRouterSessionParams): Promise<void> {
         const { id: sessionId, ownerId } = session;
         const started = performance.now();
@@ -453,18 +373,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         }
     }
 
-    /**
-     * Serializes creation and replacement for an owner
-     *
-     * @param params.ownerId Authenticated user identifier
-     * @param params.routerName Router display name
-     * @param params.routerIp Router hostname
-     * @param [params.routerPassword] Router password
-     * @param [params.language] Viewer language
-     * @param params.clientType Viewer client type
-     * @param [params.theme] Viewer theme
-     * @returns Created session
-     */
     private async createForOwner({
         ownerId,
         routerName,
@@ -539,18 +447,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         }
     }
 
-    /**
-     * Acquires session resources before publishing the ready viewer
-     *
-     * @param params.ownerId Authenticated user identifier
-     * @param params.routerName Router display name
-     * @param params.routerIp Router hostname
-     * @param [params.routerPassword] Router password
-     * @param [params.language] Viewer language
-     * @param params.clientType Viewer client type
-     * @param [params.theme] Viewer theme
-     * @returns Created session
-     */
     private async createSession({
         ownerId,
         routerName,
@@ -738,11 +634,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         await Promise.all(drafts.map((session) => this.cleanupDraft(session)));
     }
 
-    /**
-     * Shares cleanup attempts for an unfinished session and retains its reservation on failure
-     *
-     * @param session Unfinished session
-     */
     private async cleanupDraft(session: RouterSessionDraft): Promise<void> {
         const { id, ownerId, routerName } = session;
         const pending = this.closingSessions.get(id);
@@ -787,15 +678,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         session.timeout = timeout;
     }
 
-    /**
-     * Waits for router password fields and reports persistent frame failures
-     *
-     * @param params.page Router page
-     * @param params.password Router password
-     * @param params.routerIp Router hostname
-     * @param params.session Active session
-     * @param params.signal Cancellation signal
-     */
     private async autofillPassword({
         page,
         password,
@@ -822,15 +704,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         }
     }
 
-    /**
-     * Checks only router-owned frames and retains consecutive evaluation failures
-     *
-     * @param params.page Router page
-     * @param params.routerIp Router hostname
-     * @param params.state Consecutive failure count
-     * @param params.check Frame operation
-     * @returns Frame match and evaluation completeness
-     */
     private async checkRouterFrames({
         page,
         routerIp,
@@ -895,14 +768,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         );
     }
 
-    /**
-     * Captures the landing URL after the password form disappears or navigation finishes
-     *
-     * @param params.page Router page
-     * @param params.session Active session
-     * @param params.signal Cancellation signal
-     * @param params.routerIp Router hostname
-     */
     private async captureInitialUrl({ page, session, signal, routerIp }: CaptureInitialUrlParams): Promise<void> {
         const loginUrl = page.url();
         const timeout = Date.now() + DefaultRouterSessionService.AUTO_LOGIN_TIMEOUT;
@@ -944,12 +809,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         return session!;
     }
 
-    /**
-     * Publishes loading transitions for requests triggered by viewer interactions
-     *
-     * @param params.page Router page
-     * @param params.session Active session
-     */
     private watchPageLoading({ page, session }: WatchRouterPageLoadingParams): void {
         const isTrackedRequest = (request: HTTPRequest): boolean => {
             return DefaultRouterSessionService.LOADING_RESOURCE_TYPES.includes(request.resourceType());
@@ -1020,14 +879,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         return display;
     }
 
-    /**
-     * Starts an owned process and retains its failure diagnostics
-     *
-     * @param params.session Session acquiring the process
-     * @param params.command Executable name
-     * @param params.args Executable arguments
-     * @returns Started child process
-     */
     private async startProcess({ session, command, args }: StartProcessParams): Promise<ChildProcess> {
         const childProcess = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"] });
         let diagnostic = "";
@@ -1054,13 +905,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         return childProcess;
     }
 
-    /**
-     * Aborts startup or closes an active session when an owned process fails
-     *
-     * @param params.session Owning session
-     * @param params.command Failed executable
-     * @param params.error Original failure
-     */
     private processFailed({ session, command, error }: RouterSessionFailureParams): void {
         if (session.lifecycle.signal.aborted || session.state === "closing" || session.state === "closed") {
             return;
@@ -1085,15 +929,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         void this.closeSession({ sessionId: session.id, reason: "process_failed" }).catch(() => {});
     }
 
-    /**
-     * Connects to an owned display or VNC endpoint with bounded retries
-     *
-     * @param params.connection Local endpoint
-     * @param params.attempts Maximum connection attempts
-     * @param params.delayMs Delay between attempts
-     * @param [params.signal] Connection cancellation signal
-     * @returns Connected socket
-     */
     private static async connectSocket({
         connection,
         attempts,
@@ -1122,11 +957,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         throw error;
     }
 
-    /**
-     * Waits for process termination before its resources can be reused
-     *
-     * @param [params.process] Owned child process
-     */
     private static async stopProcess({ process }: RouterSessionProcessParams): Promise<void> {
         if (!process || process.exitCode !== null || process.signalCode !== null) {
             return;
@@ -1145,11 +975,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         }
     }
 
-    /**
-     * Falls back to process termination when browser cleanup fails or stalls
-     *
-     * @param params.session Owning session
-     */
     private async closeBrowser({ session }: CleanupRouterSessionParams): Promise<void> {
         if (!session.browser) {
             return;
@@ -1184,11 +1009,6 @@ export default class DefaultRouterSessionService implements RouterSessionService
         }
     }
 
-    /**
-     * Attempts every cleanup step before releasing the display reservation
-     *
-     * @param params.session Session whose resources must be stopped
-     */
     private async cleanupSession({ session }: CleanupRouterSessionParams): Promise<void> {
         session.state = "closing";
         clearTimeout(session.timeout);

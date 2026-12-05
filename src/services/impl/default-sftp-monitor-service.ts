@@ -26,11 +26,6 @@ export default class DefaultSftpMonitorService implements SftpMonitorService {
     private readonly readiness = new Set<() => void>();
     private readonly listeners = new Set<() => void>();
 
-    /**
-     * Updates monitor readiness
-     *
-     * @param params.ready Whether the monitor is connected
-     */
     setReady({ ready }: SftpMonitorReady) {
         this.ready = ready;
         if (ready) {
@@ -39,12 +34,6 @@ export default class DefaultSftpMonitorService implements SftpMonitorService {
         }
     }
 
-    /**
-     * Checks monitor readiness and waits by default
-     *
-     * @param [params.signal] Cancellation signal
-     * @param [params.wait] Whether to wait for the monitor instead of failing immediately
-     */
     async waitUntilReady({ signal, wait = true }: SftpMonitorWait = {}) {
         signal?.throwIfAborted();
         if (this.ready) {
@@ -73,11 +62,6 @@ export default class DefaultSftpMonitorService implements SftpMonitorService {
         });
     }
 
-    /**
-     * Receives a monitor message
-     *
-     * @param params.message JSON message
-     */
     receive({ message }: SftpMonitorMessage) {
         let event: SftpMonitorError;
         try {
@@ -111,16 +95,6 @@ export default class DefaultSftpMonitorService implements SftpMonitorService {
         this.listeners.forEach((listener) => listener());
     }
 
-    /**
-     * Finds and consumes a matching monitor error
-     *
-     * @param params.userId User identifier
-     * @param params.timestamp Time of the SFTP failure
-     * @param params.error Error to find
-     * @param params.origin Source path for EXDEV
-     * @param params.destination Destination path for EXDEV
-     * @returns Matching error or undefined
-     */
     async consume(params: SftpMonitorSearch) {
         const deadline = params.timestamp + sftpMonitorEventWindow;
         while (true) {

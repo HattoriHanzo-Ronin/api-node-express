@@ -37,11 +37,6 @@ export default class SocketEventsGateway implements SocketGateway<Server> {
         this.webSocketServer = new WebSocketServer({ noServer: true });
     }
 
-    /**
-     * Attaches the gateway to a server
-     *
-     * @param params.server Server that receives gateway connections
-     */
     attach({ server }: { server: Server }) {
         server.on("upgrade", (request, socket, head) => {
             const url = URL.parse(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
@@ -57,9 +52,6 @@ export default class SocketEventsGateway implements SocketGateway<Server> {
         });
     }
 
-    /**
-     * Closes active gateway connections
-     */
     close() {
         this.webSocketServer.clients.forEach((webSocket) => webSocket.close());
         this.webSocketServer.close();

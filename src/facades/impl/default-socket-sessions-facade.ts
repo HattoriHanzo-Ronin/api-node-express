@@ -38,35 +38,14 @@ export default class DefaultSocketSessionsFacade implements SocketSessionsFacade
 
     constructor(private readonly dependencies: SocketSessionsFacadeDependencies<WebSocket>) {}
 
-    /**
-     * Creates a socket session
-     *
-     * @param {AuthUserParams["authUser"]} params.authUser Authenticated user
-     * @returns Socket session
-     */
     create({ authUser }: AuthUserParams) {
         return this.dependencies.socketSessionsService.create({ authUser });
     }
 
-    /**
-     * Refreshes a socket session
-     *
-     * @param {SocketSessionOwnedParams["authUser"]} params.authUser Authenticated user
-     * @param params.id Session identifier
-     * @returns Socket session
-     */
     refresh({ authUser, id }: SocketSessionOwnedParams) {
         return this.dependencies.socketSessionsService.refresh({ authUser, id });
     }
 
-    /**
-     * Subscribes a socket session to authorized entity changes
-     *
-     * @param {SocketSessionFacadeSubscribeParams<WebSocket>["authUser"]} params.authUser Authenticated user
-     * @param params.entities Requested entities
-     * @param params.id Session identifier
-     * @param params.webSocket Socket connection
-     */
     async subscribe({ authUser, entities, id, webSocket }: SocketSessionFacadeSubscribeParams<WebSocket>) {
         ApiError.handle([
             {
@@ -89,20 +68,8 @@ export default class DefaultSocketSessionsFacade implements SocketSessionsFacade
         this.dependencies.socketSessionsService.subscribe({ id, webSocket, entities });
     }
 
-    /**
-     * Notifies subscribed sockets about an entity change
-     *
-     * @param params.versions Committed versions keyed by entity
-     */
     notify(params: SocketSessionsVersionsNotification): void;
 
-    /**
-     * Notifies subscribed sockets with supplied event data
-     *
-     * @param params.entity Changed entity
-     * @param params.data Event data
-     * @param params.ownerId Owner identifier
-     */
     notify(params: SocketSessionNotification): void;
     notify(params: SocketSessionsVersionsNotification | SocketSessionNotification): void {
         if ("versions" in params) {
@@ -119,38 +86,18 @@ export default class DefaultSocketSessionsFacade implements SocketSessionsFacade
         this.dependencies.socketSessionsService.notify(params);
     }
 
-    /**
-     * Disconnects a socket from its session
-     *
-     * @param params.id Session identifier
-     * @param params.webSocket Socket connection
-     */
     disconnect({ id, webSocket }: SocketSessionConnectionParams<WebSocket>) {
         this.dependencies.socketSessionsService.disconnect({ id, webSocket });
     }
 
-    /**
-     * Invalidates a socket session
-     *
-     * @param params.id Session identifier
-     */
     invalidate({ id }: SocketSessionId) {
         this.dependencies.socketSessionsService.invalidate({ id });
     }
 
-    /**
-     * Closes a socket session
-     *
-     * @param {SocketSessionOwnedParams["authUser"]} params.authUser Authenticated user
-     * @param params.id Session identifier
-     */
     close({ authUser, id }: SocketSessionOwnedParams) {
         this.dependencies.socketSessionsService.close({ authUser, id });
     }
 
-    /**
-     * Closes every socket session
-     */
     closeAll() {
         this.dependencies.socketSessionsService.closeAll();
     }

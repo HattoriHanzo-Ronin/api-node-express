@@ -22,13 +22,6 @@ export default class DefaultAuthFacade<Transaction> implements AuthFacade {
 
     constructor(private readonly dependencies: AuthFacadeDependencies<Transaction>) {}
 
-    /**
-     * Authenticates a user and creates a session
-     *
-     * @param params.username Username
-     * @param params.password Password
-     * @returns Authentication payload
-     */
     async login({ username, password }: UserCredentials) {
         const user = await this.dependencies.usersFacade.authenticate({ username, password });
         const session = this.createPayload(user);
@@ -41,12 +34,6 @@ export default class DefaultAuthFacade<Transaction> implements AuthFacade {
         return session;
     }
 
-    /**
-     * Refreshes an existing session
-     *
-     * @param params.refreshToken Refresh token
-     * @returns Authentication payload
-     */
     async refresh({ refreshToken }: AuthRefreshParams) {
         const { refreshTokenProvider, refreshTokensService, usersFacade, tx } = this.dependencies;
         const token = { token: refreshToken };
@@ -85,12 +72,6 @@ export default class DefaultAuthFacade<Transaction> implements AuthFacade {
         return session;
     }
 
-    /**
-     * Revokes an existing session
-     *
-     * @param params.refreshToken Refresh token
-     * @returns null after revoking the refresh token
-     */
     async logout({ refreshToken }: AuthRefreshParams) {
         await this.dependencies.refreshTokensService.delete({ token: refreshToken });
         DefaultAuthFacade.LOGGER.info({ event: authLogoutSucceeded, message: "Logout succeeded" });

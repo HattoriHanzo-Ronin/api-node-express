@@ -15,26 +15,12 @@ import type {
 export default class DefaultRefreshTokensModel {
     private static readonly CLIENT = PostgresClient.getClient();
 
-    /**
-     * Inserts a refresh token
-     *
-     * @param params.refreshToken Refresh token data
-     * @param [params.clientTx] Transaction client
-     * @returns Insertion result
-     */
     static async insert({ refreshToken, clientTx }: InsertRefreshTokenParams<ITask<unknown>>): Promise<null> {
         return (clientTx ?? DefaultRefreshTokensModel.CLIENT).none(
             PostgresClient.helpers().insert(refreshToken, REFRESH_TOKENS_COLUMNS.insert)
         );
     }
 
-    /**
-     * Deletes a refresh token
-     *
-     * @param params.token Refresh token
-     * @param [params.clientTx] Transaction client
-     * @returns Deleted token owner or null
-     */
     static async delete({
         token,
         clientTx

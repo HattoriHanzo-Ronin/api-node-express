@@ -24,13 +24,6 @@ export default class DefaultWhitelistFacade<Transaction> implements WhitelistFac
 
     constructor(private readonly dependencies: WhitelistFacadeDependencies<Transaction>) {}
 
-    /**
-     * Creates a whitelist entry and synchronizes the router
-     *
-     * @param params.routerId Router identifier
-     * @param params.allowedDevice Allowed device
-     * @returns Allowed device identifier and MAC
-     */
     async create({ routerId, allowedDevice }: WhitelistParams) {
         const started = performance.now();
         const device = await this.resolveAllowedDevice(allowedDevice);
@@ -60,13 +53,6 @@ export default class DefaultWhitelistFacade<Transaction> implements WhitelistFac
         return { id, mac };
     }
 
-    /**
-     * Deletes a whitelist entry and synchronizes the router
-     *
-     * @param params.routerId Router identifier
-     * @param params.allowedDevice Allowed device
-     * @returns Allowed device identifier and MAC
-     */
     async delete({ routerId, allowedDevice }: WhitelistParams) {
         const started = performance.now();
         const device = await this.resolveAllowedDevice(allowedDevice);

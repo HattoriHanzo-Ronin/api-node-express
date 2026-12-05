@@ -26,21 +26,10 @@ const { validateData } = ZodUtils;
 export default class DefaultDevicesService<Transaction> implements DevicesService<Transaction> {
     constructor(private readonly dependencies: DevicesServiceDependencies<Transaction>) {}
 
-    /**
-     * Returns all devices
-     *
-     * @returns Devices
-     */
     async getAll() {
         return this.dependencies.devicesModel.getAll();
     }
 
-    /**
-     * Returns a device by identifier
-     *
-     * @param params.id Device identifier
-     * @returns Device
-     */
     async getById({ id }: DeviceId) {
         const result = await this.dependencies.devicesModel.getById({ id });
         ApiError.handle([
@@ -54,44 +43,18 @@ export default class DefaultDevicesService<Transaction> implements DevicesServic
         return result!;
     }
 
-    /**
-     * Returns devices allowed on a router
-     *
-     * @param params.routerId Router identifier
-     * @returns Allowed devices
-     */
     async getAllowedDevices({ routerId }: RouterIdParams) {
         return this.dependencies.devicesModel.getAllowedDevices({ routerId });
     }
 
-    /**
-     * Returns devices not allowed on a router
-     *
-     * @param params.routerId Router identifier
-     * @returns Devices not allowed on the router
-     */
     async getNotAllowedDevices({ routerId }: RouterIdParams) {
         return this.dependencies.devicesModel.getNotAllowedDevices({ routerId });
     }
 
-    /**
-     * Returns routers associated with an allowed device
-     *
-     * @param params.allowedDeviceId Device identifier
-     * @param [params.clientTx] Transaction client
-     * @returns Associated routers
-     */
     async getRoutersByAllowedDevice(params: AllowedDeviceIdParams<Transaction>) {
         return this.dependencies.devicesModel.getRoutersByAllowedDevice(params);
     }
 
-    /**
-     * Creates a device
-     *
-     * @param params.clientTx Transaction client
-     * @param params.device Device data
-     * @returns Created device
-     */
     async create({ clientTx, device }: InsertDeviceParams<Transaction>) {
         try {
             return await this.dependencies.devicesModel.insert({ clientTx, device });
@@ -101,14 +64,6 @@ export default class DefaultDevicesService<Transaction> implements DevicesServic
         }
     }
 
-    /**
-     * Updates a device
-     *
-     * @param params.clientTx Transaction client
-     * @param params.id Device identifier
-     * @param params.data Device data
-     * @returns Updated device
-     */
     async update({ clientTx, id, data }: UpdateDeviceParams<Transaction>) {
         try {
             validateNotEmptyObject(data, deviceEmptyUpdate);
@@ -120,13 +75,6 @@ export default class DefaultDevicesService<Transaction> implements DevicesServic
         }
     }
 
-    /**
-     * Deletes a device
-     *
-     * @param params.id Device identifier
-     * @param [params.clientTx] Transaction client
-     * @returns Deleted device identifier or null
-     */
     async delete(params: DeleteDeviceParams<Transaction>) {
         return this.dependencies.devicesModel.delete(params);
     }

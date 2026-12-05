@@ -29,18 +29,6 @@ export default class RouterCpanelClient implements RouterCpanel {
         this.routerCpanelServiceUrl = routerCpanelServiceUrl;
     }
 
-    /**
-     * Creates a router control panel session
-     *
-     * @param params.ownerId Authenticated user identifier
-     * @param params.routerName Router display name
-     * @param params.routerIp Router control panel IP address
-     * @param params.routerPassword Router control panel password
-     * @param params.language Viewer language
-     * @param params.clientType Viewer client type
-     * @param params.theme Viewer theme
-     * @returns Router control panel session
-     */
     async create({
         ownerId,
         routerName,
@@ -57,23 +45,10 @@ export default class RouterCpanelClient implements RouterCpanel {
         }))!;
     }
 
-    /**
-     * Navigates a router control panel session
-     *
-     * @param params.sessionId Router control panel session identifier
-     * @param params.ownerId Authenticated user identifier
-     * @param params.action Browser navigation action
-     */
     async navigate({ sessionId, ownerId, action }: NavigateRouterCpanelParams) {
         await this.request({ path: `/sessions/${sessionId}/navigation`, method: "POST", body: { ownerId, action } });
     }
 
-    /**
-     * Deletes a router control panel session
-     *
-     * @param params.sessionId Router control panel session identifier
-     * @param params.ownerId Authenticated user identifier
-     */
     async close({ sessionId, ownerId }: CloseRouterCpanelParams) {
         await this.request({ path: `/sessions/${sessionId}`, method: "DELETE", body: { ownerId } });
     }

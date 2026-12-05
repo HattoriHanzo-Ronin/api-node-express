@@ -18,32 +18,14 @@ export default class DefaultDataVersionsService<Transaction = unknown> implement
         this.dataVersionsModel = dataVersionsModel;
     }
 
-    /**
-     * Returns a data version by its resource identifier
-     *
-     * @param params.id Resource identifier
-     * @returns Data version
-     */
     async getById(params: DataVersionId) {
         return this.dataVersionsModel.getById(params);
     }
 
-    /**
-     * Returns data versions by their resource identifiers
-     *
-     * @param params.ids Resource identifiers
-     * @returns Data versions
-     */
     async getByIds(params: DataVersionIds) {
         return this.dataVersionsModel.getByIds(params);
     }
 
-    /**
-     * Returns the versions written in the current transaction
-     *
-     * @param params.clientTx Transaction client
-     * @returns Changed versions
-     */
     async getChanged(params: ChangedDataVersionsParams<Transaction>) {
         return this.dataVersionsModel.getChanged(params);
     }

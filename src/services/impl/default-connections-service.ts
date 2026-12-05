@@ -19,23 +19,10 @@ export default class DefaultConnectionsService<Transaction> implements Connectio
 
     constructor(private readonly dependencies: ConnectionsServiceDependencies<Transaction>) {}
 
-    /**
-     * Returns connections associated with devices
-     *
-     * @param params.devicesId Device identifiers
-     * @returns Connections
-     */
     async getByDevices({ devicesId }: ConnectionsByDevicesParams) {
         return this.dependencies.connectionsModel.getByDevices({ devicesId });
     }
 
-    /**
-     * Creates device connections
-     *
-     * @param params.clientTx Transaction client
-     * @param params.connections Connections
-     * @returns Created connections
-     */
     async createMany({ clientTx, connections }: WriteConnectionsParams<Transaction>) {
         try {
             ApiError.handle([
@@ -69,14 +56,6 @@ export default class DefaultConnectionsService<Transaction> implements Connectio
         }
     }
 
-    /**
-     * Updates device connections
-     *
-     * @param params.clientTx Transaction client
-     * @param params.connections Connections
-     * @param params.oldConnections Current connections
-     * @returns Updated connections
-     */
     async update({ clientTx, connections, oldConnections }: UpdateConnectionsParams<Transaction>) {
         try {
             let result: ConnectionsUpdateResult = {};

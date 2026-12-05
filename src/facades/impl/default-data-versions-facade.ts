@@ -15,20 +15,8 @@ import type { DataVersionsFacadeDependencies } from "../../types/data-versions/d
 export default class DefaultDataVersionsFacade<Transaction = unknown> implements DataVersionsFacade<Transaction> {
     constructor(private readonly dependencies: DataVersionsFacadeDependencies<Transaction>) {}
 
-    /**
-     * Returns the version of a resource
-     *
-     * @param params.id Resource identifier
-     * @returns Resource version
-     */
     async getById(params: DataVersionId): Promise<Pick<DataVersion, "version">>;
 
-    /**
-     * Returns data versions by their resource identifiers
-     *
-     * @param params.id Resource identifiers
-     * @returns Versions keyed by resource identifier
-     */
     async getById(params: DataVersionsId): Promise<Record<string, string>>;
     async getById({ id }: DataVersionsParams): Promise<Pick<DataVersion, "version"> | Record<string, string>> {
         if (Array.isArray(id)) {
@@ -40,12 +28,6 @@ export default class DefaultDataVersionsFacade<Transaction = unknown> implements
         return this.dependencies.dataVersionsService.getById({ id });
     }
 
-    /**
-     * Returns the versions written in the current transaction
-     *
-     * @param params.clientTx Transaction client
-     * @returns Changed versions
-     */
     async getChanged(params: ChangedDataVersionsParams<Transaction>) {
         const { dataVersionsMapper, dataVersionsService } = this.dependencies;
         return dataVersionsMapper.versionsToDomain(await dataVersionsService.getChanged(params));
