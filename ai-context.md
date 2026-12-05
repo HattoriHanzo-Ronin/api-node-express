@@ -188,9 +188,13 @@ Example:
  */
 ```
 
+### Implementation classes
+
+* Keep TSDoc only on the class declaration in concrete implementations. Place public contract TSDoc on the interface or abstract declaration, including when a static class satisfies the contract structurally. This applies across the API, thumbnail generator, and router cPanel service
+
 ### Public methods
 
-* Document public methods
+* Document public methods at their contract declaration, or on the class method when it defines its own contract outside a concrete implementation
 * Do not document controller handlers: their `req` and `res` contract is already defined by Express and JSDoc provides no useful information
 * Descriptions must be short and focused on the method's responsibility
 * Use `Returns`, `Creates`, `Updates`, `Deletes`, `Inserts` as appropriate
@@ -209,7 +213,7 @@ Example:
 
 ### Private methods
 
-* Document only when:
+* Outside concrete implementations, document only when:
 
   * The name does not clearly explain its behavior
   * They contain relevant logic
