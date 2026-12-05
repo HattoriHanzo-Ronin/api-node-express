@@ -1,0 +1,51 @@
+import type { ITask } from "pg-promise";
+import PostgresClient from "../../../../utils/connection/postgres/postgres-client.js";
+import PostgresDbUtils from "../../../../utils/postgres-db-utils.js";
+import { DEVICE_OPERATIONS_COLUMNS } from "./columns.js";
+import type {
+    DeviceOperation,
+    DeviceOperationId,
+    DeviceOperationInsert,
+    DeviceOperationStatusUpdate,
+    DeviceOperationsFilter
+} from "../../../../types/device-operations/device-operations-model.js";
+
+/**
+ * Default PostgreSQL device operations model
+ *
+ * @author HattoriHanzo-Ronin
+ */
+export default class DefaultDeviceOperationsModel {
+    private static readonly CLIENT = PostgresClient.getClient();
+
+    static async getById({ id }: DeviceOperationId): Promise<DeviceOperation | null> {
+        return DefaultDeviceOperationsModel.CLIENT.oneOrNone<DeviceOperation>(
+            "select * from device_operations where id = $1",
+            [id]
+        );
+    }
+
+    static async getAll({ deviceId, statuses }: DeviceOperationsFilter): Promise<DeviceOperation[]> {
+        const { where, values } = PostgresDbUtils.buildWhere({ device_id: deviceId, status: statuses });
+        return DefaultDeviceOperationsModel.CLIENT.any<DeviceOperation>(
+            `select * from device_operations${where ? ` ${where}` : ""} order by created_at, id`,
+            values
+        );
+    }
+
+    static async insert({ clientTx, operation }: DeviceOperationInsert<ITask<unknown>>): Promise<DeviceOperationId> {
+        const insert = PostgresClient.helpers().insert(operation, DEVICE_OPERATIONS_COLUMNS.insert);
+        return clientTx.one<DeviceOperationId>(`${insert} returning id`);
+    }
+
+    static async updateStatus({
+        id,
+        status,
+        clientTx
+    }: DeviceOperationStatusUpdate<ITask<unknown>>): Promise<DeviceOperationId | null> {
+        return (clientTx ?? DefaultDeviceOperationsModel.CLIENT).oneOrNone<DeviceOperationId>(
+            "update device_operations set status = $2 where id = $1 returning id",
+            [id, status]
+        );
+    }
+}

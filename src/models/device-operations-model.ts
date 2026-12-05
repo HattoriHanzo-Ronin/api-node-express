@@ -1,0 +1,45 @@
+import type {
+    DeviceOperation,
+    DeviceOperationId,
+    DeviceOperationInsert,
+    DeviceOperationStatusUpdate,
+    DeviceOperationsFilter
+} from "../types/device-operations/device-operations-model.js";
+
+export default interface DeviceOperationsModel<Transaction> {
+    /**
+     * Returns an operation by its identifier
+     *
+     * @param params.id Operation identifier
+     * @returns Operation or null
+     */
+    getById(params: DeviceOperationId): Promise<DeviceOperation | null>;
+
+    /**
+     * Returns operations matching the filters
+     *
+     * @param [params.deviceId] Device identifier
+     * @param [params.statuses] Operation statuses
+     * @returns Matching operations in creation order
+     */
+    getAll(params: DeviceOperationsFilter): Promise<DeviceOperation[]>;
+
+    /**
+     * Inserts an operation
+     *
+     * @param params.clientTx Transaction
+     * @param {DeviceOperationInsert<Transaction>["operation"]} params.operation Operation data
+     * @returns Inserted operation identifier
+     */
+    insert(params: DeviceOperationInsert<Transaction>): Promise<DeviceOperationId>;
+
+    /**
+     * Updates an operation status
+     *
+     * @param params.id Operation identifier
+     * @param params.status Operation status
+     * @param [params.clientTx] Transaction for the update
+     * @returns Updated operation identifier or null
+     */
+    updateStatus(params: DeviceOperationStatusUpdate<Transaction>): Promise<DeviceOperationId | null>;
+}
