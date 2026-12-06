@@ -1,16 +1,21 @@
-import { describe, expect, it, vi } from "vitest";
+import puppeteer, { type Browser } from "puppeteer-core";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import RouterAutomation from "../../../../src/utils/devices-routers/automation/impl/router-automation-manager.js";
 import TLWDR5620GigabitEditionRouter from "../../../../src/utils/devices-routers/automation/routers/tp-link/tl-wdr5620-gigabit-edition.js";
 import ArcherAX53Router from "../../../../src/utils/devices-routers/automation/routers/tp-link/archer-ax53.js";
-import type { Browser } from "puppeteer-core";
 
-const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
+const logger = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("../../../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
 
 vi.mock("../../../../src/config/environment.js", () => ({ default: { chromePath: "/usr/bin/chromium" } }));
 
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+});
+
 describe("RouterAutomation", () => {
-    it("records browser cleanup failures without replacing the router operation result", async () => {
+    it("records the browser cleanup failure separately from the router operation failure", async () => {
         const router = new ArcherAX53Router({
             router: {
                 id: "router-1",
@@ -22,10 +27,15 @@ describe("RouterAutomation", () => {
         });
         const operationError = new Error("Operation failed");
         const cleanupError = new Error("Browser close failed");
-        router["browser"] = { close: vi.fn().mockRejectedValue(cleanupError) } as unknown as Browser;
-        router["openAccessControl"] = vi.fn().mockRejectedValue(operationError);
+        vi.spyOn(puppeteer, "launch").mockResolvedValueOnce({
+            newPage: vi.fn().mockRejectedValue(operationError),
+            close: vi.fn().mockRejectedValue(cleanupError)
+        } as unknown as Browser);
         await expect(router.deleteAllow({ key: null, mac: "AA:BB:CC:DD:EE:01" })).resolves.toBe(false);
-        expect(logger.warn).toHaveBeenCalledWith(
+        expect(logger.warn).toHaveBeenCalledTimes(2);
+        expect(logger.warn).toHaveBeenNthCalledWith(1, expect.objectContaining({ error: operationError }));
+        expect(logger.warn).toHaveBeenNthCalledWith(
+            2,
             expect.objectContaining({
                 message: "Router browser cleanup failed",
                 context: "Router: router-1",
@@ -33,6 +43,69 @@ describe("RouterAutomation", () => {
                 redact: ["secret", "192.168.1.1"]
             })
         );
+    });
+
+    it.each([false, true])("deletes only the selected Archer entry with session takeover: %s", async (takeover) => {
+        const login = { click: vi.fn().mockResolvedValue(undefined) };
+        const loginOutcome = { evaluate: vi.fn().mockResolvedValue(takeover), click: vi.fn() };
+        const deleteButton = { click: vi.fn() };
+        const confirmButton = { click: vi.fn() };
+        const otherRow = { innerText: "Other device AA-BB-CC-DD-EE-02", $: vi.fn() };
+        const selectedRow = {
+            innerText: "Selected device AA-BB-CC-DD-EE-01",
+            $: vi.fn().mockResolvedValue(deleteButton)
+        };
+        const waitForSelector = vi
+            .fn()
+            .mockResolvedValueOnce({})
+            .mockResolvedValueOnce(login)
+            .mockImplementation(async (selector: string) => {
+                return selector.includes("su-button-primary") ? confirmButton : {};
+            });
+        const page = {
+            goto: vi.fn(),
+            waitForSelector,
+            waitForFunction: vi
+                .fn()
+                .mockResolvedValueOnce({ asElement: () => ({ toElement: async () => loginOutcome }) })
+                .mockResolvedValueOnce({}),
+            click: vi.fn(),
+            keyboard: { press: vi.fn() },
+            type: vi.fn(),
+            $$: vi.fn().mockResolvedValue([otherRow, selectedRow]),
+            evaluate: vi.fn((read, element) => (element ? read(element) : undefined))
+        };
+        vi.spyOn(puppeteer, "launch").mockResolvedValueOnce({
+            newPage: vi.fn().mockResolvedValue(page),
+            close: vi.fn()
+        } as unknown as Browser);
+        const router = new ArcherAX53Router({
+            router: {
+                id: "router-1",
+                name: "Router",
+                model: "TP-Link Archer AX53",
+                ip: "192.168.1.1",
+                admin_pass: "secret"
+            }
+        });
+
+        await expect(router.deleteAllow({ key: null, mac: "AA:BB:CC:DD:EE:01" })).resolves.toBe(true);
+        expect(waitForSelector).toHaveBeenNthCalledWith(
+            1,
+            'input[data-cy="localPassword"]',
+            expect.objectContaining({ visible: true })
+        );
+        expect(waitForSelector).toHaveBeenNthCalledWith(2, 'button[data-cy="loginBtn"]', { visible: true });
+        expect(login.click).toHaveBeenCalledOnce();
+        expect(loginOutcome.click).toHaveBeenCalledTimes(Number(takeover));
+        if (takeover) {
+            expect(waitForSelector).toHaveBeenNthCalledWith(3, 'button[data-cy="topLogOutBtn"]', { visible: true });
+        }
+
+        expect(otherRow.$).not.toHaveBeenCalled();
+        expect(selectedRow.$).toHaveBeenCalledWith(".su-table__modify button:enabled");
+        expect(deleteButton.click).toHaveBeenCalledOnce();
+        expect(confirmButton.click).toHaveBeenCalledOnce();
     });
 
     it.each([["TP-Link TL-WDR5620 Gigabit Edition"], ["TP-Link Archer AX53"]])(
