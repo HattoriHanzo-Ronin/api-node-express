@@ -15,6 +15,9 @@ import {
  */
 export default class ArcherAX53Router extends AbstractRouter {
     private static readonly LOGGER = Logger.getLogger(ArcherAX53Router);
+    private static readonly WHITELIST_ADD_BUTTON =
+        '[class~="my-[8px]"][class~="mt-[30px]"] > button.su-flat-button:has(> .su-flat-button__text)';
+
     private browser: Browser | undefined;
 
     getCapabilities() {
@@ -36,51 +39,59 @@ export default class ArcherAX53Router extends AbstractRouter {
             execute: async () => {
                 mac = mac.replaceAll(":", "-");
                 const page = await this.openAccessControl();
-                await this.delay({ ms: 5000 });
-                const buttons = await page.$$('div[role="button"]');
-                for (const button of buttons) {
-                    const text = await page.evaluate((el) => el.textContent, button);
-                    if (text?.includes("Añadir")) {
-                        await page.evaluate((el) => el.click(), button);
-                        break;
-                    }
+                const addButton = await page.waitForSelector(`${ArcherAX53Router.WHITELIST_ADD_BUTTON}:enabled`, {
+                    visible: true
+                });
+                if (!addButton) {
+                    throw new Error("Router add button was not found");
                 }
-                await page.waitForSelector("span");
-                const spans = await page.$$("span");
-                for (const span of spans) {
-                    const text = await page.evaluate((el) => el.textContent, span);
-                    if (text?.includes("Agregar manualmente")) {
-                        await page.evaluate((el) => el.click(), span);
-                        break;
-                    }
+
+                await addButton.click();
+                const MANUAL_RADIO = 'input[type="radio"][id$="-input"]';
+                const ADD_DIALOG = `.su-dialog[role="dialog"]:has(${MANUAL_RADIO})`;
+                const dialog = await page.waitForSelector(ADD_DIALOG, { visible: true });
+                const manualOption = await dialog?.waitForSelector(`label.su-radio:has(${MANUAL_RADIO})`, {
+                    visible: true
+                });
+                if (!dialog || !manualOption) {
+                    throw new Error("Router manual add option was not found");
                 }
-                await page.waitForSelector("input.su-input__content");
-                const nameInput = await page.$("input.su-input__content");
+
+                await manualOption.click();
+                const nameInput = await dialog.waitForSelector('input.su-input__content[type="text"]', {
+                    visible: true
+                });
                 if (!nameInput) {
                     throw new Error("Router device name input was not found");
                 }
 
-                await nameInput.click({
-                    count: 3
-                });
+                await nameInput.click({ count: 3 });
                 await nameInput.type(name);
-                let macInputs = await page.$$("input.su-mac-input__partition");
-                if (macInputs.length < 6) {
-                    await this.delay({ ms: 3500 });
-                    macInputs = await page.$$("input.su-mac-input__partition");
+                for (const [index, part] of mac.split("-").entries()) {
+                    const macInput = await dialog.waitForSelector(
+                        `input.su-mac-input__partition[id$="-input-${index + 1}"]`,
+                        {
+                            visible: true
+                        }
+                    );
+                    if (!macInput) {
+                        throw new Error("Router device MAC input was not found");
+                    }
+
+                    await macInput.click();
+                    await macInput.type(part);
                 }
 
-                if (macInputs.length < 6) {
-                    await page.waitForSelector("input.su-mac-input__partition");
-                    macInputs = await page.$$("input.su-mac-input__partition");
+                const submit = await dialog.waitForSelector(".su-dialog-footer button.su-button-primary:enabled", {
+                    visible: true
+                });
+                if (!submit) {
+                    throw new Error("Router add confirmation was not found");
                 }
 
-                const macParts = mac.split("-");
-                for (let i = 0; i < 6; i++) {
-                    await macInputs[i].click();
-                    await macInputs[i].type(macParts[i]);
-                }
-                await this.confirmAction({ page, text: "AÑADIR" });
+                await submit.click();
+                await page.waitForSelector(ADD_DIALOG, { hidden: true });
+                await this.waitForWhitelistEntry({ page, mac, present: true });
             }
         });
     }
@@ -100,26 +111,55 @@ export default class ArcherAX53Router extends AbstractRouter {
                         continue;
                     }
 
-                    await page.waitForSelector('div[role="button"]');
-                    const buttons = await row.$$('div[role="button"]');
-                    let deleteButton = null;
-                    for (const button of buttons) {
-                        const html = await page.evaluate((el) => el.innerHTML, button);
-                        if (html.includes("fill-rule") && html.includes("currentColor")) {
-                            deleteButton = button;
-                        }
-                    }
+                    const deleteButton = await row.$(".su-table__modify button:enabled");
                     if (!deleteButton) {
                         throw new Error("Router delete button was not found");
                     }
 
-                    await page.evaluate((el) => el.click(), deleteButton);
-                    await this.confirmAction({ page, text: "OK" });
+                    await deleteButton.click();
+                    const confirmation = await page.waitForSelector(
+                        '[role="dialog"] :is(.su-modal-footer, .su-dialog-footer) button.su-button-primary:enabled',
+                        { visible: true }
+                    );
+                    if (!confirmation) {
+                        throw new Error("Router delete confirmation was not found");
+                    }
+
+                    await confirmation.click();
+                    await this.waitForWhitelistEntry({ page, mac, present: false });
                     return;
                 }
-                throw new Error("Router device or delete confirmation was not found");
+                throw new Error("Router device was not found in the whitelist");
             }
         });
+    }
+
+    private async waitForWhitelistEntry({
+        page,
+        mac,
+        present
+    }: {
+        page: Page;
+        mac: DeleteAllowParams["mac"];
+        present: boolean;
+    }): Promise<void> {
+        await page.waitForFunction(
+            (selector, expectedMac, present) => {
+                const card = document.querySelector(selector)?.closest(".su-card");
+                if (!card) {
+                    return false;
+                }
+
+                const found = Array.from(card.querySelectorAll<HTMLTableRowElement>("tr.su-table__row")).some(
+                    ({ cells }) => cells[2]?.textContent?.trim().toUpperCase().replaceAll(":", "-") === expectedMac
+                );
+                return found === present;
+            },
+            {},
+            ArcherAX53Router.WHITELIST_ADD_BUTTON,
+            mac.toUpperCase(),
+            present
+        );
     }
 
     private async executeAutomation({
@@ -152,19 +192,6 @@ export default class ArcherAX53Router extends AbstractRouter {
         return succeeded;
     }
 
-    private async confirmAction({ page, text }: { page: Page; text: string }): Promise<void> {
-        await page.waitForSelector('div[role="button"], button');
-        const buttons = await page.$$('div[role="button"], button');
-        for (const button of buttons) {
-            const content = await page.evaluate((el) => el.textContent, button);
-            if (content?.trim() === text) {
-                await page.evaluate((el) => el.click(), button);
-                return;
-            }
-        }
-        throw new Error(`Router confirmation was not found: ${text}`);
-    }
-
     private async openAccessControl(): Promise<Page> {
         this.browser = await this.getPuppeteerBrowser();
         const page = await this.browser.newPage();
@@ -172,35 +199,55 @@ export default class ArcherAX53Router extends AbstractRouter {
             waitUntil: "networkidle2",
             timeout: 30000
         });
-        await page.waitForSelector('input[type="password"]', {
+        const PASSWORD_SELECTOR = 'input[data-cy="localPassword"]';
+        await page.waitForSelector(PASSWORD_SELECTOR, {
             visible: true,
             timeout: 15000
         });
-        await page.click('input[type="password"]', {
+        await page.click(PASSWORD_SELECTOR, {
             count: 3
         });
         await page.keyboard.press("Backspace");
-        await page.type('input[type="password"]', this.getRouter().admin_pass, {
+        await page.type(PASSWORD_SELECTOR, this.getRouter().admin_pass, {
             delay: 50
         });
-        const loginButton = await page.$('button, input[type="submit"], .login-btn');
+        const loginButton = await page.waitForSelector('button[data-cy="loginBtn"]', { visible: true });
         if (!loginButton) {
-            throw new Error("No se ha encontrado el botón de acceso del router");
+            throw new Error("Router login button was not found");
         }
 
-        await Promise.all([
-            loginButton.click(),
-            page
-                .waitForNavigation({
-                    waitUntil: "networkidle2",
-                    timeout: 30000
-                })
-                .catch(() => {})
-        ]);
-        await this.delay({});
+        await loginButton.click();
+        await this.waitForLogin({ page });
         await page.evaluate(() => {
             window.location.hash = "/accessControl";
         });
         return page;
+    }
+
+    private async waitForLogin({ page }: { page: Page }): Promise<void> {
+        const LOGOUT_SELECTOR = 'button[data-cy="topLogOutBtn"]';
+        const TAKEOVER_SELECTOR =
+            '.su-modal[role="dialog"][aria-modal="true"] > .su-modal-content' +
+            " > .su-modal-content-wrapper:not(:empty):not(:has(> *)) + .su-modal-footer" +
+            " > button.su-button-default:first-child + button.su-button-primary:last-child:enabled";
+        const loginOutcome = await page.waitForFunction(
+            (selector) => {
+                return Array.from(document.querySelectorAll<HTMLButtonElement>(selector)).find((button) => {
+                    return button.getClientRects().length > 0 && getComputedStyle(button).visibility === "visible";
+                });
+            },
+            {},
+            `${LOGOUT_SELECTOR}, ${TAKEOVER_SELECTOR}`
+        );
+        const outcomeElement = loginOutcome.asElement();
+        if (!outcomeElement) {
+            throw new Error("Router login outcome button was not found");
+        }
+
+        const outcomeButton = await outcomeElement.toElement("button");
+        if (await outcomeButton.evaluate((element, selector) => element.matches(selector), TAKEOVER_SELECTOR)) {
+            await outcomeButton.click();
+            await page.waitForSelector(LOGOUT_SELECTOR, { visible: true });
+        }
     }
 }
