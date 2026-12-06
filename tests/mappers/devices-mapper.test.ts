@@ -13,6 +13,11 @@ class RouterAutomationStub implements RouterAutomation {
     generateKey() {
         return null;
     }
+
+    async list() {
+        return [];
+    }
+
     async create() {}
     async delete() {}
 }

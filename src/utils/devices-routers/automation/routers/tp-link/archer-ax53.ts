@@ -1,11 +1,12 @@
-import type { Browser, Page } from "puppeteer-core";
+import type { Browser, ElementHandle, Page } from "puppeteer-core";
 import AbstractRouter from "../abstract-router.js";
 import LOG_EVENT from "../../../../../config/log-events.js";
 import Logger from "../../../../logger/logger.js";
-import {
+import type {
     AddAllowParams,
     DeleteAllowParams,
-    GeneratedKeysParams
+    GeneratedKeysParams,
+    RouterWhitelistEntry
 } from "../../../../../types/utils/router-automation.js";
 
 /**
@@ -30,6 +31,17 @@ export default class ArcherAX53Router extends AbstractRouter {
     generateKey(params: GeneratedKeysParams) {
         void params;
         return null;
+    }
+
+    async list() {
+        return this.executeAutomation({
+            operation: "list",
+            execute: async () => {
+                const page = await this.openAccessControl();
+                const rows = await this.readWhitelist({ page });
+                return rows.map(({ entry }) => entry);
+            }
+        });
     }
 
     async addAllow({ name, mac }: AddAllowParams) {
@@ -91,7 +103,7 @@ export default class ArcherAX53Router extends AbstractRouter {
 
                 await submit.click();
                 await page.waitForSelector(ADD_DIALOG, { hidden: true });
-                await this.waitForWhitelistEntry({ page, mac, present: true });
+                await this.waitForWhitelistTable({ page, target: { mac, present: true } });
             }
         });
     }
@@ -101,95 +113,139 @@ export default class ArcherAX53Router extends AbstractRouter {
             mac,
             operation: "delete",
             execute: async () => {
-                mac = mac.replaceAll(":", "-");
                 const page = await this.openAccessControl();
-                await page.waitForSelector("tr.su-table__row");
-                const rows = await page.$$("tr.su-table__row");
-                for (const row of rows) {
-                    const rowText = await page.evaluate((el) => el.innerText, row);
-                    if (!rowText.includes(mac)) {
-                        continue;
-                    }
-
-                    const deleteButton = await row.$(".su-table__modify button:enabled");
-                    if (!deleteButton) {
-                        throw new Error("Router delete button was not found");
-                    }
-
-                    await deleteButton.click();
-                    const confirmation = await page.waitForSelector(
-                        '[role="dialog"] :is(.su-modal-footer, .su-dialog-footer) button.su-button-primary:enabled',
-                        { visible: true }
-                    );
-                    if (!confirmation) {
-                        throw new Error("Router delete confirmation was not found");
-                    }
-
-                    await confirmation.click();
-                    await this.waitForWhitelistEntry({ page, mac, present: false });
-                    return;
+                const rows = await this.readWhitelist({ page });
+                const expectedMac = mac.replaceAll("-", ":").toUpperCase();
+                const device = rows.find(({ entry }) => entry.mac === expectedMac);
+                if (!device) {
+                    throw new Error("Router device was not found in the whitelist");
                 }
-                throw new Error("Router device was not found in the whitelist");
+
+                const { row } = device;
+                const deleteButton = await row.$(".su-table__modify button:enabled");
+                if (!deleteButton) {
+                    throw new Error("Router delete button was not found");
+                }
+
+                await deleteButton.click();
+                const confirmation = await page.waitForSelector(
+                    '[role="dialog"] :is(.su-modal-footer, .su-dialog-footer) button.su-button-primary:enabled',
+                    { visible: true }
+                );
+                if (!confirmation) {
+                    throw new Error("Router delete confirmation was not found");
+                }
+
+                await confirmation.click();
+                await this.waitForWhitelistTable({ page, target: { mac, present: false } });
             }
         });
     }
 
-    private async waitForWhitelistEntry({
-        page,
-        mac,
-        present
+    private async readWhitelist({
+        page
     }: {
         page: Page;
-        mac: DeleteAllowParams["mac"];
-        present: boolean;
-    }): Promise<void> {
-        await page.waitForFunction(
-            (selector, expectedMac, present) => {
-                const card = document.querySelector(selector)?.closest(".su-card");
-                if (!card) {
-                    return false;
-                }
+    }): Promise<{ row: ElementHandle<HTMLTableRowElement>; entry: RouterWhitelistEntry }[]> {
+        const table = await this.waitForWhitelistTable({ page });
+        const rows = await table.$$("tr.su-table__row");
+        return Promise.all(
+            rows.map(async (row) => {
+                const entry = await row.evaluate(({ cells }) => {
+                    const name = cells[1]?.textContent?.trim();
+                    const mac = cells[2]?.textContent?.trim();
+                    if (name === undefined || !mac) {
+                        throw new Error("Router returned an invalid whitelist row");
+                    }
 
-                const found = Array.from(card.querySelectorAll<HTMLTableRowElement>("tr.su-table__row")).some(
-                    ({ cells }) => cells[2]?.textContent?.trim().toUpperCase().replaceAll(":", "-") === expectedMac
-                );
-                return found === present;
-            },
-            {},
-            ArcherAX53Router.WHITELIST_ADD_BUTTON,
-            mac.toUpperCase(),
-            present
+                    return { key: null, name, mac: mac.replaceAll("-", ":").toUpperCase() };
+                });
+                return { row, entry };
+            })
         );
     }
 
-    private async executeAutomation({
-        mac,
-        operation,
-        execute
+    private async waitForWhitelistTable({
+        page,
+        target
     }: {
-        mac: string;
+        page: Page;
+        target?: { mac: RouterWhitelistEntry["mac"]; present: boolean };
+    }): Promise<ElementHandle<HTMLDivElement>> {
+        const EMPTY_TABLE_READY_AT = Date.now() + 5000;
+        const result = await page.waitForFunction(
+            (selector, target, emptyTableReadyAt) => {
+                const card = document.querySelector(selector)?.closest(".su-card");
+                const table = card?.querySelector<HTMLElement>(".su-table.has-mobile > .su-table__main");
+                if (!table || table.getAttribute("aria-busy") === "true") {
+                    return undefined;
+                }
+
+                const rows = Array.from(table.querySelectorAll<HTMLTableRowElement>("tr.su-table__row"));
+                if (!rows.length && (Date.now() < emptyTableReadyAt || !table.querySelector(".su-table__empty"))) {
+                    return undefined;
+                }
+
+                if (!target) {
+                    return table;
+                }
+
+                const found = rows.some(({ cells }) => {
+                    return cells[2]?.textContent?.trim().toUpperCase().replaceAll("-", ":") === target.mac;
+                });
+                return found === target.present ? table : undefined;
+            },
+            {},
+            ArcherAX53Router.WHITELIST_ADD_BUTTON,
+            target && { mac: target.mac.replaceAll("-", ":").toUpperCase(), present: target.present },
+            EMPTY_TABLE_READY_AT
+        );
+        const table = result.asElement();
+        if (!table) {
+            throw new Error("Router whitelist table was not found");
+        }
+
+        return table.toElement("div");
+    }
+
+    private async executeAutomation(params: {
+        operation: "list";
+        execute: () => Promise<RouterWhitelistEntry[]>;
+    }): Promise<RouterWhitelistEntry[] | null>;
+    private async executeAutomation(params: {
+        mac: RouterWhitelistEntry["mac"];
         operation: "add" | "delete";
         execute: () => Promise<void>;
-    }): Promise<boolean> {
-        let succeeded = false;
+    }): Promise<boolean>;
+    private async executeAutomation(
+        params:
+            | { operation: "list"; execute: () => Promise<RouterWhitelistEntry[]> }
+            | { mac: RouterWhitelistEntry["mac"]; operation: "add" | "delete"; execute: () => Promise<void> }
+    ): Promise<RouterWhitelistEntry[] | boolean | null> {
+        const { operation, execute } = params;
+        const failure = operation === "list" ? null : false;
+        let result: RouterWhitelistEntry[] | boolean | null = failure;
         try {
-            await execute();
-            succeeded = true;
+            result = (await execute()) ?? true;
         } catch (error) {
             const { id, admin_pass, ip } = this.getRouter();
+            const device = "mac" in params ? `\nDevice MAC: ${params.mac}` : "";
             ArcherAX53Router.LOGGER.warn({
                 event: LOG_EVENT.routerAutomationError,
                 message: "Router automation failed",
-                context: `Router: ${id}\nDevice MAC: ${mac}\nOperation: ${operation}`,
+                context: `Router: ${id}${device}\nOperation: ${operation}`,
                 error,
                 redact: [admin_pass, ip]
             });
         } finally {
             const closed = await this.closePuppeteerBrowser(this.browser);
             this.browser = undefined;
-            succeeded = closed && succeeded;
+            if (!closed) {
+                result = failure;
+            }
         }
-        return succeeded;
+
+        return result;
     }
 
     private async openAccessControl(): Promise<Page> {

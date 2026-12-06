@@ -4,17 +4,17 @@ import LOG_EVENT from "../../../../config/log-events.js";
 import Logger from "../../../logger/logger.js";
 import ArcherAX53Router from "../routers/tp-link/archer-ax53.js";
 import TLWDR5620GigabitEditionRouter from "../routers/tp-link/tl-wdr5620-gigabit-edition.js";
-import {
+import type {
     AddAllowParams,
     DeleteAllowParams,
     GeneratedKeysParams,
     RouterAutomationPayload
 } from "../../../../types/utils/router-automation.js";
 import type { RouterAutomationImplementations } from "../../../../types/utils/router-automation-manager.js";
-import AbstractRouter from "../routers/abstract-router.js";
-import RouterAutomation from "../router-automation.js";
+import type AbstractRouter from "../routers/abstract-router.js";
+import type RouterAutomation from "../router-automation.js";
 
-const { routerImplementationNotFound, routerAddFailed, routerDeleteFailed } = API_ERROR;
+const { routerImplementationNotFound, routerListFailed, routerAddFailed, routerDeleteFailed } = API_ERROR;
 
 /**
  * Router automation manager
@@ -56,6 +56,18 @@ export default class RouterAutomationManager implements RouterAutomation {
 
     generateKey({ keys }: GeneratedKeysParams) {
         return this.router.generateKey({ keys });
+    }
+
+    async list() {
+        const entries = await this.router.list();
+        if (entries === null) {
+            throw new ApiError({
+                message: "No se pudo consultar la lista blanca del router",
+                apiError: routerListFailed
+            });
+        }
+
+        return entries;
     }
 
     async create({ key, mac, name }: AddAllowParams) {

@@ -2,7 +2,8 @@ import type {
     AddAllowParams,
     DeleteAllowParams,
     GeneratedKeysParams,
-    RouterCapabilities
+    RouterCapabilities,
+    RouterWhitelistEntry
 } from "../../../types/utils/router-automation.js";
 
 /**
@@ -25,6 +26,14 @@ export default interface RouterAutomation {
      * @returns Generated whitelist key
      */
     generateKey({ keys }: GeneratedKeysParams): string | null;
+
+    /**
+     * Returns the entries currently present in the router whitelist
+     *
+     * @returns Router whitelist entries
+     * @throws {ApiError} When the router cannot return the whitelist
+     */
+    list(): Promise<RouterWhitelistEntry[]>;
 
     /**
      * Creates a whitelist entry in the router
