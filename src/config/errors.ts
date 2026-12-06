@@ -17,6 +17,8 @@ const API_ERROR = Object.freeze({
     whitelistKeyGenerationFailed: "WHITELIST_KEY_GENERATION_FAILED",
     whitelistRouterNotFound: "WHITELIST_ROUTER_NOT_FOUND",
     routerImplementationNotFound: "ROUTER_IMPLEMENTATION_NOT_FOUND",
+    routerListUnavailable: "ROUTER_LIST_UNAVAILABLE",
+    routerListFailed: "ROUTER_LIST_FAILED",
     routerAddFailed: "ROUTER_ADD_FAILED",
     routerDeleteFailed: "ROUTER_DELETE_FAILED",
     routerRollbackFailed: "ROUTER_ROLLBACK_FAILED",

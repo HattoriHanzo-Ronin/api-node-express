@@ -1,3 +1,4 @@
+import axios from "axios";
 import puppeteer, { type Browser } from "puppeteer-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import RouterAutomation from "../../../../src/utils/devices-routers/automation/impl/router-automation-manager.js";
@@ -50,11 +51,15 @@ describe("RouterAutomation", () => {
         const loginOutcome = { evaluate: vi.fn().mockResolvedValue(takeover), click: vi.fn() };
         const deleteButton = { click: vi.fn() };
         const confirmButton = { click: vi.fn() };
-        const otherRow = { innerText: "Other device AA-BB-CC-DD-EE-02", $: vi.fn() };
+        const otherRow = {
+            evaluate: vi.fn().mockResolvedValue({ mac: "AA:BB:CC:DD:EE:02" }),
+            $: vi.fn()
+        };
         const selectedRow = {
-            innerText: "Selected device AA-BB-CC-DD-EE-01",
+            evaluate: vi.fn().mockResolvedValue({ mac: "AA:BB:CC:DD:EE:01" }),
             $: vi.fn().mockResolvedValue(deleteButton)
         };
+        const table = { $$: vi.fn().mockResolvedValue([otherRow, selectedRow]) };
         const waitForSelector = vi
             .fn()
             .mockResolvedValueOnce({})
@@ -68,11 +73,10 @@ describe("RouterAutomation", () => {
             waitForFunction: vi
                 .fn()
                 .mockResolvedValueOnce({ asElement: () => ({ toElement: async () => loginOutcome }) })
-                .mockResolvedValueOnce({}),
+                .mockResolvedValue({ asElement: () => ({ toElement: async () => table }) }),
             click: vi.fn(),
             keyboard: { press: vi.fn() },
             type: vi.fn(),
-            $$: vi.fn().mockResolvedValue([otherRow, selectedRow]),
             evaluate: vi.fn((read, element) => (element ? read(element) : undefined))
         };
         vi.spyOn(puppeteer, "launch").mockResolvedValueOnce({
@@ -119,7 +123,65 @@ describe("RouterAutomation", () => {
         }
     );
 
+    it.each([
+        {
+            raw: [
+                { white_list_11: { mac: "bc-89-a6-2e-eb-c1", name: "AGONEY%20%7C%20A%E7%8C%ABg%E9%85%B6n%20%7C" } },
+                { white_list_4: { mac: "d4-d7-cf-8d-b6-87", name: "100% local" } }
+            ],
+            expected: [
+                { key: "white_list_11", mac: "BC:89:A6:2E:EB:C1", name: "AGONEY | A猫g酶n |" },
+                { key: "white_list_4", mac: "D4:D7:CF:8D:B6:87", name: "100% local" }
+            ]
+        },
+        { raw: [], expected: [] },
+        { raw: [{}], expected: null },
+        { raw: undefined, expected: null }
+    ])("maps the TL-WDR5620 whitelist response with entries $raw", async ({ raw, expected }) => {
+        const client = axios.create();
+        const response = { error_code: 0, wlan_access: { white_list: raw } };
+        const post = vi
+            .spyOn(client, "post")
+            .mockResolvedValueOnce({ data: { stok: "session" } })
+            .mockResolvedValueOnce({ data: response });
+        vi.spyOn(axios, "create").mockReturnValueOnce(client);
+        const router = new RouterAutomation({
+            router: {
+                id: "router-1",
+                name: "Router",
+                model: "TP-Link TL-WDR5620 Gigabit Edition",
+                ip: "192.168.1.1",
+                admin_pass: "secret"
+            }
+        });
+
+        const result = router.list();
+        if (expected === null) {
+            await expect(result).rejects.toMatchObject({ code: "ROUTER_LIST_FAILED" });
+            expect(logger.warn).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    context: "Router: router-1\nOperation: list",
+                    error: expect.objectContaining({ result: response })
+                })
+            );
+        } else {
+            await expect(result).resolves.toEqual(expected);
+        }
+
+        expect(post).toHaveBeenNthCalledWith(
+            2,
+            "http://192.168.1.1/stok=session/ds",
+            { method: "do", wlan_access: { get_white_list: {} } },
+            { headers: { "Content-Type": "application/json" } }
+        );
+    });
+
     it("records the router response and protects credentials when an operation is rejected", async () => {
+        const client = axios.create();
+        vi.spyOn(client, "post")
+            .mockResolvedValueOnce({ data: { stok: "session" } })
+            .mockResolvedValueOnce({ data: { error_code: 42, password: "secret" } });
+        vi.spyOn(axios, "create").mockReturnValueOnce(client);
         const router = new TLWDR5620GigabitEditionRouter({
             router: {
                 id: "router-1",
@@ -129,8 +191,6 @@ describe("RouterAutomation", () => {
                 admin_pass: "secret"
             }
         });
-        vi.spyOn(router, "loginOnRouter").mockResolvedValue("token");
-        vi.spyOn(router["client"], "post").mockResolvedValue({ data: { error_code: 42, password: "secret" } });
         await expect(router.deleteAllow({ key: "key-1", mac: "AA:BB:CC:DD:EE:01" })).resolves.toBe(false);
         expect(logger.warn).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -141,7 +201,7 @@ describe("RouterAutomation", () => {
                     cause: expect.objectContaining({ message: expect.stringContaining("code 42") }),
                     result: { error_code: 42, password: "secret" }
                 },
-                redact: ["secret", "192.168.1.1"],
+                redact: ["secret", "192.168.1.1", "session"],
                 completeResult: true
             })
         );
@@ -164,6 +224,20 @@ describe("RouterAutomation", () => {
     });
 
     it("records the router response when the HTTP request fails", async () => {
+        const response = { error_code: 42, reason: "rejected" };
+        const client = axios.create();
+        vi.spyOn(client, "post")
+            .mockResolvedValueOnce({ data: { stok: "session" } })
+            .mockRejectedValueOnce(
+                new axios.AxiosError("HTTP failure", undefined, undefined, undefined, {
+                    data: response,
+                    status: 500,
+                    statusText: "Internal Server Error",
+                    headers: {},
+                    config: { headers: new axios.AxiosHeaders() }
+                })
+            );
+        vi.spyOn(axios, "create").mockReturnValueOnce(client);
         const router = new TLWDR5620GigabitEditionRouter({
             router: {
                 id: "router-1",
@@ -173,11 +247,6 @@ describe("RouterAutomation", () => {
                 admin_pass: "secret"
             }
         });
-        const response = { error_code: 42, reason: "rejected" };
-        vi.spyOn(router, "loginOnRouter").mockResolvedValue("token");
-        vi.spyOn(router["client"], "post").mockRejectedValue(
-            Object.assign(new Error("HTTP failure"), { isAxiosError: true, response: { data: response } })
-        );
         await expect(router.deleteAllow({ key: "key-1", mac: "AA:BB:CC:DD:EE:01" })).resolves.toBe(false);
         expect(logger.warn).toHaveBeenCalledWith(
             expect.objectContaining({ error: expect.objectContaining({ result: response }) })

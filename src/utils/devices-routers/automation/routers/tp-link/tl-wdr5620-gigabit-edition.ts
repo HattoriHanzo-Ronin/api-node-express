@@ -1,12 +1,19 @@
-import {
+import axios from "axios";
+import type {
     AddAllowParams,
     DeleteAllowParams,
-    GeneratedKeysParams
+    GeneratedKeysParams,
+    RouterWhitelistEntry
 } from "../../../../../types/utils/router-automation.js";
+import type {
+    ListWhitelistRequest,
+    ListWhitelistResponse,
+    WhitelistOperationResponse,
+    WriteWhitelistRequest
+} from "../../../../../types/utils/tl-wdr5620-gigabit-edition.js";
 import AbstractRouter from "../abstract-router.js";
 import LOG_EVENT from "../../../../../config/log-events.js";
 import Logger from "../../../../logger/logger.js";
-import axios from "axios";
 
 /**
  * TP-Link TL-WDR5620 Gigabit Edition router implementation
@@ -15,7 +22,7 @@ import axios from "axios";
  */
 export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
     private static readonly LOGGER = Logger.getLogger(TLWDR5620GigabitEditionRouter);
-    private client = this.getAxiosClient();
+    private readonly client = this.getAxiosClient();
 
     getCapabilities() {
         return {
@@ -40,6 +47,10 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
         return `white_list_${num + 1}`;
     }
 
+    async list() {
+        return this.postOnRouter({ data: { method: "do", wlan_access: { get_white_list: {} } } });
+    }
+
     async addAllow({ key, mac, name }: AddAllowParams) {
         return this.postOnRouter({
             data: {
@@ -51,8 +62,7 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
                 }
             },
             key,
-            mac,
-            operation: "add"
+            mac
         });
     }
 
@@ -60,30 +70,28 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
         return this.postOnRouter({
             data: { method: "delete", wlan_access: { name: [key] } },
             key,
-            mac,
-            operation: "delete"
+            mac
         });
     }
 
-    async postOnRouter({
-        data,
-        key,
-        mac,
-        operation
-    }: {
-        data: object;
-        key: AddAllowParams["key"];
-        mac: string;
-        operation: string;
-    }): Promise<boolean> {
+    private async postOnRouter(params: ListWhitelistRequest): Promise<RouterWhitelistEntry[] | null>;
+    private async postOnRouter(params: WriteWhitelistRequest): Promise<boolean>;
+    private async postOnRouter(
+        params: ListWhitelistRequest | WriteWhitelistRequest
+    ): Promise<RouterWhitelistEntry[] | boolean | null> {
+        const { data } = params;
+        const operation = data.method === "do" ? "list" : data.method;
+        let stok: string | undefined;
         let resultData: unknown;
         try {
-            const stok = await this.loginOnRouter();
-            const result = await this.client.post(this.getUrl() + `/stok=${stok}/ds`, data, {
-                headers: { "Content-Type": "application/json" }
-            });
-            resultData = result.data;
-            const code: unknown = result.data?.error_code;
+            stok = await this.loginOnRouter();
+            const { data: response } = await this.client.post<ListWhitelistResponse | WhitelistOperationResponse>(
+                `${this.getUrl()}/stok=${stok}/ds`,
+                data,
+                { headers: { "Content-Type": "application/json" } }
+            );
+            resultData = response;
+            const code = response?.error_code;
             if (typeof code === "number" && code !== 0) {
                 throw new Error(`Router rejected automation operation with code ${code}`);
             }
@@ -92,26 +100,68 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
                 throw new Error("Router returned an invalid automation response");
             }
 
-            return true;
+            if (operation !== "list") {
+                return true;
+            }
+
+            if (!("wlan_access" in response) || !Array.isArray(response.wlan_access?.white_list)) {
+                throw new Error("Router returned an invalid whitelist response");
+            }
+
+            return this.mapWhitelist(response);
         } catch (error) {
             const { id, admin_pass, ip } = this.getRouter();
             if (axios.isAxiosError(error)) {
                 resultData ??= error.response?.data;
             }
 
+            const context = [`Router: ${id}`];
+            if ("mac" in params) {
+                const { key, mac } = params;
+                context.push(`Device MAC: ${mac}`, `Key: ${key}`);
+            }
+
+            context.push(`Operation: ${operation}`);
             TLWDR5620GigabitEditionRouter.LOGGER.warn({
                 event: LOG_EVENT.routerAutomationError,
                 message: "Router automation failed",
-                context: `Router: ${id}\nDevice MAC: ${mac}\nKey: ${key}\nOperation: ${operation}`,
+                context: context.join("\n"),
                 error: { cause: error, result: resultData },
-                redact: [admin_pass, ip],
+                redact: stok === undefined ? [admin_pass, ip] : [admin_pass, ip, stok],
                 completeResult: true
             });
-            return false;
+            return operation === "list" ? null : false;
         }
     }
 
-    async loginOnRouter(): Promise<string> {
+    private mapWhitelist({ wlan_access: { white_list } }: ListWhitelistResponse): RouterWhitelistEntry[] {
+        return white_list.map((entry) => {
+            const items = Object.entries(entry);
+            const [key, device] = items[0] ?? [];
+            if (
+                items.length !== 1 ||
+                !key ||
+                !/^white_list_\d+$/.test(key) ||
+                typeof device?.mac !== "string" ||
+                typeof device?.name !== "string"
+            ) {
+                throw new Error("Router returned an invalid whitelist entry");
+            }
+
+            const { mac, name } = device;
+            return { key, mac: mac.replaceAll("-", ":").toUpperCase(), name: this.decodeName(name) };
+        });
+    }
+
+    private decodeName(name: string): string {
+        try {
+            return decodeURIComponent(name);
+        } catch {
+            return name;
+        }
+    }
+
+    private async loginOnRouter(): Promise<string> {
         const securityEncode = () => {
             const password = this.getRouter().admin_pass;
             const key = "RDpbLfCPsJZ7fiv";
@@ -147,11 +197,11 @@ export default class TLWDR5620GigabitEditionRouter extends AbstractRouter {
 
             return e;
         };
-        const login = await this.client.post(
+        const { data } = await this.client.post<{ stok: string }>(
             this.getUrl(),
             { login: { password: securityEncode() }, method: "do" },
             { headers: { "Content-Type": "application/json" } }
         );
-        return login.data.stok;
+        return data.stok;
     }
 }

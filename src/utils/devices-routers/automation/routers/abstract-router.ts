@@ -3,14 +3,17 @@ import { CookieJar } from "tough-cookie";
 import axios, { AxiosInstance } from "axios";
 import puppeteer, { Browser } from "puppeteer-core";
 import ENV from "../../../../config/environment.js";
+import API_ERROR from "../../../../config/errors.js";
 import LOG_EVENT from "../../../../config/log-events.js";
+import ApiError from "../../../error/api-error.js";
 import Logger from "../../../logger/logger.js";
-import {
+import type {
     AddAllowParams,
     DeleteAllowParams,
     GeneratedKeysParams,
     RouterAutomationPayload,
-    RouterCapabilities
+    RouterCapabilities,
+    RouterWhitelistEntry
 } from "../../../../types/utils/router-automation.js";
 
 /**
@@ -40,6 +43,20 @@ export default abstract class AbstractRouter {
      * @returns Generated whitelist key
      */
     abstract generateKey(params: GeneratedKeysParams): string | null;
+
+    /**
+     * Returns the entries currently present in the router whitelist
+     *
+     * @returns Router whitelist entries or null if the read failed
+     * @throws {ApiError} When the router model does not support listing
+     */
+    async list(): Promise<RouterWhitelistEntry[] | null> {
+        throw new ApiError({
+            message: "El router no permite consultar la lista blanca",
+            status: 501,
+            apiError: API_ERROR.routerListUnavailable
+        });
+    }
 
     /**
      * Adds a device to the router whitelist
