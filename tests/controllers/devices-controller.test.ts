@@ -9,6 +9,7 @@ const createDevicesFacadeMock = () => {
     return {
         getAll: vi.fn(),
         getById: vi.fn(),
+        changeWhitelist: vi.fn(),
         getAllowedDevices: vi.fn(),
         getNotAllowedDevices: vi.fn(),
         create: vi.fn(),

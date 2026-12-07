@@ -8,7 +8,7 @@ import type {
 
 export default interface WhitelistModel<Transaction> {
     /**
-     * Returns router whitelist keys
+     * Returns assigned and reserved router whitelist keys
      *
      * @param params.routerId Router identifier
      * @returns Whitelist keys

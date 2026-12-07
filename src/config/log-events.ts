@@ -28,6 +28,7 @@ const LOG_EVENT = Object.freeze({
     routerOperationFailed: "router.operation.failed",
     whitelistOperationCompleted: "whitelist.operation.completed",
     userOperationCompleted: "user.operation.completed",
+    deviceOperationRecovered: "device.operation.recovered",
     deviceOperationCompleted: "device.operation.completed",
     databaseOperationFailed: "database.operation.failed",
     routerCpanelConnectionFailed: "router.cpanel.connection.failed",

@@ -6,6 +6,8 @@ import type {
     DeviceOperation,
     DeviceOperationId,
     DeviceOperationInsert,
+    DeviceOperationStatus,
+    DeviceOperationStatusRead,
     DeviceOperationStatusUpdate,
     DeviceOperationsFilter
 } from "../../../../types/device-operations/device-operations-model.js";
@@ -36,6 +38,17 @@ export default class DefaultDeviceOperationsModel {
     static async insert({ clientTx, operation }: DeviceOperationInsert<ITask<unknown>>): Promise<DeviceOperationId> {
         const insert = PostgresClient.helpers().insert(operation, DEVICE_OPERATIONS_COLUMNS.insert);
         return clientTx.one<DeviceOperationId>(`${insert} returning id`);
+    }
+
+    static async getStatusForUpdate({
+        clientTx,
+        id
+    }: DeviceOperationStatusRead<ITask<unknown>>): Promise<DeviceOperationStatus | null> {
+        const operation = await clientTx.oneOrNone<Pick<DeviceOperation, "status">>(
+            "select status from device_operations where id = $1 for update",
+            [id]
+        );
+        return operation?.status ?? null;
     }
 
     static async updateStatus({

@@ -33,6 +33,12 @@ import DefaultDevicesModel from "./models/impl/postgres/devices/default-devices-
 import DefaultDevicesService from "./services/impl/default-devices-service.js";
 import DefaultDevicesMapper from "./mappers/impl/default-devices-mapper.js";
 import DefaultDevicesFacade from "./facades/impl/default-devices-facade.js";
+import DefaultDeviceOperationsModel from "./models/impl/postgres/device-operations/default-device-operations-model.js";
+import DefaultDeviceOperationItemsModel from "./models/impl/postgres/device-operations/default-device-operation-items-model.js";
+import DefaultDeviceOperationsService from "./services/impl/default-device-operations-service.js";
+import DefaultDeviceOperationItemsService from "./services/impl/default-device-operation-items-service.js";
+import DefaultDeviceOperationsMapper from "./mappers/impl/default-device-operations-mapper.js";
+import DefaultDeviceOperationsFacade from "./facades/impl/default-device-operations-facade.js";
 import DevicesController from "./controllers/devices-controller.js";
 import RouterAutomation from "./utils/devices-routers/automation/impl/router-automation-manager.js";
 import RouterCpanelClient from "./utils/devices-routers/cpanel/impl/router-cpanel-client.js";
@@ -67,7 +73,7 @@ import DefaultSftpMonitorService from "./services/impl/default-sftp-monitor-serv
 import type { AuthAccessTokenPayload, AuthRefreshTokenPayload, VerifiedAccessToken } from "./types/auth/auth-facade.js";
 
 const tx = PostgresClient.executeTx;
-const { sftpMonitorServerFailed } = LOG_EVENT;
+const { backgroundFailed, serviceStarted, sftpMonitorServerFailed } = LOG_EVENT;
 const { jwtAccessTokenExpiresIn, jwtRefreshTokenExpiresIn, routerCpanelServiceUrl } = ENV;
 const { jwtSecret, refreshJwtSecret } = SECRETS;
 const {
@@ -132,8 +138,25 @@ const devicesService = new DefaultDevicesService({
 const routerAutomation = RouterAutomation;
 const devicesMapper = new DefaultDevicesMapper({ routerAutomation });
 const routerCpanel = new RouterCpanelClient({ routerCpanelServiceUrl });
+const deviceOperationsService = new DefaultDeviceOperationsService({
+    deviceOperationsModel: DefaultDeviceOperationsModel
+});
+const deviceOperationItemsService = new DefaultDeviceOperationItemsService({
+    deviceOperationItemsModel: DefaultDeviceOperationItemsModel
+});
+const deviceOperationsFacade = new DefaultDeviceOperationsFacade({
+    deviceOperationsService,
+    deviceOperationItemsService,
+    deviceOperationsMapper: DefaultDeviceOperationsMapper
+});
+const whitelistService = new DefaultWhitelistService({
+    whitelistModel: DefaultWhitelistModel,
+    entityError: whitelistEntityError
+});
 const devicesFacade = new DefaultDevicesFacade({
     devicesService,
+    whitelistService,
+    deviceOperationsFacade,
     dataVersionsFacade,
     devicesMapper,
     connectionsFacade,
@@ -144,18 +167,7 @@ const devicesFacade = new DefaultDevicesFacade({
 });
 const devicesController = new DevicesController({ devicesFacade });
 
-const whitelistService = new DefaultWhitelistService({
-    whitelistModel: DefaultWhitelistModel,
-    entityError: whitelistEntityError
-});
-const whitelistFacade = new DefaultWhitelistFacade({
-    whitelistService,
-    devicesFacade,
-    dataVersionsFacade,
-    routerAutomation,
-    socketSessionsFacade,
-    tx
-});
+const whitelistFacade = new DefaultWhitelistFacade({ devicesFacade });
 const whitelistController = new WhitelistController({ whitelistFacade });
 
 const userRolesService = new DefaultUserRolesService({ userRolesModel: DefaultUserRolesModel });
@@ -234,7 +246,16 @@ sftpMonitorServer.on("error", (error) => {
         error
     });
 });
-server.listen(ENV.port, () => logger.info({ event: LOG_EVENT.serviceStarted, message: "API started" }));
+server.listen(ENV.port, () => {
+    logger.info({ event: serviceStarted, message: "API started" });
+    void devicesFacade.recoverOperations().catch((error: unknown) => {
+        logger.error({
+            event: backgroundFailed,
+            message: "Device operation recovery could not start",
+            error
+        });
+    });
+});
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, async () => {
