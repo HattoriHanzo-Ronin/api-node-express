@@ -42,6 +42,11 @@ const DEVICE_OPERATION_STATUS = Object.freeze({
     rollingBack: "ROLLING_BACK",
     failed: "FAILED"
 } as const);
+const ACTIVE_DEVICE_OPERATION_STATUSES = Object.freeze([
+    DEVICE_OPERATION_STATUS.pending,
+    DEVICE_OPERATION_STATUS.inProgress,
+    DEVICE_OPERATION_STATUS.rollingBack
+] as const);
 const DEVICE_OPERATION_ITEM_ACTION = Object.freeze({ add: "ADD", delete: "DEL" } as const);
 const DEVICE_OPERATION_ITEM_STATUS = Object.freeze({
     pending: "PENDING",
@@ -72,6 +77,7 @@ export {
     DEVICE_TYPE,
     DEVICE_OPERATION_TYPE,
     DEVICE_OPERATION_STATUS,
+    ACTIVE_DEVICE_OPERATION_STATUSES,
     DEVICE_OPERATION_ITEM_ACTION,
     DEVICE_OPERATION_ITEM_STATUS,
     SOCKET_ENTITY,

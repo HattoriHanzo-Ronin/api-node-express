@@ -1,5 +1,6 @@
 import type { DeviceId, RouterIdParams } from "../types/devices/devices-model.js";
 import type { RouterCpanelSession } from "../types/utils/router-cpanel.js";
+import type { ChangeWhitelistParams } from "../types/whitelist/whitelist-facade.js";
 import type {
     CloseDeviceRouterCpanelParams,
     CreateDeviceParams,
@@ -42,6 +43,16 @@ export default interface DevicesFacade {
      * @returns Devices and versions
      */
     getNotAllowedDevices(params: RouterIdParams): Promise<DevicesByRouterResponse>;
+
+    /**
+     * Applies and records a device whitelist change
+     *
+     * @param params.routerId Router identifier
+     * @param params.allowedDevice Device and connection to update
+     * @param params.add Whether to add the connection to the whitelist
+     * @returns Whether the whitelist changed
+     */
+    changeWhitelist(params: ChangeWhitelistParams): Promise<boolean>;
 
     /**
      * Creates a router control panel session

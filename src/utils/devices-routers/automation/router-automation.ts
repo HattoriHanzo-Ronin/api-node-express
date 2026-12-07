@@ -36,7 +36,7 @@ export default interface RouterAutomation {
     list(): Promise<RouterWhitelistEntry[]>;
 
     /**
-     * Creates a whitelist entry in the router
+     * Creates a whitelist entry and waits for the router implementation to confirm the write
      *
      * @param params.key Router whitelist key
      * @param params.mac Device MAC address
@@ -45,7 +45,7 @@ export default interface RouterAutomation {
     create({ key, mac, name }: AddAllowParams): Promise<void>;
 
     /**
-     * Deletes a whitelist entry from the router
+     * Deletes a whitelist entry and waits for the router implementation to confirm the write
      *
      * @param params.key Router whitelist key
      * @param params.mac Device MAC address

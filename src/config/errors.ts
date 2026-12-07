@@ -6,6 +6,7 @@ const API_ERROR = Object.freeze({
     deviceNameAlreadyExists: "DEVICE_NAME_ALREADY_EXISTS",
     deviceIpAlreadyInUse: "DEVICE_IP_ALREADY_IN_USE",
     deviceNotFound: "DEVICE_NOT_FOUND",
+    deviceOperationInProgress: "DEVICE_OPERATION_IN_PROGRESS",
     deviceEmptyUpdate: "DEVICE_EMPTY_UPDATE",
     connectionRequired: "CONNECTION_REQUIRED",
     connectionMacAlreadyExists: "CONNECTION_MAC_ALREADY_EXISTS",

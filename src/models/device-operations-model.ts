@@ -2,6 +2,8 @@ import type {
     DeviceOperation,
     DeviceOperationId,
     DeviceOperationInsert,
+    DeviceOperationStatus,
+    DeviceOperationStatusRead,
     DeviceOperationStatusUpdate,
     DeviceOperationsFilter
 } from "../types/device-operations/device-operations-model.js";
@@ -32,6 +34,15 @@ export default interface DeviceOperationsModel<Transaction> {
      * @returns Inserted operation identifier
      */
     insert(params: DeviceOperationInsert<Transaction>): Promise<DeviceOperationId>;
+
+    /**
+     * Reads an operation status after any competing transaction finishes
+     *
+     * @param params.id Operation identifier
+     * @param params.clientTx Transaction
+     * @returns Operation status or null if the operation was deleted
+     */
+    getStatusForUpdate(params: DeviceOperationStatusRead<Transaction>): Promise<DeviceOperationStatus | null>;
 
     /**
      * Updates an operation status

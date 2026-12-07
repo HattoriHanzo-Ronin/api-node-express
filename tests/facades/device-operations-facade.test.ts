@@ -19,7 +19,13 @@ import type {
 const { add, delete: remove } = DEVICE_OPERATION_ITEM_ACTION;
 
 function createFacade() {
-    const operations = { getById: vi.fn(), getAll: vi.fn(), insert: vi.fn(), updateStatus: vi.fn() };
+    const operations = {
+        getById: vi.fn(),
+        getAll: vi.fn(),
+        insert: vi.fn(),
+        getStatusForUpdate: vi.fn(),
+        updateStatus: vi.fn()
+    };
     const items = { getByOperations: vi.fn(), insertMany: vi.fn(), updateStatus: vi.fn() };
     const facade = new DefaultDeviceOperationsFacade({
         deviceOperationsService: operations,

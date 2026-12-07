@@ -3,6 +3,7 @@ import type { DeviceOperationsServiceDependencies } from "../../types/device-ope
 import type {
     DeviceOperationId,
     DeviceOperationInsert,
+    DeviceOperationStatusRead,
     DeviceOperationStatusUpdate,
     DeviceOperationsFilter
 } from "../../types/device-operations/device-operations-model.js";
@@ -29,6 +30,10 @@ export default class DefaultDeviceOperationsService<Transaction> implements Devi
 
     async insert(params: DeviceOperationInsert<Transaction>) {
         return this.deviceOperationsModel.insert(params);
+    }
+
+    async getStatusForUpdate(params: DeviceOperationStatusRead<Transaction>) {
+        return this.deviceOperationsModel.getStatusForUpdate(params);
     }
 
     async updateStatus(params: DeviceOperationStatusUpdate<Transaction>) {

@@ -22,10 +22,12 @@ export type DeviceOperationInsert<Transaction> = {
     operation: DeviceOperationWrite;
 };
 
+export type DeviceOperationStatusRead<Transaction> = DeviceOperationId & { clientTx: Transaction };
+
 export type DeviceOperationStatusUpdate<Transaction> = DeviceOperationId &
     Pick<DeviceOperation, "status"> & { clientTx?: Transaction };
 
 export type DeviceOperationsFilter = {
     deviceId?: DeviceOperation["device_id"];
-    statuses?: DeviceOperationStatus[];
+    statuses?: readonly DeviceOperationStatus[];
 };

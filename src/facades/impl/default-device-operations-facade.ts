@@ -5,6 +5,7 @@ import type { DeviceOperationItemStatusUpdate } from "../../types/device-operati
 import type {
     DeviceOperationId,
     DeviceOperationsFilter,
+    DeviceOperationStatusRead,
     DeviceOperationStatusUpdate
 } from "../../types/device-operations/device-operations-model.js";
 
@@ -53,6 +54,10 @@ export default class DefaultDeviceOperationsFacade<Transaction> implements Devic
             items: deviceOperationsMapper.toPersistence({ operationId: id, items })
         });
         return { id, items: insertedItems };
+    }
+
+    async getStatusForUpdate(params: DeviceOperationStatusRead<Transaction>) {
+        return this.dependencies.deviceOperationsService.getStatusForUpdate(params);
     }
 
     async updateStatus(params: DeviceOperationStatusUpdate<Transaction>) {

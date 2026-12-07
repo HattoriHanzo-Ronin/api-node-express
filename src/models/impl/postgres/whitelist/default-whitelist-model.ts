@@ -1,4 +1,5 @@
 import type { ITask } from "pg-promise";
+import { ACTIVE_DEVICE_OPERATION_STATUSES } from "../../../../config/constants.js";
 import type { RouterIdParams } from "../../../../types/devices/devices-model.js";
 import type {
     DeleteWhitelistParams,
@@ -18,9 +19,14 @@ export default class DefaultWhitelistModel {
     private static readonly CLIENT = PostgresClient.getClient();
 
     static async getKeys({ routerId }: RouterIdParams): Promise<WhitelistKey[]> {
-        return DefaultWhitelistModel.CLIENT.any<WhitelistKey>("select key from whitelist where router_id = $1", [
-            routerId
-        ]);
+        return DefaultWhitelistModel.CLIENT.any<WhitelistKey>(
+            `select key from whitelist where router_id = $1 and key is not null
+             union
+             select item.key from device_operation_items item
+             join device_operations operation on operation.id = item.operation_id
+             where item.router_id = $1 and item.key is not null and operation.status in ($2:csv)`,
+            [routerId, ACTIVE_DEVICE_OPERATION_STATUSES]
+        );
     }
 
     static async insert({ clientTx, whitelist }: InsertWhitelistParams<ITask<unknown>>): Promise<null> {
