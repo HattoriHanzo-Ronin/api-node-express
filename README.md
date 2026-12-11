@@ -126,6 +126,8 @@ The router cPanel service also requires `RESOURCE_REPORT_HOUR` (0–23), the loc
 
 The thumbnail generator records a summary for each registered batch, including the total source size, duration, results and sampled container resource peaks. Duration runs from batch registration to completion and includes queueing. Requests that do not arrive before the configured thumbnail timeout are counted as expired. The summary includes the IDs of all batches that contributed to its resource samples, including consecutive batches in the same sampling interval. FTP upload and download logs include duration and size, with cancelled uploads reporting the bytes received.
 
+The API reads its own logs from `LOG_DIRECTORY`. Set `LOG_SERVICES_DIRECTORY` to the directory visible to the API that contains the `thumbnail-generator` and `router-cpanel-service` log directories. Mount each service's log directory there when running in containers.
+
 Logs are appended to daily UTC files at `<LOG_DIRECTORY>/YYYY-MM/YYYY-MM-DD.log`. Retention removes files older than the configured number of completed UTC calendar weeks. Cleanup runs at startup and weekly at the UTC weekday (0 for Sunday through 6 for Saturday) and hour (0–23) configured for that service.
 
 Each record includes a timestamp, level, service, source, event and message. An optional text context provides diagnostic details, and unexpected failures may include the original error and its cause. Events cover relevant activity, capacity limits, authorization denials and failures. Expected client errors and ordinary stream cancellations do not produce unnecessary error logs. The loggers redact credentials and other sensitive data before writing.
