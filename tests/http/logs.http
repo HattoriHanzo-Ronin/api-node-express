@@ -1,0 +1,17 @@
+@baseUrl = http://localhost:60004/api/logs
+@adminToken = PASTE_ADMIN_ACCESS_TOKEN_WITH_ADMIN_SCOPE
+@date = 2026-12-10
+@etag = PASTE_QUOTED_ETAG
+
+### List available UTC dates
+GET {{baseUrl}}?service=main-api
+Authorization: Bearer {{adminToken}}
+
+### Read the first page of warnings for the selected date
+GET {{baseUrl}}?service=main-api&date={{date}}&page=1&level=warn
+Authorization: Bearer {{adminToken}}
+
+### Check whether that page has changed
+GET {{baseUrl}}?service=main-api&date={{date}}&page=1&level=warn
+Authorization: Bearer {{adminToken}}
+If-None-Match: {{etag}}
