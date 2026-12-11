@@ -31,7 +31,7 @@ const { deviceOperations, failedDeviceOperations, ftpOperations } = OPERATION_VE
  */
 export default class DefaultOperationsFacade<Transaction> implements OperationsFacade {
     private static readonly LOGGER = Logger.getLogger(DefaultOperationsFacade);
-    private static readonly VERSION_CHECK_INTERVAL = 5_000;
+    private static readonly VERSION_CHECK_INTERVAL = 2_000;
     private readonly versions: Partial<Record<OperationVersionId, string>> = {};
     private versionTimer?: ReturnType<typeof setTimeout>;
     private watching = false;
@@ -68,7 +68,7 @@ export default class DefaultOperationsFacade<Transaction> implements OperationsF
         }
 
         this.watching = true;
-        this.scheduleVersionCheck();
+        void this.checkVersions();
     }
 
     stopWatching() {

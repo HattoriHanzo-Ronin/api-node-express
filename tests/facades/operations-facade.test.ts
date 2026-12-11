@@ -211,20 +211,21 @@ describe("OperationsFacade", () => {
         vi.useFakeTimers();
         try {
             operationsFacade.startWatching();
-            await vi.advanceTimersByTimeAsync(5_000);
+            expect(dataVersionsFacade.getById).toHaveBeenCalledOnce();
+            await vi.advanceTimersByTimeAsync(1_999);
             expect(socketSessionsFacade.notify).not.toHaveBeenCalled();
-            await vi.advanceTimersByTimeAsync(5_000);
+            await vi.advanceTimersByTimeAsync(1);
             expect(socketSessionsFacade.notify.mock.calls).toEqual([
                 [{ entity: "device_operations", data: { version: "2" } }],
                 [{ entity: "ftp_operations", data: { version: "2" } }]
             ]);
-            await vi.advanceTimersByTimeAsync(5_000);
+            await vi.advanceTimersByTimeAsync(2_000);
             expect(socketSessionsFacade.notify).toHaveBeenLastCalledWith({
                 entity: "failed_device_operations",
                 data: { version: "2" }
             });
             operationsFacade.stopWatching();
-            await vi.advanceTimersByTimeAsync(5_000);
+            await vi.advanceTimersByTimeAsync(2_000);
             expect(dataVersionsFacade.getById).toHaveBeenCalledTimes(3);
         } finally {
             operationsFacade.stopWatching();
