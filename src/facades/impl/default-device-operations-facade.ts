@@ -3,7 +3,7 @@ import type { DeviceOperationsFacadeDependencies } from "../../types/device-oper
 import type { DeviceOperationCreate } from "../../types/device-operations/device-operations-facade.js";
 import type { DeviceOperationItemStatusUpdate } from "../../types/device-operations/device-operation-items-model.js";
 import type {
-    DeviceOperationId,
+    DeviceOperationRead,
     DeviceOperationsFilter,
     DeviceOperationStatusRead,
     DeviceOperationStatusUpdate
@@ -17,14 +17,14 @@ import type {
 export default class DefaultDeviceOperationsFacade<Transaction> implements DeviceOperationsFacade<Transaction> {
     constructor(private readonly dependencies: DeviceOperationsFacadeDependencies<Transaction>) {}
 
-    async getById({ id }: DeviceOperationId) {
+    async getById({ id, clientTx }: DeviceOperationRead<Transaction>) {
         const { deviceOperationsService, deviceOperationItemsService, deviceOperationsMapper } = this.dependencies;
-        const operation = await deviceOperationsService.getById({ id });
+        const operation = await deviceOperationsService.getById({ id, clientTx });
         if (!operation) {
             return null;
         }
 
-        const items = await deviceOperationItemsService.getByOperations({ operationIds: [id] });
+        const items = await deviceOperationItemsService.getByOperations({ operationIds: [id], clientTx });
         return deviceOperationsMapper.toDomain({ operation, items });
     }
 

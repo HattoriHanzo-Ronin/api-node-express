@@ -1,6 +1,7 @@
 import type {
     DeviceOperation,
     DeviceOperationId,
+    DeviceOperationRead,
     DeviceOperationInsert,
     DeviceOperationStatus,
     DeviceOperationStatusRead,
@@ -13,9 +14,10 @@ export default interface DeviceOperationsService<Transaction> {
      * Returns an operation by its identifier
      *
      * @param params.id Operation identifier
+     * @param [params.clientTx] Transaction for the read
      * @returns Operation or null
      */
-    getById(params: DeviceOperationId): Promise<DeviceOperation | null>;
+    getById(params: DeviceOperationRead<Transaction>): Promise<DeviceOperation | null>;
 
     /**
      * Returns operations matching the filters

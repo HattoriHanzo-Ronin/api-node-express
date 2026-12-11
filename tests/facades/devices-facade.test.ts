@@ -570,7 +570,10 @@ describe("DevicesFacade", () => {
             mac: "AA:BB:CC:DD:EE:01",
             name: "Old Name"
         });
-        expect(deviceOperationsFacade.updateStatus).toHaveBeenLastCalledWith({ id: "operation-1", status: "FAILED" });
+        expect(deviceOperationsFacade.updateStatus).toHaveBeenLastCalledWith({
+            id: "operation-1",
+            status: "ROLLED_BACK"
+        });
     });
 
     it.each([
@@ -716,7 +719,7 @@ describe("DevicesFacade", () => {
                 expect(automation.create).toHaveBeenLastCalledWith({ mac, key: null, name: "Old Name" });
                 expect(deviceOperationsFacade.updateStatus).toHaveBeenLastCalledWith({
                     id: "operation-1",
-                    status: "FAILED"
+                    status: "ROLLED_BACK"
                 });
             } else {
                 expect(automation.create).toHaveBeenCalledExactlyOnceWith({ mac, key: null, name: "New Name" });
@@ -1005,7 +1008,7 @@ describe("DevicesFacade", () => {
 
         expect(deviceOperationsFacade.updateStatus).toHaveBeenLastCalledWith({
             id: "operation-1",
-            status: "FAILED"
+            status: resolved ? "ROLLED_BACK" : "FAILED"
         });
         expect(devicesService.getById).toHaveBeenCalledExactlyOnceWith({ id: "device-1" });
     });

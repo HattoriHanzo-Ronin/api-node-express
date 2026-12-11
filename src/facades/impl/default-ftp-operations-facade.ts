@@ -39,20 +39,25 @@ export default class DefaultFtpOperationsFacade<Transaction> implements FtpOpera
             return null;
         }
 
-        const items = await this.dependencies.ftpOperationItemsService.getByOperation({ operation_id: operation.id });
+        const items = await this.dependencies.ftpOperationItemsService.getByOperations({ operationIds: [id] });
         return this.dependencies.ftpOperationsMapper.toDomain({ operation, items });
     }
 
-    async getAll({ statuses, parentId, userId, orderBy }: FtpOperationsFilter) {
-        const operations = await this.dependencies.ftpOperationsService.getAll({ statuses, parentId, userId, orderBy });
-        return Promise.all(
-            operations.map(async (operation) => {
-                const items = await this.dependencies.ftpOperationItemsService.getByOperation({
-                    operation_id: operation.id
-                });
-                return this.dependencies.ftpOperationsMapper.toDomain({ operation, items });
-            })
-        );
+    async getAll(filters: FtpOperationsFilter) {
+        const operations = await this.dependencies.ftpOperationsService.getAll(filters);
+        if (operations.length === 0) {
+            return [];
+        }
+
+        const operationIds = operations.map(({ id }) => id);
+        const items = await this.dependencies.ftpOperationItemsService.getByOperations({ operationIds });
+        const itemsByOperation = Map.groupBy(items, ({ operation_id }) => operation_id);
+        return operations.map((operation) => {
+            return this.dependencies.ftpOperationsMapper.toDomain({
+                operation,
+                items: itemsByOperation.get(operation.id) ?? []
+            });
+        });
     }
 
     async create({

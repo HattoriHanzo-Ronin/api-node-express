@@ -1,7 +1,7 @@
 import type FtpOperationItemsService from "../ftp-operation-items-service.js";
 import type { FtpOperationItemsServiceDependencies } from "../../types/ftp-operations/default-ftp-operation-items-service.js";
 import type {
-    FtpOperationItemsByOperation,
+    FtpOperationItemsByOperations,
     FtpOperationItemsReset,
     FtpOperationItemsTransfer,
     FtpOperationItemInsert,
@@ -21,8 +21,8 @@ export default class DefaultFtpOperationItemsService<Transaction> implements Ftp
         this.ftpOperationItemsModel = ftpOperationItemsModel;
     }
 
-    async getByOperation({ operation_id }: FtpOperationItemsByOperation) {
-        return this.ftpOperationItemsModel.getByOperation({ operation_id });
+    async getByOperations(params: FtpOperationItemsByOperations) {
+        return this.ftpOperationItemsModel.getByOperations(params);
     }
 
     async insertMany({ clientTx, items }: FtpOperationItemInsert<Transaction>) {

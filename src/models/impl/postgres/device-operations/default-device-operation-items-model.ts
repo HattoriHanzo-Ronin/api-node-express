@@ -18,8 +18,11 @@ import type {
 export default class DefaultDeviceOperationItemsModel {
     private static readonly CLIENT = PostgresClient.getClient();
 
-    static async getByOperations({ operationIds }: DeviceOperationItemsByOperations): Promise<DeviceOperationItem[]> {
-        return DefaultDeviceOperationItemsModel.CLIENT.any<DeviceOperationItem>(
+    static async getByOperations({
+        operationIds,
+        clientTx
+    }: DeviceOperationItemsByOperations<ITask<unknown>>): Promise<DeviceOperationItem[]> {
+        return (clientTx ?? DefaultDeviceOperationItemsModel.CLIENT).any<DeviceOperationItem>(
             "select * from device_operation_items where operation_id = any($1::uuid[]) order by operation_id, position",
             [operationIds]
         );

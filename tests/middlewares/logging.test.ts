@@ -96,6 +96,23 @@ describe("error handler", () => {
 });
 
 describe("authorization logging", () => {
+    it.each([
+        [["ADMIN"], ["ADMIN"], 200],
+        [["ADMIN"], ["NET"], 403],
+        [["NET"], undefined, 403]
+    ] as const)("checks both the allowed role and the required scope (%j, %j)", (roles, scope, status) => {
+        const req = { user: { id: "user-id", roles, scope }, method: "GET", baseUrl: "", route: { path: "/" } };
+        const next = vi.fn();
+        const authorize = Middlewares.authorizedRoles(["ADMIN"], "ADMIN");
+        authorize(req as unknown as express.Request, {} as express.Response, next);
+        if (status === 200) {
+            expect(next).toHaveBeenCalledExactlyOnceWith();
+            return;
+        }
+
+        expect(next).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status }));
+    });
+
     it("logs a denied role with the user and route template, without request data", async () => {
         const app = express();
         const router = express.Router();

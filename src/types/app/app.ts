@@ -1,6 +1,7 @@
 import type AuthController from "../../controllers/auth-controller.js";
 import type DevicesController from "../../controllers/devices-controller.js";
 import type FtpController from "../../controllers/ftp-controller.js";
+import type OperationsController from "../../controllers/operations-controller.js";
 import type SocketSessionsController from "../../controllers/socket-sessions-controller.js";
 import type UsersController from "../../controllers/users-controller.js";
 import type WhitelistController from "../../controllers/whitelist-controller.js";
@@ -16,6 +17,7 @@ export type AppDependencies = {
     ftpController: FtpController;
     whitelistController: WhitelistController;
     devicesController: DevicesController;
+    operationsController: OperationsController;
     usersController: UsersController;
     authController: AuthController;
     socketSessionsController: SocketSessionsController;

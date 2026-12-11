@@ -20,7 +20,7 @@ export default class DefaultDeviceOperationItemsService<
         this.deviceOperationItemsModel = deviceOperationItemsModel;
     }
 
-    async getByOperations(params: DeviceOperationItemsByOperations) {
+    async getByOperations(params: DeviceOperationItemsByOperations<Transaction>) {
         return this.deviceOperationItemsModel.getByOperations(params);
     }
 

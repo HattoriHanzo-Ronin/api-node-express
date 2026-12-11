@@ -40,6 +40,8 @@ import DefaultDeviceOperationItemsService from "./services/impl/default-device-o
 import DefaultDeviceOperationsMapper from "./mappers/impl/default-device-operations-mapper.js";
 import DefaultDeviceOperationsFacade from "./facades/impl/default-device-operations-facade.js";
 import DevicesController from "./controllers/devices-controller.js";
+import OperationsController from "./controllers/operations-controller.js";
+import DefaultOperationsFacade from "./facades/impl/default-operations-facade.js";
 import RouterAutomation from "./utils/devices-routers/automation/impl/router-automation-manager.js";
 import RouterCpanelClient from "./utils/devices-routers/cpanel/impl/router-cpanel-client.js";
 import DefaultWhitelistModel from "./models/impl/postgres/whitelist/default-whitelist-model.js";
@@ -166,6 +168,13 @@ const devicesFacade = new DefaultDevicesFacade({
     tx
 });
 const devicesController = new DevicesController({ devicesFacade });
+const operationsFacade = new DefaultOperationsFacade({
+    connectionsFacade,
+    deviceOperationsFacade,
+    ftpOperationsFacade,
+    tx
+});
+const operationsController = new OperationsController({ operationsFacade });
 
 const whitelistFacade = new DefaultWhitelistFacade({ devicesFacade });
 const whitelistController = new WhitelistController({ whitelistFacade });
@@ -214,6 +223,7 @@ const app = createApp({
     ftpController,
     whitelistController,
     devicesController,
+    operationsController,
     usersController,
     authController,
     socketSessionsController,
