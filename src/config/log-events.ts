@@ -2,6 +2,7 @@ const LOG_EVENT = Object.freeze({
     serviceStarted: "service.started",
     authorizationDenied: "authorization.denied",
     httpRequestFailed: "http.request.failed",
+    logsReadFailed: "logs.read.failed",
     authLoginSucceeded: "auth.login.succeeded",
     authLoginFailed: "auth.login.failed",
     authRefreshSucceeded: "auth.refresh.succeeded",

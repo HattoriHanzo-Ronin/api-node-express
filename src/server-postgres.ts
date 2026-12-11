@@ -42,6 +42,9 @@ import DefaultDeviceOperationsFacade from "./facades/impl/default-device-operati
 import DevicesController from "./controllers/devices-controller.js";
 import OperationsController from "./controllers/operations-controller.js";
 import DefaultOperationsFacade from "./facades/impl/default-operations-facade.js";
+import LogsController from "./controllers/logs-controller.js";
+import DefaultLogsFacade from "./facades/impl/default-logs-facade.js";
+import DefaultLogsService from "./services/impl/default-logs-service.js";
 import RouterAutomation from "./utils/devices-routers/automation/impl/router-automation-manager.js";
 import RouterCpanelClient from "./utils/devices-routers/cpanel/impl/router-cpanel-client.js";
 import DefaultWhitelistModel from "./models/impl/postgres/whitelist/default-whitelist-model.js";
@@ -175,6 +178,12 @@ const operationsFacade = new DefaultOperationsFacade({
     tx
 });
 const operationsController = new OperationsController({ operationsFacade });
+const logsService = new DefaultLogsService({
+    logDirectory: ENV.logDirectory,
+    logServicesDirectory: ENV.logServicesDirectory
+});
+const logsFacade = new DefaultLogsFacade({ logsService, socketSessionsFacade });
+const logsController = new LogsController({ logsFacade });
 
 const whitelistFacade = new DefaultWhitelistFacade({ devicesFacade });
 const whitelistController = new WhitelistController({ whitelistFacade });
@@ -224,6 +233,7 @@ const app = createApp({
     whitelistController,
     devicesController,
     operationsController,
+    logsController,
     usersController,
     authController,
     socketSessionsController,
@@ -269,6 +279,7 @@ server.listen(ENV.port, () => {
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, async () => {
+        logsFacade.stopWatching();
         await ftpConnectionManager.closeAll();
         socketSessionsService.closeAll();
         socketGateway.close();

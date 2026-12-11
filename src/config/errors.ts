@@ -3,6 +3,8 @@ const API_ERROR = Object.freeze({
     routeNotFound: "ROUTE_NOT_FOUND",
     validationFailed: "VALIDATION_FAILED",
     configurationInvalid: "CONFIGURATION_INVALID",
+    logsNotFound: "LOGS_NOT_FOUND",
+    logsReadFailed: "LOGS_READ_FAILED",
     deviceNameAlreadyExists: "DEVICE_NAME_ALREADY_EXISTS",
     deviceIpAlreadyInUse: "DEVICE_IP_ALREADY_IN_USE",
     deviceNotFound: "DEVICE_NOT_FOUND",

@@ -54,6 +54,7 @@ export type Environment = Readonly<{
     chromePath: string;
     logLevel: LogLevel;
     logDirectory: string;
+    logServicesDirectory: string;
     logRetentionWeeks: number;
     logCleanupWeekday: number;
     logCleanupHour: number;
