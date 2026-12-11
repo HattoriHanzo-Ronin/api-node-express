@@ -19,7 +19,7 @@ import Logger from "../../utils/logger/logger.js";
 import LOG_EVENT from "../../config/log-events.js";
 
 const { admin, ftp, net } = USER_ROLE;
-const { devices, whitelist, users, ftp: ftpEntity } = SOCKET_ENTITY;
+const { devices, whitelist, users, ftp: ftpEntity, logs } = SOCKET_ENTITY;
 const { aclPermissionDenied } = API_ERROR;
 
 /**
@@ -30,10 +30,11 @@ const { aclPermissionDenied } = API_ERROR;
 export default class DefaultSocketSessionsFacade implements SocketSessionsFacade<WebSocket> {
     private static readonly LOGGER = Logger.getLogger(DefaultSocketSessionsFacade);
     private static readonly ENTITY_ROLES = Object.freeze({
-        [devices]: net,
-        [whitelist]: net,
-        [users]: admin,
-        [ftpEntity]: ftp
+        [devices]: [net],
+        [whitelist]: [net],
+        [users]: [admin],
+        [ftpEntity]: [ftp],
+        [logs]: [admin]
     });
 
     constructor(private readonly dependencies: SocketSessionsFacadeDependencies<WebSocket>) {}
@@ -50,7 +51,12 @@ export default class DefaultSocketSessionsFacade implements SocketSessionsFacade
         ApiError.handle([
             {
                 condition: entities.some((entity) => {
-                    return !authUser.roles.some((role) => role === DefaultSocketSessionsFacade.ENTITY_ROLES[entity]);
+                    return (
+                        !DefaultSocketSessionsFacade.ENTITY_ROLES[entity].every((requiredRole) => {
+                            return authUser.roles.some((role) => role === requiredRole);
+                        }) ||
+                        (entity === logs && !authUser.scope?.includes(admin))
+                    );
                 }),
                 execute: () => {
                     DefaultSocketSessionsFacade.LOGGER.warn({

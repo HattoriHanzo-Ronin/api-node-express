@@ -4,6 +4,7 @@ const validEnvironment = {
     PORT: "59998",
     LOG_LEVEL: "info",
     LOG_DIRECTORY: "/tmp/api-test-logs",
+    LOG_SERVICES_DIRECTORY: "/tmp/service-test-logs",
     LOG_RETENTION_WEEKS: "8",
     SFTP_MONITOR_EVENT_WINDOW: "1000",
     SFTP_MONITOR_EVENT_RETENTION: "30000",
@@ -89,6 +90,7 @@ describe("environment", () => {
             sftpMonitorMaxEvents: 1000,
             sftpMonitorMaxMessageBytes: 65536,
             sftpMonitorProbeTimeout: 1000,
+            logServicesDirectory: "/tmp/service-test-logs",
             logCleanupWeekday: 1,
             logCleanupHour: 0,
             socketMaxConnectionsPerUser: 3
@@ -105,6 +107,7 @@ describe("environment", () => {
     it.each([
         "LOG_LEVEL",
         "LOG_DIRECTORY",
+        "LOG_SERVICES_DIRECTORY",
         "LOG_RETENTION_WEEKS",
         "SFTP_MONITOR_EVENT_WINDOW",
         "SFTP_MONITOR_EVENT_RETENTION",
@@ -149,8 +152,8 @@ describe("environment", () => {
         });
     });
 
-    it("should reject a blank log directory", async () => {
-        setEnvironment({ ...validEnvironment, LOG_DIRECTORY: "   " });
+    it.each(["LOG_DIRECTORY", "LOG_SERVICES_DIRECTORY"])("should reject a blank %s", async (key) => {
+        setEnvironment({ ...validEnvironment, [key]: "   " });
         await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
             code: "CONFIGURATION_INVALID"
         });

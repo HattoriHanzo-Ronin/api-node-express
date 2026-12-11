@@ -57,6 +57,7 @@ const {
     CHROME_PATH,
     LOG_LEVEL,
     LOG_DIRECTORY,
+    LOG_SERVICES_DIRECTORY,
     LOG_RETENTION_WEEKS,
     LOG_CLEANUP_WEEKDAY,
     LOG_CLEANUP_HOUR
@@ -110,6 +111,7 @@ const ENV: Environment = Object.freeze(
         chromePath: CHROME_PATH,
         logLevel: toLogLevel(LOG_LEVEL),
         logDirectory: LOG_DIRECTORY,
+        logServicesDirectory: LOG_SERVICES_DIRECTORY,
         logRetentionWeeks: Number(LOG_RETENTION_WEEKS),
         logCleanupWeekday: Number(LOG_CLEANUP_WEEKDAY?.trim() || undefined),
         logCleanupHour: Number(LOG_CLEANUP_HOUR?.trim() || undefined)
@@ -159,7 +161,7 @@ function validateConfiguration(environment: Partial<Environment>): Environment {
                 break;
             }
             case "string": {
-                const validStrings = ["logDirectory", "sftpMonitorSocket"].includes(key)
+                const validStrings = ["logDirectory", "logServicesDirectory", "sftpMonitorSocket"].includes(key)
                     ? value.trim().length > 0
                     : value.length > 0;
                 const validUrls =

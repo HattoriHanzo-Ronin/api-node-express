@@ -62,7 +62,8 @@ const SOCKET_ENTITY = Object.freeze({
     devices: "devices",
     whitelist: "whitelist",
     users: "users",
-    ftp: "ftp"
+    ftp: "ftp",
+    logs: "logs"
 } as const);
 const ROUTER_CPANEL_ACTION = Object.freeze({ back: "back", reload: "reload" } as const);
 const ROUTER_CPANEL_CLIENT_TYPE = Object.freeze({ desktop: "desktop", mobile: "mobile" } as const);
