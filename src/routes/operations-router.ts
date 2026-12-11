@@ -7,11 +7,12 @@ export default function createOperationsRouter({ operationsController, requireAu
     const router = Router();
     const { admin, ftp, net } = USER_ROLE;
     const { authorizedRoles, routeNotFound } = Middlewares;
+    const requireAdmin = authorizedRoles([admin]);
     const requireNet = authorizedRoles([net]);
 
-    router.get("/devices", requireAuth, authorizedRoles([admin], net), operationsController.getDevices);
+    router.get("/devices", requireAuth, requireAdmin, requireNet, operationsController.getDevices);
     router.get("/devices/failed", requireAuth, requireNet, operationsController.getFailedDevices);
-    router.get("/ftp", requireAuth, authorizedRoles([admin], ftp), operationsController.getFtp);
+    router.get("/ftp", requireAuth, requireAdmin, authorizedRoles([ftp]), operationsController.getFtp);
 
     router.put("/devices/:id/items/:itemId", requireAuth, requireNet, operationsController.resolveOperationItem);
 

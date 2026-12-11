@@ -13,6 +13,8 @@ const TOKENS: Record<string, VerifiedAccessToken> = {
     ADMIN: { id: ID, roles: ["ADMIN"], scope: ["ADMIN"], iat: 1, exp: 2 },
     ADMIN_NET_SCOPE: { id: ID, roles: ["ADMIN"], scope: ["NET"], iat: 1, exp: 2 },
     ADMIN_FTP_SCOPE: { id: ID, roles: ["ADMIN"], scope: ["FTP"], iat: 1, exp: 2 },
+    ADMIN_NET: { id: ID, roles: ["ADMIN", "NET"], scope: ["FTP"], iat: 1, exp: 2 },
+    ADMIN_FTP: { id: ID, roles: ["ADMIN", "FTP"], scope: ["NET"], iat: 1, exp: 2 },
     NET: { id: ID, roles: ["NET"], iat: 1, exp: 2 },
     FTP: { id: ID, roles: ["FTP"], iat: 1, exp: 2 }
 };
@@ -52,12 +54,12 @@ describe("OperationsRouter", () => {
     });
 
     it.each([
-        ["GET", "/devices", [403, 200, 403, 403, 403]],
-        ["GET", "/ftp", [403, 403, 200, 403, 403]],
-        ["GET", "/devices/failed", [403, 403, 403, 200, 403]],
-        ["PUT", ITEM_PATH, [403, 403, 403, 204, 403]],
-        ["PATCH", ITEM_PATH, [403, 403, 403, 204, 403]]
-    ] as const)("enforces roles and scopes for %s %s", async (method, path, expected) => {
+        ["GET", "/devices", [403, 403, 403, 200, 403, 403, 403]],
+        ["GET", "/ftp", [403, 403, 403, 403, 200, 403, 403]],
+        ["GET", "/devices/failed", [403, 403, 403, 200, 403, 200, 403]],
+        ["PUT", ITEM_PATH, [403, 403, 403, 204, 403, 204, 403]],
+        ["PATCH", ITEM_PATH, [403, 403, 403, 204, 403, 204, 403]]
+    ] as const)("enforces roles for %s %s", async (method, path, expected) => {
         const statuses = await Promise.all(
             Object.keys(TOKENS).map(async (role) => {
                 const response = await fetch(`${origin}${path}`, {

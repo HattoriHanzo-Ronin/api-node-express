@@ -1,7 +1,7 @@
 @baseUrl = http://localhost:60004/operations
 @netToken = PASTE_NET_ACCESS_TOKEN
-@adminNetToken = PASTE_ADMIN_ACCESS_TOKEN_WITH_NET_SCOPE
-@adminFtpToken = PASTE_ADMIN_ACCESS_TOKEN_WITH_FTP_SCOPE
+@adminNetToken = PASTE_ACCESS_TOKEN_WITH_ADMIN_AND_NET_ROLES
+@adminFtpToken = PASTE_ACCESS_TOKEN_WITH_ADMIN_AND_FTP_ROLES
 @operationId = PASTE_FAILED_OPERATION_ID
 @itemId = PASTE_FAILED_ITEM_ID
 
@@ -9,11 +9,11 @@
 GET {{baseUrl}}/devices/failed?page=1&pageSize=25&type=UPDATE
 Authorization: Bearer {{netToken}}
 
-### List device operations as ADMIN with NET scope
+### List device operations with ADMIN and NET roles
 GET {{baseUrl}}/devices?page=1&pageSize=25&type=DELETE&status=COMPLETED
 Authorization: Bearer {{adminNetToken}}
 
-### List FTP operations as ADMIN with FTP scope
+### List FTP operations with ADMIN and FTP roles
 GET {{baseUrl}}/ftp?page=1&pageSize=25&type=MOVE&status=FAILED
 Authorization: Bearer {{adminFtpToken}}
 
