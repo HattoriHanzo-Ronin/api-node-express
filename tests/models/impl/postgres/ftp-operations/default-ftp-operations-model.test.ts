@@ -31,6 +31,21 @@ describe("FtpOperationsModel", () => {
         expect(query).toBe("select * from ftp_operations order by $1:name");
         expect(values).toEqual(["created_at"]);
     });
+
+    it("pages filtered operations in a stable order and fetches one extra row", async () => {
+        client.any.mockResolvedValue([]);
+        await DefaultFtpOperationsModel.getAll({
+            statuses: ["FAILED"],
+            type: "MOVE",
+            pagination: { page: 3, pageSize: 10 }
+        });
+        const [query, values] = client.any.mock.calls[0];
+        expect(query).toBe(
+            'select * from ftp_operations where "status" in ($1:csv) and "type" = $2 order by created_at desc, id desc limit $3 offset $4'
+        );
+        expect(values).toEqual([["FAILED"], "MOVE", 11, 20]);
+    });
+
     it("orders queued operations by their queue position", async () => {
         client.any.mockResolvedValue([]);
         await DefaultFtpOperationsModel.getAll({ statuses: ["QUEUED"], orderBy: "queue_position" });

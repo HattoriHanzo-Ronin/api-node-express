@@ -12,9 +12,10 @@ export default interface DeviceOperationItemsService<Transaction> {
      * Returns items for the specified operations
      *
      * @param params.operationIds Operation identifiers
+     * @param [params.clientTx] Transaction for the read
      * @returns Items ordered by position within each operation
      */
-    getByOperations(params: DeviceOperationItemsByOperations): Promise<DeviceOperationItem[]>;
+    getByOperations(params: DeviceOperationItemsByOperations<Transaction>): Promise<DeviceOperationItem[]>;
 
     /**
      * Inserts operation items

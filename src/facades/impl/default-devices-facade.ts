@@ -57,7 +57,7 @@ const {
     routerRollbackFailed: routerRollbackFailedEvent
 } = LOG_EVENT;
 const { add, delete: remove } = DEVICE_OPERATION_ITEM_ACTION;
-const { pending, inProgress, completed, rollingBack, failed } = DEVICE_OPERATION_STATUS;
+const { pending, inProgress, completed, rollingBack, rolledBack, failed } = DEVICE_OPERATION_STATUS;
 const {
     pending: itemPending,
     inProgress: itemInProgress,
@@ -845,7 +845,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         }
 
         if (restore) {
-            await this.saveOperationStatus({ id, status: failed });
+            await this.saveOperationStatus({ id, status: failedRouters.size ? failed : rolledBack });
         }
 
         return failedRouters.size ? { cause: failures[0]?.error, affectedRouters } : null;

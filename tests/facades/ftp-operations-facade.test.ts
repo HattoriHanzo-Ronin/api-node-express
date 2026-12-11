@@ -15,7 +15,7 @@ describe("FtpOperationsFacade", () => {
         const items = {
             transfer: vi.fn(),
             reset: vi.fn(),
-            getByOperation: vi.fn(),
+            getByOperations: vi.fn(),
             insertMany: vi.fn(),
             updateStatus: vi.fn(),
             updateDestination: vi.fn()
@@ -45,7 +45,7 @@ describe("FtpOperationsFacade", () => {
             insert: vi.fn().mockResolvedValueOnce({ id: "compound" }).mockResolvedValueOnce({ id: "copy" })
         };
         const items = {
-            getByOperation: vi.fn(),
+            getByOperations: vi.fn(),
             insertMany: vi.fn(),
             updateStatus: vi.fn(),
             updateDestination: vi.fn(),
@@ -89,7 +89,7 @@ describe("FtpOperationsFacade", () => {
             insert: vi.fn().mockResolvedValue({ id: "compound" })
         };
         const items = {
-            getByOperation: vi.fn(),
+            getByOperations: vi.fn(),
             insertMany: vi.fn(),
             updateStatus: vi.fn(),
             updateDestination: vi.fn(),
@@ -119,7 +119,7 @@ describe("FtpOperationsFacade", () => {
             insert: vi.fn().mockResolvedValue({ id: "delete" })
         };
         const items = {
-            getByOperation: vi.fn(),
+            getByOperations: vi.fn(),
             insertMany: vi.fn(),
             updateStatus: vi.fn(),
             updateDestination: vi.fn(),
@@ -159,7 +159,7 @@ describe("FtpOperationsFacade", () => {
             insert: vi.fn()
         };
         const items = {
-            getByOperation: vi.fn(),
+            getByOperations: vi.fn(),
             insertMany: vi.fn(),
             updateStatus: vi.fn(),
             updateDestination: vi.fn(),
@@ -197,7 +197,7 @@ describe("FtpOperationsFacade", () => {
         const items = {
             transfer: vi.fn(),
             reset: vi.fn(),
-            getByOperation: vi.fn().mockResolvedValue([]),
+            getByOperations: vi.fn().mockResolvedValue([]),
             insertMany: vi.fn(),
             updateStatus: vi.fn(),
             updateDestination: vi.fn()
@@ -234,7 +234,7 @@ describe("FtpOperationsFacade", () => {
         const items = {
             transfer: vi.fn(),
             reset: vi.fn(),
-            getByOperation: vi.fn(),
+            getByOperations: vi.fn(),
             insertMany: vi.fn(),
             updateStatus: vi.fn(),
             updateDestination: vi.fn()
@@ -282,7 +282,7 @@ describe("FtpOperationsFacade", () => {
         const items = {
             transfer: vi.fn(),
             reset: vi.fn(),
-            getByOperation: vi.fn(),
+            getByOperations: vi.fn(),
             insertMany: vi
                 .fn()
                 .mockResolvedValue([
@@ -336,7 +336,7 @@ describe("FtpOperationsFacade", () => {
         const items = {
             transfer: vi.fn(),
             reset: vi.fn(),
-            getByOperation: vi.fn(),
+            getByOperations: vi.fn(),
             insertMany: vi.fn().mockRejectedValue(error),
             updateStatus: vi.fn(),
             updateDestination: vi.fn()
@@ -388,7 +388,7 @@ describe("FtpOperationsFacade", () => {
         const items = {
             transfer: vi.fn(),
             reset: vi.fn(),
-            getByOperation: vi.fn().mockResolvedValue([item]),
+            getByOperations: vi.fn().mockResolvedValue([item]),
             insertMany: vi.fn(),
             updateStatus: vi.fn(),
             updateDestination: vi.fn()
@@ -410,7 +410,7 @@ describe("FtpOperationsFacade", () => {
                 { id: item.id, operation_id: operation.id, source_path: "a", destination_path: "b", status: "APPLYING" }
             ]
         });
-        expect(items.getByOperation).toHaveBeenCalledWith({ operation_id: operation.id });
+        expect(items.getByOperations).toHaveBeenCalledWith({ operationIds: [operation.id] });
     });
 
     it("returns null when the operation does not exist", async () => {
@@ -426,7 +426,7 @@ describe("FtpOperationsFacade", () => {
         const items = {
             transfer: vi.fn(),
             reset: vi.fn(),
-            getByOperation: vi.fn(),
+            getByOperations: vi.fn(),
             insertMany: vi.fn(),
             updateStatus: vi.fn(),
             updateDestination: vi.fn()
@@ -438,6 +438,6 @@ describe("FtpOperationsFacade", () => {
         });
 
         await expect(facade.getById({ id: "missing" })).resolves.toBeNull();
-        expect(items.getByOperation).not.toHaveBeenCalled();
+        expect(items.getByOperations).not.toHaveBeenCalled();
     });
 });

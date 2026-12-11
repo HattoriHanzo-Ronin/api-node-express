@@ -32,17 +32,29 @@ export default class DefaultFtpOperationsModel {
         statuses,
         parentId,
         userId,
+        type,
+        pagination,
         orderBy = "created_at"
     }: FtpOperationsFilter): Promise<FtpOperation[]> {
         const { where, values } = PostgresDbUtils.buildWhere({
             status: statuses,
             parent_id: parentId,
-            user_id: userId
+            user_id: userId,
+            type
         });
-        return DefaultFtpOperationsModel.CLIENT.any<FtpOperation>(
-            `select * from ftp_operations${where ? ` ${where}` : ""} order by $${values.length + 1}:name`,
-            [...values, orderBy]
-        );
+        const query = `select * from ftp_operations${where ? ` ${where}` : ""}`;
+        if (pagination) {
+            const { bounds, values: pageValues } = PostgresDbUtils.buildPagination(pagination, values);
+            return DefaultFtpOperationsModel.CLIENT.any<FtpOperation>(
+                `${query} order by created_at desc, id desc ${bounds}`,
+                pageValues
+            );
+        }
+
+        return DefaultFtpOperationsModel.CLIENT.any<FtpOperation>(`${query} order by $${values.length + 1}:name`, [
+            ...values,
+            orderBy
+        ]);
     }
 
     static async insert({ clientTx, operation }: FtpOperationInsert<ITask<unknown>>): Promise<FtpOperationId> {

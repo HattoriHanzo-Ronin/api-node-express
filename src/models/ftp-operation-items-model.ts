@@ -1,6 +1,6 @@
 import type {
     FtpOperationItem,
-    FtpOperationItemsByOperation,
+    FtpOperationItemsByOperations,
     FtpOperationItemsReset,
     FtpOperationItemsTransfer,
     FtpOperationItemInsert,
@@ -12,12 +12,12 @@ import type {
 
 export default interface FtpOperationItemsModel<Transaction> {
     /**
-     * Returns the items of an operation
+     * Returns the items of the specified operations
      *
-     * @param params.operation_id Operation identifier
+     * @param params.operationIds Operation identifiers
      * @returns Operation items
      */
-    getByOperation(params: FtpOperationItemsByOperation): Promise<FtpOperationItem[]>;
+    getByOperations(params: FtpOperationItemsByOperations): Promise<FtpOperationItem[]>;
 
     /**
      * Inserts operation items

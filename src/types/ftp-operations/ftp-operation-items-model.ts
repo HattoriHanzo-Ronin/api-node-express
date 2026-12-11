@@ -16,6 +16,8 @@ export type FtpOperationInsertedItem = Pick<FtpOperationItem, "id" | "source_pat
 
 export type FtpOperationItemsByOperation = Pick<FtpOperationItem, "operation_id">;
 
+export type FtpOperationItemsByOperations = { operationIds: FtpOperationItem["operation_id"][] };
+
 export type FtpOperationItemsReset<Transaction> = FtpOperationItemsByOperation & { clientTx: Transaction };
 
 export type FtpOperationItemsTransfer<Transaction> = {

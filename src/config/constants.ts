@@ -40,6 +40,7 @@ const DEVICE_OPERATION_STATUS = Object.freeze({
     inProgress: "IN_PROGRESS",
     completed: "COMPLETED",
     rollingBack: "ROLLING_BACK",
+    rolledBack: "ROLLED_BACK",
     failed: "FAILED"
 } as const);
 const ACTIVE_DEVICE_OPERATION_STATUSES = Object.freeze([

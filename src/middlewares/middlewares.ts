@@ -158,18 +158,21 @@ export default class Middlewares {
     }
 
     /**
-     * Restricts access to users with the specified roles, requires the authentication middleware to run first
+     * Restricts authenticated access to users with an allowed role and the required scope when specified
      *
      * @param roles Roles allowed to access the route
+     * @param [requiredScope] Scope required in addition to an allowed role
      * @returns Authorization middleware
      */
-    static authorizedRoles(roles: Role[]): RequestHandler {
+    static authorizedRoles(roles: Role[], requiredScope?: Role): RequestHandler {
         return (req: Request, res: Response, next: NextFunction): void => {
             try {
-                const { roles: userRoles } = req.user;
+                const { roles: userRoles, scope } = req.user;
                 ApiError.handle([
                     {
-                        condition: !userRoles.some((role) => roles.includes(role)),
+                        condition:
+                            !userRoles.some((role) => roles.includes(role)) ||
+                            (requiredScope !== undefined && !scope?.includes(requiredScope)),
                         execute: () => {
                             Middlewares.LOGGER.warn({
                                 event: LOG_EVENT.authorizationDenied,

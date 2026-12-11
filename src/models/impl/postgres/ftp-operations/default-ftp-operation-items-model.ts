@@ -4,7 +4,7 @@ import PostgresClient from "../../../../utils/connection/postgres/postgres-clien
 import { FTP_OPERATION_ITEMS_COLUMNS } from "./columns.js";
 import type {
     FtpOperationItem,
-    FtpOperationItemsByOperation,
+    FtpOperationItemsByOperations,
     FtpOperationItemsReset,
     FtpOperationItemsTransfer,
     FtpOperationItemInsert,
@@ -22,10 +22,10 @@ import type {
 export default class DefaultFtpOperationItemsModel {
     private static readonly CLIENT = PostgresClient.getClient();
 
-    static async getByOperation({ operation_id }: FtpOperationItemsByOperation): Promise<FtpOperationItem[]> {
+    static async getByOperations({ operationIds }: FtpOperationItemsByOperations): Promise<FtpOperationItem[]> {
         return DefaultFtpOperationItemsModel.CLIENT.any<FtpOperationItem>(
-            "select * from ftp_operation_items where operation_id = $1",
-            [operation_id]
+            "select * from ftp_operation_items where operation_id = any($1::uuid[])",
+            [operationIds]
         );
     }
 

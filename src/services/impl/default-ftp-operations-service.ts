@@ -48,8 +48,8 @@ export default class DefaultFtpOperationsService<Transaction> implements FtpOper
         return this.ftpOperationsModel.getById({ id });
     }
 
-    async getAll({ statuses, parentId, userId, orderBy }: FtpOperationsFilter) {
-        return this.ftpOperationsModel.getAll({ statuses, parentId, userId, orderBy });
+    async getAll(filters: FtpOperationsFilter) {
+        return this.ftpOperationsModel.getAll(filters);
     }
 
     async insert({ clientTx, operation }: FtpOperationInsert<Transaction>) {

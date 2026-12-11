@@ -1,6 +1,7 @@
 import pgPromise from "pg-promise";
 import type { ColumnSet, IColumnConfig, IColumnDescriptor } from "pg-promise";
 import PostgresClient from "./connection/postgres/postgres-client.js";
+import type { OperationPagination } from "../types/operations/operations-pagination.js";
 
 /**
  * PostgreSQL database utilities
@@ -51,6 +52,21 @@ export default class PostgresDbUtils {
         }
 
         return { where: conditions.length ? `where ${conditions.join(" and ")}` : "", values };
+    }
+
+    /**
+     * Adds the bounds for a page and one extra row to detect a following page
+     *
+     * @param pagination Requested page
+     * @param values Existing SQL parameters
+     * @returns SQL bounds and parameter values
+     */
+    static buildPagination(pagination: OperationPagination, values: unknown[]): { bounds: string; values: unknown[] } {
+        const { page, pageSize } = pagination;
+        return {
+            bounds: `limit $${values.length + 1} offset $${values.length + 2}`,
+            values: [...values, pageSize + 1, (page - 1) * pageSize]
+        };
     }
 
     /**

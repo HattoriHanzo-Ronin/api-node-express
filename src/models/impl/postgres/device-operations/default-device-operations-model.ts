@@ -1,10 +1,12 @@
 import type { ITask } from "pg-promise";
 import PostgresClient from "../../../../utils/connection/postgres/postgres-client.js";
 import PostgresDbUtils from "../../../../utils/postgres-db-utils.js";
+import { DEVICE_OPERATION_ITEM_STATUS } from "../../../../config/constants.js";
 import { DEVICE_OPERATIONS_COLUMNS } from "./columns.js";
 import type {
     DeviceOperation,
     DeviceOperationId,
+    DeviceOperationRead,
     DeviceOperationInsert,
     DeviceOperationStatus,
     DeviceOperationStatusRead,
@@ -20,19 +22,47 @@ import type {
 export default class DefaultDeviceOperationsModel {
     private static readonly CLIENT = PostgresClient.getClient();
 
-    static async getById({ id }: DeviceOperationId): Promise<DeviceOperation | null> {
-        return DefaultDeviceOperationsModel.CLIENT.oneOrNone<DeviceOperation>(
+    static async getById({ id, clientTx }: DeviceOperationRead<ITask<unknown>>): Promise<DeviceOperation | null> {
+        return (clientTx ?? DefaultDeviceOperationsModel.CLIENT).oneOrNone<DeviceOperation>(
             "select * from device_operations where id = $1",
             [id]
         );
     }
 
-    static async getAll({ deviceId, statuses }: DeviceOperationsFilter): Promise<DeviceOperation[]> {
-        const { where, values } = PostgresDbUtils.buildWhere({ device_id: deviceId, status: statuses });
-        return DefaultDeviceOperationsModel.CLIENT.any<DeviceOperation>(
-            `select * from device_operations${where ? ` ${where}` : ""} order by created_at, id`,
-            values
-        );
+    static async getAll({
+        deviceId,
+        statuses,
+        type,
+        routerId,
+        failedItemsOnly,
+        pagination
+    }: DeviceOperationsFilter): Promise<DeviceOperation[]> {
+        const conditions = PostgresDbUtils.buildWhere({ device_id: deviceId, status: statuses, type });
+        const { values } = conditions;
+        if (routerId || failedItemsOnly) {
+            const filters = ["operation_id = device_operations.id"];
+            if (routerId) {
+                values.push(routerId);
+                filters.push(`router_id = $${values.length}`);
+            }
+
+            if (failedItemsOnly) {
+                values.push(DEVICE_OPERATION_ITEM_STATUS.failed);
+                filters.push(`status = $${values.length}`);
+            }
+
+            conditions.where += `${conditions.where ? " and " : "where "}exists (select 1 from device_operation_items where ${filters.join(" and ")})`;
+        }
+
+        const { where } = conditions;
+        const query = `select * from device_operations${where ? ` ${where}` : ""}`;
+        const { CLIENT } = DefaultDeviceOperationsModel;
+        if (!pagination) {
+            return CLIENT.any<DeviceOperation>(`${query} order by created_at, id`, values);
+        }
+
+        const { bounds, values: pageValues } = PostgresDbUtils.buildPagination(pagination, values);
+        return CLIENT.any<DeviceOperation>(`${query} order by created_at desc, id desc ${bounds}`, pageValues);
     }
 
     static async insert({ clientTx, operation }: DeviceOperationInsert<ITask<unknown>>): Promise<DeviceOperationId> {

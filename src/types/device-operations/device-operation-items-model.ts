@@ -23,7 +23,10 @@ export type DeviceOperationItemId = Pick<DeviceOperationItem, "id">;
 
 export type DeviceOperationInsertedItem = Pick<DeviceOperationItem, "id" | "position">;
 
-export type DeviceOperationItemsByOperations = { operationIds: DeviceOperationItem["operation_id"][] };
+export type DeviceOperationItemsByOperations<Transaction> = {
+    operationIds: DeviceOperationItem["operation_id"][];
+    clientTx?: Transaction;
+};
 
 export type DeviceOperationItemWrite = Omit<DeviceOperationItem, "id" | "status">;
 

@@ -1,3 +1,4 @@
+import type { OperationPagination } from "../operations/operations-pagination.js";
 import type { FTP_OPERATION_TYPE, FTP_OPERATION_STATUS } from "../../config/constants.js";
 
 export type FtpOperationType = (typeof FTP_OPERATION_TYPE)[keyof typeof FTP_OPERATION_TYPE];
@@ -31,6 +32,8 @@ export type FtpOperationStatusesUpdate = Pick<FtpOperationStatusUpdate, "status"
 
 export type FtpOperationsFilter = {
     statuses?: FtpOperationStatus[];
+    type?: FtpPersistableOperationType;
+    pagination?: OperationPagination;
     parentId?: string;
     userId?: string;
     orderBy?: "created_at" | "queue_position";

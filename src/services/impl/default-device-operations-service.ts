@@ -1,7 +1,7 @@
 import type DeviceOperationsService from "../device-operations-service.js";
 import type { DeviceOperationsServiceDependencies } from "../../types/device-operations/default-device-operations-service.js";
 import type {
-    DeviceOperationId,
+    DeviceOperationRead,
     DeviceOperationInsert,
     DeviceOperationStatusRead,
     DeviceOperationStatusUpdate,
@@ -20,7 +20,7 @@ export default class DefaultDeviceOperationsService<Transaction> implements Devi
         this.deviceOperationsModel = deviceOperationsModel;
     }
 
-    async getById(params: DeviceOperationId) {
+    async getById(params: DeviceOperationRead<Transaction>) {
         return this.deviceOperationsModel.getById(params);
     }
 
