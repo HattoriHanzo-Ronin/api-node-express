@@ -19,7 +19,16 @@ import Logger from "../../utils/logger/logger.js";
 import LOG_EVENT from "../../config/log-events.js";
 
 const { admin, ftp, net } = USER_ROLE;
-const { devices, whitelist, users, ftp: ftpEntity, logs } = SOCKET_ENTITY;
+const {
+    devices,
+    whitelist,
+    users,
+    ftp: ftpEntity,
+    logs,
+    deviceOperations,
+    ftpOperations,
+    failedDeviceOperations
+} = SOCKET_ENTITY;
 const { aclPermissionDenied } = API_ERROR;
 
 /**
@@ -34,7 +43,10 @@ export default class DefaultSocketSessionsFacade implements SocketSessionsFacade
         [whitelist]: [net],
         [users]: [admin],
         [ftpEntity]: [ftp],
-        [logs]: [admin]
+        [logs]: [admin],
+        [deviceOperations]: [admin, net],
+        [ftpOperations]: [admin, ftp],
+        [failedDeviceOperations]: [net]
     });
 
     constructor(private readonly dependencies: SocketSessionsFacadeDependencies<WebSocket>) {}

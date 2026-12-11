@@ -28,13 +28,15 @@ describe("OperationsRouter", () => {
     let origin: string;
 
     beforeAll(async () => {
-        const page = { data: [], page: 1, pageSize: 25, hasMore: false };
+        const result = { version: "9", page: { data: [], page: 1, pageSize: 25, hasMore: false } };
         const operationsController = new OperationsController({
             operationsFacade: {
-                getDevices: vi.fn().mockResolvedValue(page),
-                getFailedDevices: vi.fn().mockResolvedValue(page),
-                getFtp: vi.fn().mockResolvedValue(page),
-                resolveOperationItem: vi.fn()
+                getDevices: vi.fn().mockResolvedValue(result),
+                getFailedDevices: vi.fn().mockResolvedValue(result),
+                getFtp: vi.fn().mockResolvedValue(result),
+                resolveOperationItem: vi.fn(),
+                startWatching: vi.fn(),
+                stopWatching: vi.fn()
             }
         });
         const requireAuth = Middlewares.requireAuth({
@@ -68,6 +70,7 @@ describe("OperationsRouter", () => {
                     body: method === "GET" ? undefined : JSON.stringify({ resolved: true })
                 });
                 await response.text();
+                expect(response.headers.get("Data-Version")).toBe(response.status === 200 ? "9" : null);
                 return response.status;
             })
         );

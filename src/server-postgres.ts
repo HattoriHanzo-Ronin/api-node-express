@@ -173,8 +173,10 @@ const devicesFacade = new DefaultDevicesFacade({
 const devicesController = new DevicesController({ devicesFacade });
 const operationsFacade = new DefaultOperationsFacade({
     connectionsFacade,
+    dataVersionsFacade,
     deviceOperationsFacade,
     ftpOperationsFacade,
+    socketSessionsFacade,
     tx
 });
 const operationsController = new OperationsController({ operationsFacade });
@@ -268,6 +270,7 @@ sftpMonitorServer.on("error", (error) => {
 });
 server.listen(ENV.port, () => {
     logger.info({ event: serviceStarted, message: "API started" });
+    operationsFacade.startWatching();
     void devicesFacade.recoverOperations().catch((error: unknown) => {
         logger.error({
             event: backgroundFailed,
@@ -280,6 +283,7 @@ server.listen(ENV.port, () => {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, async () => {
         logsFacade.stopWatching();
+        operationsFacade.stopWatching();
         await ftpConnectionManager.closeAll();
         socketSessionsService.closeAll();
         socketGateway.close();

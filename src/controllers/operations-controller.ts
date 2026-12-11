@@ -28,17 +28,22 @@ export default class OperationsController {
     }
 
     getDevices: DeviceOperationsHandler = async ({ query }, res) => {
-        res.json(await this.operationsFacade.getDevices(validateData(query, DEVICE_OPERATIONS_QUERY_SCHEMA)));
+        const { version, page } = await this.operationsFacade.getDevices(
+            validateData(query, DEVICE_OPERATIONS_QUERY_SCHEMA)
+        );
+        res.set("Data-Version", version).json(page);
     };
 
     getFailedDevices: DeviceOperationsHandler = async ({ query }, res) => {
-        res.json(
-            await this.operationsFacade.getFailedDevices(validateData(query, FAILED_DEVICE_OPERATIONS_QUERY_SCHEMA))
+        const { version, page } = await this.operationsFacade.getFailedDevices(
+            validateData(query, FAILED_DEVICE_OPERATIONS_QUERY_SCHEMA)
         );
+        res.set("Data-Version", version).json(page);
     };
 
     getFtp: FtpOperationsHandler = async ({ query }, res) => {
-        res.json(await this.operationsFacade.getFtp(validateData(query, FTP_OPERATIONS_QUERY_SCHEMA)));
+        const { version, page } = await this.operationsFacade.getFtp(validateData(query, FTP_OPERATIONS_QUERY_SCHEMA));
+        res.set("Data-Version", version).json(page);
     };
 
     resolveOperationItem: ResolveDeviceOperationItemHandler = async ({ params, body }, res) => {

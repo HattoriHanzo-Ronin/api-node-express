@@ -12,14 +12,16 @@ describe("OperationsController", () => {
         const operationsFacade = {
             getDevices: vi.fn(),
             getFailedDevices: vi.fn(),
-            getFtp: vi.fn().mockResolvedValue(data),
-            resolveOperationItem: vi.fn()
+            getFtp: vi.fn().mockResolvedValue({ page: data, version: "6" }),
+            resolveOperationItem: vi.fn(),
+            startWatching: vi.fn(),
+            stopWatching: vi.fn()
         };
         const controller = new OperationsController({ operationsFacade });
         const req = {
             query: { page: "0", pageSize: "10", type: "MOVE", userId: ID, status: "FAILED" }
         } as unknown as Request<Record<string, never>>;
-        const res = { json: vi.fn() } as unknown as Response;
+        const res = { json: vi.fn(), set: vi.fn().mockReturnThis() } as unknown as Response;
 
         await expect(controller.getFtp(req, res, NEXT)).rejects.toMatchObject({ status: 400 });
         expect(operationsFacade.getFtp).not.toHaveBeenCalled();
@@ -34,6 +36,7 @@ describe("OperationsController", () => {
             status: "FAILED"
         });
         expect(res.json).toHaveBeenCalledExactlyOnceWith(data);
+        expect(res.set).toHaveBeenCalledExactlyOnceWith("Data-Version", "6");
     });
 
     it("requires a boolean to confirm a failed item", async () => {
@@ -41,7 +44,9 @@ describe("OperationsController", () => {
             getDevices: vi.fn(),
             getFailedDevices: vi.fn(),
             getFtp: vi.fn(),
-            resolveOperationItem: vi.fn()
+            resolveOperationItem: vi.fn(),
+            startWatching: vi.fn(),
+            stopWatching: vi.fn()
         };
         const controller = new OperationsController({ operationsFacade });
         const req = {

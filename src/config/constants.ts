@@ -58,12 +58,19 @@ const DEVICE_OPERATION_ITEM_STATUS = Object.freeze({
     failed: "FAILED"
 } as const);
 
+const OPERATION_VERSION = Object.freeze({
+    deviceOperations: "device_operations",
+    ftpOperations: "ftp_operations",
+    failedDeviceOperations: "failed_device_operations"
+} as const);
+
 const SOCKET_ENTITY = Object.freeze({
     devices: "devices",
     whitelist: "whitelist",
     users: "users",
     ftp: "ftp",
-    logs: "logs"
+    logs: "logs",
+    ...OPERATION_VERSION
 } as const);
 const ROUTER_CPANEL_ACTION = Object.freeze({ back: "back", reload: "reload" } as const);
 const ROUTER_CPANEL_CLIENT_TYPE = Object.freeze({ desktop: "desktop", mobile: "mobile" } as const);
@@ -83,6 +90,7 @@ export {
     DEVICE_OPERATION_ITEM_ACTION,
     DEVICE_OPERATION_ITEM_STATUS,
     SOCKET_ENTITY,
+    OPERATION_VERSION,
     USER_ROLE,
     ROUTER_CPANEL_ACTION,
     ROUTER_CPANEL_CLIENT_TYPE,
