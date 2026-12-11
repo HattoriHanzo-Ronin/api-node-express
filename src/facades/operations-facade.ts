@@ -5,7 +5,7 @@ import type {
     DeviceOperationsQuery,
     FtpOperationsQuery
 } from "../types/operations/operations-facade.js";
-import type { OperationsPage } from "../types/operations/operations-pagination.js";
+import type { VersionedOperationsPage } from "../types/operations/operations-pagination.js";
 
 export default interface OperationsFacade {
     /**
@@ -17,9 +17,9 @@ export default interface OperationsFacade {
      * @param [params.status] Operation status
      * @param params.page Page number
      * @param params.pageSize Operations per page
-     * @returns Page of device operations
+     * @returns Version and page of device operations
      */
-    getDevices(params: DeviceOperationsQuery): Promise<OperationsPage<DeviceHistoryOperation>>;
+    getDevices(params: DeviceOperationsQuery): Promise<VersionedOperationsPage<DeviceHistoryOperation>>;
 
     /**
      * Returns a page of device operations with items pending manual resolution
@@ -29,9 +29,11 @@ export default interface OperationsFacade {
      * @param [params.type] Operation type
      * @param params.page Page number
      * @param params.pageSize Operations per page
-     * @returns Page of failed device operations
+     * @returns Latest failure version and page of failed device operations
      */
-    getFailedDevices(params: Omit<DeviceOperationsQuery, "status">): Promise<OperationsPage<DeviceHistoryOperation>>;
+    getFailedDevices(
+        params: Omit<DeviceOperationsQuery, "status">
+    ): Promise<VersionedOperationsPage<DeviceHistoryOperation>>;
 
     /**
      * Returns a page of FTP operations with their items
@@ -42,9 +44,9 @@ export default interface OperationsFacade {
      * @param [params.status] Operation status
      * @param params.page Page number
      * @param params.pageSize Operations per page
-     * @returns Page of FTP operations
+     * @returns Version and page of FTP operations
      */
-    getFtp(params: FtpOperationsQuery): Promise<OperationsPage<FtpOperationDetails>>;
+    getFtp(params: FtpOperationsQuery): Promise<VersionedOperationsPage<FtpOperationDetails>>;
 
     /**
      * Confirms that a failed device operation item was resolved manually
@@ -54,4 +56,14 @@ export default interface OperationsFacade {
      * @param params.resolved Whether to confirm resolution
      */
     resolveOperationItem(params: ResolveDeviceOperationItem): Promise<void>;
+
+    /**
+     * Starts checking committed operation versions for socket notifications
+     */
+    startWatching(): void;
+
+    /**
+     * Stops checking operation versions
+     */
+    stopWatching(): void;
 }

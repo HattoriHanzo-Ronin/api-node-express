@@ -80,6 +80,23 @@ describe("SocketSessionsFacade", () => {
         expect(socketSessionsService.notify).not.toHaveBeenCalled();
     });
 
+    it("allows NET to subscribe only to the failed history and requires ADMIN as well for the general history", async () => {
+        const session = { id: "session-id", webSocket: {} as WebSocket };
+        const authUser = { id: "user-id", roles: [USER_ROLE.net], iat: 1_800_000_000, exp: 1_900_000_000 };
+        await expect(facade.subscribe({ ...session, authUser, entities: ["device_operations"] })).rejects.toMatchObject(
+            {
+                status: 403
+            }
+        );
+        await facade.subscribe({ ...session, authUser, entities: ["failed_device_operations"] });
+        await facade.subscribe({
+            ...session,
+            authUser: { ...authUser, roles: [USER_ROLE.admin, USER_ROLE.net], scope: [USER_ROLE.ftp] },
+            entities: ["device_operations"]
+        });
+        expect(socketSessionsService.subscribe).toHaveBeenCalledTimes(2);
+    });
+
     it("should publish private entity changes for their owner", () => {
         facade.notify({ entity: "ftp", data: { dir: "files" }, ownerId: "user-id" });
         expect(socketSessionsService.notify).toHaveBeenCalledWith({

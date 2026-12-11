@@ -4,20 +4,25 @@ import type { OperationsFacadeDependencies } from "../../types/operations/defaul
 import type {
     DeviceHistoryOperation,
     DeviceOperationsQuery,
-    FtpOperationsQuery
+    FtpOperationsQuery,
+    OperationVersionId
 } from "../../types/operations/operations-facade.js";
 import type { OperationPagination, OperationsPage } from "../../types/operations/operations-pagination.js";
 import {
     DEVICE_OPERATION_ITEM_STATUS,
     DEVICE_OPERATION_STATUS,
-    DEVICE_OPERATION_TYPE
+    DEVICE_OPERATION_TYPE,
+    OPERATION_VERSION
 } from "../../config/constants.js";
 import ApiError from "../../utils/error/api-error.js";
 import API_ERROR from "../../config/errors.js";
+import LOG_EVENT from "../../config/log-events.js";
+import Logger from "../../utils/logger/logger.js";
 
 const { failed, rolledBack } = DEVICE_OPERATION_STATUS;
 const { failed: itemFailed, rolledBack: itemRolledBack } = DEVICE_OPERATION_ITEM_STATUS;
 const { update, whitelistCreate, whitelistDelete } = DEVICE_OPERATION_TYPE;
+const { deviceOperations, failedDeviceOperations, ftpOperations } = OPERATION_VERSION;
 
 /**
  * Default operations facade
@@ -25,24 +30,101 @@ const { update, whitelistCreate, whitelistDelete } = DEVICE_OPERATION_TYPE;
  * @author HattoriHanzo-Ronin
  */
 export default class DefaultOperationsFacade<Transaction> implements OperationsFacade {
+    private static readonly LOGGER = Logger.getLogger(DefaultOperationsFacade);
+    private static readonly VERSION_CHECK_INTERVAL = 5_000;
+    private readonly versions: Partial<Record<OperationVersionId, string>> = {};
+    private versionTimer?: ReturnType<typeof setTimeout>;
+    private watching = false;
+    private versionCheckFailed = false;
+
     constructor(private readonly dependencies: OperationsFacadeDependencies<Transaction>) {}
 
     async getDevices(params: DeviceOperationsQuery) {
-        return this.getDevicePage(params);
+        const version = await this.getVersion({ id: deviceOperations });
+        const page = await this.getDevicePage(params);
+        return { version, page };
     }
 
     async getFailedDevices(params: Omit<DeviceOperationsQuery, "status">) {
-        return this.getDevicePage({ ...params, status: failed, failedItemsOnly: true });
+        const version = await this.getVersion({ id: failedDeviceOperations });
+        const page = await this.getDevicePage({ ...params, status: failed, failedItemsOnly: true });
+        return { version, page };
     }
 
     async getFtp({ status, page, pageSize, ...filters }: FtpOperationsQuery) {
+        const version = await this.getVersion({ id: ftpOperations });
         const pagination = { page, pageSize };
         const operations = await this.dependencies.ftpOperationsFacade.getAll({
             ...filters,
             statuses: status ? [status] : undefined,
             pagination
         });
-        return DefaultOperationsFacade.toPage({ operations, pagination });
+        return { version, page: DefaultOperationsFacade.toPage({ operations, pagination }) };
+    }
+
+    startWatching() {
+        if (this.watching) {
+            return;
+        }
+
+        this.watching = true;
+        this.scheduleVersionCheck();
+    }
+
+    stopWatching() {
+        this.watching = false;
+        clearTimeout(this.versionTimer);
+    }
+
+    private async getVersion({ id }: { id: OperationVersionId }): Promise<string> {
+        const { version } = await this.dependencies.dataVersionsFacade.getById({ id });
+        this.versions[id] ??= version;
+        return version;
+    }
+
+    private scheduleVersionCheck(): void {
+        if (this.watching) {
+            this.versionTimer = setTimeout(
+                () => this.checkVersions(),
+                DefaultOperationsFacade.VERSION_CHECK_INTERVAL
+            ).unref();
+        }
+    }
+
+    private async checkVersions(): Promise<void> {
+        const { dataVersionsFacade, socketSessionsFacade } = this.dependencies;
+        const ids = Object.values(OPERATION_VERSION);
+        try {
+            const versions = await dataVersionsFacade.getById({ id: ids });
+            if (!this.watching) {
+                return;
+            }
+
+            this.versionCheckFailed = false;
+            for (const id of ids) {
+                const version = versions[id];
+                const previous = this.versions[id];
+                if (version === undefined || (previous !== undefined && BigInt(version) <= BigInt(previous))) {
+                    continue;
+                }
+
+                this.versions[id] = version;
+                if (previous !== undefined) {
+                    socketSessionsFacade.notify({ entity: id, data: { version } });
+                }
+            }
+        } catch (error) {
+            if (this.watching && !this.versionCheckFailed) {
+                this.versionCheckFailed = true;
+                DefaultOperationsFacade.LOGGER.warn({
+                    event: LOG_EVENT.backgroundFailed,
+                    message: "Failed to check operation history versions",
+                    error
+                });
+            }
+        } finally {
+            this.scheduleVersionCheck();
+        }
     }
 
     async resolveOperationItem({ id, itemId, resolved }: ResolveDeviceOperationItem) {

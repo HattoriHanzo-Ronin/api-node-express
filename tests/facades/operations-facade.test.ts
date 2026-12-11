@@ -2,8 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import DefaultOperationsFacade from "../../src/facades/impl/default-operations-facade.js";
 import type { OperationsFacadeDependencies } from "../../src/types/operations/default-operations-facade.js";
 
+vi.mock("../../src/utils/logger/logger.js", () => ({
+    default: { getLogger: () => ({ warn: vi.fn() }) }
+}));
+
 const createMocks = () => ({
     connectionsFacade: { getByDevices: vi.fn() },
+    dataVersionsFacade: { getById: vi.fn().mockResolvedValue({ version: "3" }) },
     deviceOperationsFacade: {
         getAll: vi.fn(),
         getById: vi.fn(),
@@ -12,6 +17,7 @@ const createMocks = () => ({
         updateItemStatus: vi.fn()
     },
     ftpOperationsFacade: { getAll: vi.fn() },
+    socketSessionsFacade: { notify: vi.fn() },
     tx: async <Result>(execute: (clientTx: object) => Result | Promise<Result>) => execute({})
 });
 
@@ -49,7 +55,7 @@ describe("OperationsFacade", () => {
         );
 
         await expect(
-            operationsFacade.getFailedDevices({ page: 2, pageSize: 1, routerId: "router-1" })
+            operationsFacade.getFailedDevices({ page: 2, pageSize: 1, routerId: "router-1" }).then(({ page }) => page)
         ).resolves.toEqual({
             page: 2,
             pageSize: 1,
@@ -77,6 +83,7 @@ describe("OperationsFacade", () => {
             pagination: { page: 2, pageSize: 1 }
         });
         expect(connectionsFacade.getByDevices).toHaveBeenCalledExactlyOnceWith({ devicesId: ["device-1"] });
+        expect(mocks.dataVersionsFacade.getById).toHaveBeenCalledExactlyOnceWith({ id: "failed_device_operations" });
     });
 
     it("returns all operation items without exposing serialized device data", async () => {
@@ -91,10 +98,8 @@ describe("OperationsFacade", () => {
         ]);
 
         await expect(operationsFacade.getDevices({ status: "COMPLETED", page: 1, pageSize: 25 })).resolves.toEqual({
-            page: 1,
-            pageSize: 25,
-            hasMore: false,
-            data: [{ ...operation, items: [item] }]
+            version: "3",
+            page: { page: 1, pageSize: 25, hasMore: false, data: [{ ...operation, items: [item] }] }
         });
         expect(mocks.connectionsFacade.getByDevices).not.toHaveBeenCalled();
     });
@@ -111,10 +116,8 @@ describe("OperationsFacade", () => {
                 pageSize: 25
             })
         ).resolves.toEqual({
-            data: [operation],
-            page: 1,
-            pageSize: 25,
-            hasMore: false
+            version: "3",
+            page: { data: [operation], page: 1, pageSize: 25, hasMore: false }
         });
         expect(mocks.ftpOperationsFacade.getAll).toHaveBeenCalledExactlyOnceWith({
             type: "MOVE",
@@ -143,7 +146,9 @@ describe("OperationsFacade", () => {
         );
 
         const {
-            data: [operation]
+            page: {
+                data: [operation]
+            }
         } = await operationsFacade.getFailedDevices({ page: 1, pageSize: 25 });
         expect(operation.items).toEqual([{ ...item, ...macs }]);
     });
@@ -189,5 +194,41 @@ describe("OperationsFacade", () => {
         await operationsFacade.resolveOperationItem({ ...params, resolved: true });
         expect(deviceOperationsFacade.updateItemStatus).not.toHaveBeenCalled();
         expect(deviceOperationsFacade.updateStatus).not.toHaveBeenCalled();
+    });
+
+    it("publishes only operation versions that advanced and stops checking on shutdown", async () => {
+        const { dataVersionsFacade, socketSessionsFacade } = mocks;
+        const initial = { device_operations: "1", ftp_operations: "1", failed_device_operations: "1" };
+        dataVersionsFacade.getById
+            .mockResolvedValueOnce(initial)
+            .mockResolvedValueOnce({ ...initial, device_operations: "2", ftp_operations: "2" })
+            .mockResolvedValueOnce({
+                ...initial,
+                device_operations: "3",
+                ftp_operations: "2",
+                failed_device_operations: "2"
+            });
+        vi.useFakeTimers();
+        try {
+            operationsFacade.startWatching();
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(socketSessionsFacade.notify).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(socketSessionsFacade.notify.mock.calls).toEqual([
+                [{ entity: "device_operations", data: { version: "2" } }],
+                [{ entity: "ftp_operations", data: { version: "2" } }]
+            ]);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(socketSessionsFacade.notify).toHaveBeenLastCalledWith({
+                entity: "failed_device_operations",
+                data: { version: "2" }
+            });
+            operationsFacade.stopWatching();
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(dataVersionsFacade.getById).toHaveBeenCalledTimes(3);
+        } finally {
+            operationsFacade.stopWatching();
+            vi.useRealTimers();
+        }
     });
 });
