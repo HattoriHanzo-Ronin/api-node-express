@@ -63,6 +63,18 @@ describe("SocketSessionsFacade", () => {
         expect(socketSessionsService.notify).toHaveBeenCalledTimes(2);
     });
 
+    it("requires the ADMIN role and ADMIN scope to subscribe to logs", async () => {
+        const session = { id: "session-id", webSocket: {} as WebSocket };
+        const authUser = { id: "user-id", roles: [USER_ROLE.admin], iat: 1_800_000_000, exp: 1_900_000_000 };
+        await expect(
+            facade.subscribe({ ...session, entities: ["logs"], authUser: { ...authUser, scope: [USER_ROLE.net] } })
+        ).rejects.toMatchObject({ code: "ACL_PERMISSION_DENIED" });
+        expect(socketSessionsService.connect).not.toHaveBeenCalled();
+
+        await facade.subscribe({ ...session, entities: ["logs"], authUser: { ...authUser, scope: [USER_ROLE.admin] } });
+        expect(socketSessionsService.subscribe).toHaveBeenCalledWith({ ...session, entities: ["logs"] });
+    });
+
     it("skips notification when there are no committed versions", () => {
         facade.notify({ versions: {} });
         expect(socketSessionsService.notify).not.toHaveBeenCalled();
