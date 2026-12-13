@@ -15,7 +15,7 @@ export type RouterSessionTestPage = {
     reload: Mock;
 };
 
-export type RouterSessionTestFrame = { evaluate: Mock; url: () => string };
+export type RouterSessionTestFrame = { evaluate: Mock; evaluateHandle: Mock; url: () => string };
 export type RouterSessionTestBrowser = { pages: Mock; newPage: Mock; close: Mock; once: Mock; process: Mock };
 export type RouterSessionTestChildProcess = EventEmitter & {
     kill: Mock;

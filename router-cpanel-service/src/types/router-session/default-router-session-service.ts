@@ -104,7 +104,9 @@ export type AutofillRouterPasswordParams = {
     signal: AbortSignal;
 };
 
-export type FillRouterPasswordParams = Pick<AutofillRouterPasswordParams, "password" | "routerIp"> & { frame: Frame };
+export type FillRouterPasswordParams = Pick<AutofillRouterPasswordParams, "password" | "routerIp" | "signal"> & {
+    frame: Frame;
+};
 
 export type RouterPasswordInput = Pick<AutofillRouterPasswordParams, "password" | "routerIp"> & {
     passwordSelector: string;
