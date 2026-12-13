@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
     RouterSessionTestBrowser,
@@ -130,7 +131,11 @@ describe("RouterSessionService", () => {
     });
 
     it("should autofill the router password through a browser frame", async () => {
-        const frame = { evaluate: vi.fn().mockResolvedValue(true), url: () => "http://router.local" };
+        const frame = {
+            evaluateHandle: vi.fn().mockResolvedValue(submissionResult(true)),
+            evaluate: vi.fn(),
+            url: () => "http://router.local"
+        };
         mocks.page.frames.mockReturnValue([frame]);
         const service = createService({ tokenProvider });
         const session = await service.create({
@@ -141,16 +146,126 @@ describe("RouterSessionService", () => {
             language: "es-ES",
             clientType: "desktop"
         });
-        await vi.waitFor(() => expect(frame.evaluate).toHaveBeenCalledTimes(1));
-        expect(frame.evaluate).toHaveBeenCalledWith(
+        await vi.waitFor(() => expect(frame.evaluateHandle).toHaveBeenCalledTimes(1));
+        expect(frame.evaluateHandle).toHaveBeenCalledWith(
             expect.any(Function),
             expect.objectContaining({ password: "secret" })
         );
         await service.close({ sessionId: session.id });
     });
 
+    it.each(["native", "external", "implicit", "ambiguous", "separate-form", "ambiguous-forms"] as const)(
+        "selects password submission controls by semantics (%s)",
+        async (kind) => {
+            const loginForm = kind === "ambiguous" ? null : {};
+            let filled = "";
+            class PasswordInput {
+                readonly form = loginForm;
+                readonly dispatchEvent = vi.fn();
+                readonly checkVisibility = () => true;
+                readonly matches = () => false;
+                readonly closest = () => null;
+
+                set value(value: string) {
+                    filled = value;
+                }
+            }
+
+            const login = vi.fn();
+            const reveal = vi.fn();
+            class Button {
+                readonly checkVisibility = () => true;
+                readonly closest = () => null;
+
+                constructor(
+                    readonly click: () => void,
+                    readonly identifier: string,
+                    readonly submit = false,
+                    readonly form = kind === "external" && identifier === "loginBtn" ? null : loginForm,
+                    readonly tagName = "BUTTON",
+                    readonly type = submit || kind === "implicit" ? "submit" : "button"
+                ) {}
+
+                matches(selector: string): boolean {
+                    return (
+                        (this.submit && selector.includes(`${this.tagName.toLowerCase()}[type="submit"]`)) ||
+                        (this.identifier === "loginBtn" && selector.includes('button[data-cy="loginBtn"]'))
+                    );
+                }
+
+                getAttribute(attribute: string): string | null {
+                    if (this.tagName === "INPUT") {
+                        return attribute === "class" ? this.identifier : null;
+                    }
+
+                    return attribute === "data-cy" ? this.identifier : null;
+                }
+            }
+
+            const input = new PasswordInput();
+            const alternate = vi.fn();
+            const identifier = kind === "external" ? "loginBtn" : kind === "ambiguous" ? "loginAction" : "";
+            const separateForm = kind === "separate-form" || kind === "ambiguous-forms";
+            const loginControl = separateForm
+                ? new Button(login, "te_acceso_router_enter", true, {}, "INPUT")
+                : new Button(login, identifier, kind === "native");
+            const controls = [new Button(reveal, "showPassword"), loginControl];
+            if (kind === "ambiguous") {
+                controls.push(new Button(alternate, "signInButton"));
+            }
+
+            if (kind === "ambiguous-forms") {
+                controls.push(new Button(alternate, "alternate", true, {}, "INPUT"));
+            }
+
+            const ambiguous = kind === "ambiguous" || kind === "ambiguous-forms";
+            const dispose = vi.fn();
+            const evaluateHandle = vi.fn(async (callback: (...args: never[]) => unknown, params: object) => {
+                const result: Button | boolean = await runInNewContext(`(${callback.toString()})(params)`, {
+                    params,
+                    location: { hostname: "router.local" },
+                    document: {
+                        querySelectorAll: (selector: string) => {
+                            return selector.startsWith("input") ? [input] : controls;
+                        }
+                    },
+                    HTMLInputElement: PasswordInput,
+                    HTMLButtonElement: Button,
+                    Event,
+                    setTimeout: (callback: () => void) => callback()
+                });
+                return typeof result === "boolean"
+                    ? { ...submissionResult(result), dispose }
+                    : { asElement: () => result, dispose };
+            });
+            mocks.page.frames.mockReturnValue([
+                { evaluateHandle, evaluate: vi.fn(), url: () => "http://router.local" }
+            ]);
+            const service = createService({ tokenProvider });
+            const session = await service.create({
+                ownerId: "user-id",
+                routerName: "Router",
+                routerIp: "router.local",
+                routerPassword: "secret"
+            });
+            try {
+                await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+                expect(filled).toBe("secret");
+                expect(login).toHaveBeenCalledTimes(ambiguous ? 0 : 1);
+                expect(reveal).not.toHaveBeenCalled();
+                expect(alternate).not.toHaveBeenCalled();
+            } finally {
+                await service.close({ sessionId: session.id });
+            }
+        }
+    );
+
     it("should not autofill a page outside the router host", async () => {
-        const frame = { evaluate: vi.fn().mockResolvedValue(true), url: () => "http://router.local" };
+        const frame = {
+            evaluateHandle: vi.fn().mockResolvedValue(submissionResult(true)),
+            evaluate: vi.fn(),
+            url: () => "http://router.local"
+        };
         mocks.page.url.mockReturnValue("https://external.example");
         mocks.page.frames.mockReturnValue([frame]);
         const service = createService({ tokenProvider });
@@ -162,13 +277,21 @@ describe("RouterSessionService", () => {
             clientType: "desktop"
         });
         await new Promise((resolve) => setImmediate(resolve));
-        expect(frame.evaluate).not.toHaveBeenCalled();
+        expect(frame.evaluateHandle).not.toHaveBeenCalled();
         await service.close({ sessionId: session.id });
     });
 
     it("never sends the password to a foreign iframe", async () => {
-        const routerFrame = { evaluate: vi.fn().mockResolvedValue(true), url: () => "http://router.local/login" };
-        const foreignFrame = { evaluate: vi.fn(), url: () => "https://external.example/frame" };
+        const routerFrame = {
+            evaluateHandle: vi.fn().mockResolvedValue(submissionResult(true)),
+            evaluate: vi.fn(),
+            url: () => "http://router.local/login"
+        };
+        const foreignFrame = {
+            evaluateHandle: vi.fn(),
+            evaluate: vi.fn(),
+            url: () => "https://external.example/frame"
+        };
         mocks.page.frames.mockReturnValue([routerFrame, foreignFrame]);
         const service = createService({ tokenProvider });
         const session = await service.create({
@@ -177,13 +300,17 @@ describe("RouterSessionService", () => {
             routerIp: "router.local",
             routerPassword: "secret"
         });
-        await vi.waitFor(() => expect(routerFrame.evaluate).toHaveBeenCalled());
-        expect(foreignFrame.evaluate).not.toHaveBeenCalled();
+        await vi.waitFor(() => expect(routerFrame.evaluateHandle).toHaveBeenCalled());
+        expect(foreignFrame.evaluateHandle).not.toHaveBeenCalled();
         await service.close({ sessionId: session.id });
     });
 
     it("waits for the password field without consuming failed evaluation attempts", async () => {
-        const frame = { evaluate: vi.fn().mockResolvedValue(false), url: () => "http://router.local" };
+        const frame = {
+            evaluateHandle: vi.fn().mockResolvedValue(submissionResult(false)),
+            evaluate: vi.fn(),
+            url: () => "http://router.local"
+        };
         mocks.page.frames.mockReturnValue([frame]);
         const service = createService({ tokenProvider });
         const session = await service.create({
@@ -192,24 +319,28 @@ describe("RouterSessionService", () => {
             routerIp: "router.local",
             routerPassword: "secret"
         });
-        await vi.waitFor(() => expect(frame.evaluate.mock.calls.length).toBeGreaterThan(4), { timeout: 3000 });
+        await vi.waitFor(() => expect(frame.evaluateHandle.mock.calls.length).toBeGreaterThan(4), { timeout: 3000 });
         expect(logger.error).not.toHaveBeenCalled();
-        frame.evaluate.mockResolvedValue(true);
+        frame.evaluateHandle.mockResolvedValue(submissionResult(true));
         await vi.waitFor(() =>
-            expect(frame.evaluate).toHaveBeenLastCalledWith(
+            expect(frame.evaluateHandle).toHaveBeenLastCalledWith(
                 expect.any(Function),
                 expect.objectContaining({ password: "secret" })
             )
         );
         await service.close({ sessionId: session.id });
-        const calls = frame.evaluate.mock.calls.length;
+        const calls = frame.evaluateHandle.mock.calls.length;
         await new Promise((resolve) => setTimeout(resolve, 300));
-        expect(frame.evaluate).toHaveBeenCalledTimes(calls);
+        expect(frame.evaluateHandle).toHaveBeenCalledTimes(calls);
     });
 
     it("stops and logs autofill after four consecutive frame evaluation failures", async () => {
         const cause = new Error("Execution context destroyed");
-        const frame = { evaluate: vi.fn().mockRejectedValue(cause), url: () => "http://router.local" };
+        const frame = {
+            evaluateHandle: vi.fn().mockRejectedValue(cause),
+            evaluate: vi.fn(),
+            url: () => "http://router.local"
+        };
         mocks.page.frames.mockReturnValue([frame]);
         const service = createService({ tokenProvider });
         const session = await service.create({
@@ -218,7 +349,7 @@ describe("RouterSessionService", () => {
             routerIp: "router.local",
             routerPassword: "secret"
         });
-        await vi.waitFor(() => expect(frame.evaluate).toHaveBeenCalledTimes(4), { timeout: 2000 });
+        await vi.waitFor(() => expect(frame.evaluateHandle).toHaveBeenCalledTimes(4), { timeout: 2000 });
         expect(logger.error).toHaveBeenCalledExactlyOnceWith(
             expect.objectContaining({
                 event: "router.session.autofill_failed",
@@ -644,4 +775,8 @@ function createVncSocket(): RouterSessionTestSocket {
     socket.destroy.mockImplementation(() => socket.emit("close"));
     queueMicrotask(() => socket.emit("connect"));
     return socket;
+}
+
+function submissionResult(matched: boolean) {
+    return { asElement: () => null, jsonValue: () => matched, dispose: vi.fn() };
 }

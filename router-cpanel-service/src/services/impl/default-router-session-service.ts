@@ -7,7 +7,7 @@ import path from "node:path";
 import { addAbortListener, once } from "node:events";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import type { HTTPRequest } from "puppeteer-core";
+import type { ElementHandle, HTTPRequest } from "puppeteer-core";
 import { setTimeout as delay } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
 import ENV from "../../config/environment.js";
@@ -94,7 +94,7 @@ export default class DefaultRouterSessionService implements RouterSessionService
     private static readonly PASSWORD_SELECTOR =
         'input[type="password"], input[name="password"], input[name="Password"]';
     private static readonly SUBMIT_SELECTOR =
-        'button[type="submit"], input[type="submit"], button:not([type]), .login_button, button.login-btn, button[data-cy="loginBtn"], input#loginSub, input.subBtn';
+        'button, input[type="button"], input[type="submit"], input[type="image"], [role="button"], .login_button, input#loginSub, input.subBtn';
     private static readonly NAVIGATION_TIMEOUT = 30_000;
     private static readonly PROCESS_CLOSE_TIMEOUT = 5_000;
     private static readonly AUTO_LOGIN_ERRORS = 4;
@@ -692,7 +692,7 @@ export default class DefaultRouterSessionService implements RouterSessionService
                     page,
                     routerIp,
                     state,
-                    check: (frame) => this.fillPassword({ frame, password, routerIp })
+                    check: (frame) => this.fillPassword({ frame, password, routerIp, signal })
                 });
                 if (matched) {
                     await this.captureInitialUrl({ page, session, signal, routerIp });
@@ -734,15 +734,20 @@ export default class DefaultRouterSessionService implements RouterSessionService
         return { matched, complete: failures.length === 0 };
     }
 
-    private async fillPassword({ frame, password, routerIp }: FillRouterPasswordParams): Promise<boolean> {
-        return frame.evaluate(
-            ({ password, routerIp, passwordSelector, submitSelector }: RouterPasswordInput) => {
+    private async fillPassword({ frame, password, routerIp, signal }: FillRouterPasswordParams): Promise<boolean> {
+        const submission = await frame.evaluateHandle(
+            async ({ password, routerIp, passwordSelector, submitSelector }: RouterPasswordInput) => {
                 if (location.hostname !== routerIp) {
                     return false;
                 }
 
-                const passwordInput = document.querySelector(passwordSelector);
-                if (!(passwordInput instanceof HTMLInputElement)) {
+                const isVisible = (element: HTMLElement): boolean => {
+                    return element.checkVisibility({ visibilityProperty: true });
+                };
+                const passwordInput = Array.from(document.querySelectorAll<HTMLInputElement>(passwordSelector)).find(
+                    (input) => isVisible(input) && !input.disabled
+                );
+                if (!passwordInput) {
                     return false;
                 }
 
@@ -750,14 +755,58 @@ export default class DefaultRouterSessionService implements RouterSessionService
                 valueSetter?.call(passwordInput, password);
                 passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
                 passwordInput.dispatchEvent(new Event("change", { bubbles: true }));
-                const form = passwordInput.closest("form");
-                setTimeout(() => {
-                    const submitButton = form?.querySelector(submitSelector) ?? document.querySelector(submitSelector);
-                    if (submitButton instanceof HTMLElement) {
-                        submitButton.click();
+                await new Promise<void>((resolve) => setTimeout(resolve, 100));
+                const form = passwordInput.form ?? passwordInput.closest('[role="form"]');
+                const EXPLICIT_SUBMIT = 'button[type="submit"], input[type="submit"], input[type="image"]';
+                const LOGIN_CONTROL =
+                    '.login_button, button.login-btn, button[data-cy="loginBtn"], input#loginSub, input.subBtn';
+                const LOGIN_IDENTIFIER = /(?:^|\W)(?:log\s?in|sign\s?in|submit)(?:$|\W)/i;
+                const PASSWORD_TOGGLE = /(?:visibility|toggle|eye|(?:show|hide|reveal).*pass(?:word|wd|code))/i;
+                const controls = Array.from(document.querySelectorAll<HTMLElement>(submitSelector));
+                const identify = (control: HTMLElement): string => {
+                    return ["id", "name", "class", "data-cy", "data-testid", "aria-label"]
+                        .map((attribute) => control.getAttribute(attribute) ?? "")
+                        .join(" ")
+                        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+                        .replace(/[_-]/g, " ");
+                };
+                const candidates = controls.flatMap((control) => {
+                    if (!isVisible(control)) {
+                        return [];
                     }
-                }, 100);
-                return true;
+
+                    const identifier = identify(control);
+                    const explicit = control.matches(EXPLICIT_SUBMIT);
+                    const known = control.matches(LOGIN_CONTROL);
+                    if (!known && PASSWORD_TOGGLE.test(identifier)) {
+                        return [];
+                    }
+
+                    const native = control instanceof HTMLButtonElement || control instanceof HTMLInputElement;
+                    const owner = (native ? control.form : null) ?? control.closest('form, [role="form"]');
+                    if (owner && owner !== form) {
+                        return explicit ? [{ control, priority: 0 }] : [];
+                    }
+
+                    const named = LOGIN_IDENTIFIER.test(identifier);
+                    const implicit =
+                        control instanceof HTMLButtonElement && control.type === "submit" && owner === form;
+                    const rank = [implicit, named, explicit, known].lastIndexOf(true) + 1;
+                    if (rank === 0) {
+                        return [];
+                    }
+
+                    const priority = rank * 2 + Number(Boolean(form && owner === form));
+                    return [{ control, priority }];
+                });
+                const highest = Math.max(...candidates.map(({ priority }) => priority));
+                const best = candidates.filter(({ priority }) => priority === highest);
+                if (best.length !== 1) {
+                    return true;
+                }
+
+                const [{ control }] = best;
+                return control.matches(':disabled, [aria-disabled="true"]') ? false : control;
             },
             {
                 password,
@@ -766,6 +815,21 @@ export default class DefaultRouterSessionService implements RouterSessionService
                 submitSelector: DefaultRouterSessionService.SUBMIT_SELECTOR
             }
         );
+        try {
+            if (signal.aborted) {
+                return false;
+            }
+
+            const button = submission.asElement() as ElementHandle<Element> | null;
+            if (!button) {
+                return (await submission.jsonValue()) === true && !signal.aborted;
+            }
+
+            await button.click();
+            return true;
+        } finally {
+            await submission.dispose();
+        }
     }
 
     private async captureInitialUrl({ page, session, signal, routerIp }: CaptureInitialUrlParams): Promise<void> {
