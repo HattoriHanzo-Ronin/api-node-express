@@ -1090,10 +1090,21 @@ describe("FtpFacade", () => {
             expect(ftpOperationsFacade.updateStatus).toHaveBeenCalledWith({ id: "operation-id", status: "COMPLETED" });
         });
 
-        it("coordinates rollback in the facade and propagates the original upload error", async () => {
+        it.each([
+            new Error("upload failed"),
+            new ApiError({
+                message: "Se ha superado la cuota de almacenamiento",
+                apiError: "FTP_QUOTA_EXCEEDED",
+                status: 507
+            }),
+            new ApiError({
+                message: "No hay espacio de almacenamiento suficiente",
+                apiError: "FTP_STORAGE_FULL",
+                status: 507
+            })
+        ])("rolls back the upload and preserves the original error (%s)", async (failure) => {
             const authUser = { iat: 1, exp: 2, id: "user-id", roles: ["FTP"] as Role[] };
             const entries = [{ path: "a.txt", type: "FILE" as const }];
-            const failure = new Error("upload failed");
             ftpOperationsFacade.create.mockResolvedValue({
                 id: "operation-id",
                 parent_id: null,
@@ -1382,7 +1393,19 @@ describe("FtpFacade", () => {
             }
         );
 
-        it.each([true, false])("handles a copy failure with connectionLost=%s", async (connectionLost) => {
+        it.each([
+            { connectionLost: true, code: "FTP_COPY_INTERRUPTED", error: new Error("copy failed") },
+            { connectionLost: false, code: "FTP_COPY_FAILED", error: new Error("copy failed") },
+            {
+                connectionLost: false,
+                code: "FTP_QUOTA_EXCEEDED",
+                error: new ApiError({
+                    message: "Se ha superado la cuota de almacenamiento",
+                    apiError: "FTP_QUOTA_EXCEEDED",
+                    status: 507
+                })
+            }
+        ])("handles copy failure $code", async ({ connectionLost, code, error }) => {
             const authUser = { id: "user-id", iat: 1, exp: 2, roles: ["FTP"] as Role[] };
             const cleanup = vi.fn().mockResolvedValue(true);
             ftpService.copy.mockImplementation(async ({ onPrepared, onStart, onFailure }) => {
@@ -1390,7 +1413,7 @@ describe("FtpFacade", () => {
                 await onPrepared({ plans: [{ sourcePath: "source/file.txt", destinationPath }] });
                 await onStart({ index: 0, destinationPath });
                 await onFailure({
-                    error: new Error("copy failed"),
+                    error,
                     connectionLost,
                     cleanup,
                     forStartedItems: async (callback: Parameters<FtpCopyFailure["forStartedItems"]>[0]) => {
@@ -1406,7 +1429,7 @@ describe("FtpFacade", () => {
                     entries: [{ name: "file.txt", type: "FILE" }]
                 })
             ).rejects.toMatchObject({
-                code: connectionLost ? "FTP_COPY_INTERRUPTED" : "FTP_COPY_FAILED",
+                code,
                 details: connectionLost ? [{ message: "La operación se reanudará al reconectar." }] : undefined
             });
             if (connectionLost) {

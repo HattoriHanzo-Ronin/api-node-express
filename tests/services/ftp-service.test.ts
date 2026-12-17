@@ -623,6 +623,35 @@ describe("FtpService", () => {
     });
 
     describe("copy", () => {
+        it.each([
+            ["EDQUOT", "FTP_QUOTA_EXCEEDED", 507],
+            ["ENOSPC", "FTP_STORAGE_FULL", 507]
+        ] as const)(
+            "cleans a partial copy after a confirmed storage failure (%s)",
+            async (storageError, code, status) => {
+                const cause = Object.assign(new Error("Failure"), { code: 4 });
+                sftpMonitorService.consume.mockImplementation(async ({ userId, timestamp }) => {
+                    return { type: "error", error: storageError, userId, timestamp };
+                });
+                mockClient.exists.mockResolvedValue(false);
+                mockClient.put.mockResolvedValueOnce(undefined);
+                mockClient.createReadStream.mockReturnValueOnce(Readable.from("contents"));
+                mockClient.createWriteStream.mockReturnValueOnce(
+                    new Writable({ write: (_chunk, _encoding, callback) => callback(cause) })
+                );
+
+                await expect(
+                    ftpService.copy({
+                        dir: "source",
+                        destination: "target",
+                        entries: [{ name: "file.txt", type: "FILE" }],
+                        authUser
+                    })
+                ).rejects.toMatchObject({ code, status, cause });
+                expect(mockClient.delete).toHaveBeenCalledExactlyOnceWith("target/file.txt");
+            }
+        );
+
         it("stops the copy streams when SFTP disconnects", async () => {
             mockClient.exists.mockResolvedValue(false);
             const source = new PassThrough();
@@ -1084,6 +1113,40 @@ describe("FtpService", () => {
             });
             expect(mockClient.createReadStream).not.toHaveBeenCalled();
             expect(mockClient.delete).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            [4, "ENOSPC", "FTP_STORAGE_FULL", 507],
+            ["EDQUOT", undefined, "FTP_QUOTA_EXCEEDED", 507]
+        ] as const)("reports a storage failure during rename (%s)", async (sftpCode, monitorError, code, status) => {
+            const cause = Object.assign(new Error("Failure"), { code: sftpCode });
+            mockClient.exists.mockResolvedValue(false);
+            mockClient.rename.mockRejectedValueOnce(cause);
+            sftpMonitorService.consume.mockImplementationOnce(async ({ userId, timestamp }) => {
+                return monitorError ? { type: "error", error: monitorError, userId, timestamp } : undefined;
+            });
+
+            await expect(
+                ftpService.move({
+                    dir: "source",
+                    destination: "target",
+                    entries: [{ name: "file.txt", type: "FILE" }],
+                    authUser,
+                    onEntry: vi.fn()
+                })
+            ).rejects.toMatchObject({ code, status, cause });
+            if (monitorError) {
+                expect(sftpMonitorService.consume).toHaveBeenCalledExactlyOnceWith({
+                    userId: authUser.id,
+                    timestamp: expect.any(Number),
+                    error: "EXDEV",
+                    origin: "source/file.txt",
+                    destination: "target/file.txt",
+                    includeStorage: true
+                });
+            } else {
+                expect(sftpMonitorService.consume).not.toHaveBeenCalled();
+            }
         });
 
         it("returns EXDEV when the monitor event arrives after the rename fails", async () => {
@@ -1581,6 +1644,62 @@ describe("FtpService", () => {
     });
 
     describe("upload", () => {
+        it.each([
+            ["EDQUOT", "FTP_QUOTA_EXCEEDED", 507],
+            ["ENOSPC", "FTP_STORAGE_FULL", 507],
+            [undefined, "FTP_UPLOAD_FAILED", 500]
+        ] as const)(
+            "classifies a failed upload from the matching monitor event (%s)",
+            async (storageError, code, status) => {
+                const cause = Object.assign(new Error("Failure"), { code: 4 });
+                mockClient.put.mockResolvedValueOnce(undefined);
+                sftpMonitorService.consume.mockImplementation(async ({ userId, timestamp }) => {
+                    return storageError ? { type: "error", error: storageError, userId, timestamp } : undefined;
+                });
+                mockClient.createWriteStream.mockReturnValueOnce(
+                    new Writable({ write: (_chunk, _encoding, callback) => callback(cause) })
+                );
+                const { id } = await ftpService.createUpload({
+                    dir: "files",
+                    entries: [{ path: "a.txt", type: "FILE" }],
+                    authUser
+                });
+
+                await expect(
+                    ftpService.upload({
+                        id,
+                        entryPath: "a.txt",
+                        authUser,
+                        file: {
+                            originalname: "a.txt",
+                            mimetype: "application/octet-stream",
+                            stream: Readable.from("data")
+                        }
+                    })
+                ).rejects.toMatchObject({
+                    code,
+                    status,
+                    cause
+                });
+                expect(sftpMonitorService.consume).toHaveBeenCalledExactlyOnceWith({
+                    userId: authUser.id,
+                    timestamp: expect.any(Number),
+                    error: "storage"
+                });
+                expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+                    expect.objectContaining({
+                        event: "sftp.operation.failed",
+                        context: `Error code: ${code}\nUser: ${authUser.id}\nTransfer: ${id}\nPath: a.txt`,
+                        error: cause
+                    })
+                );
+                await ftpService.rollbackUpload({ id, authUser });
+                const [, uploadedPath] = mockClient.put.mock.calls[0];
+                expect(mockClient.delete).toHaveBeenCalledWith(uploadedPath);
+                expect(mockClient.delete).toHaveBeenCalledOnce();
+            }
+        );
+
         it("cleans uploaded files before a queued rename can take their parent lock", async () => {
             mockClient.list.mockReset().mockResolvedValue([]);
             mockClient.put.mockReset().mockResolvedValue(undefined);
