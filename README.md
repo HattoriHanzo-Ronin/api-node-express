@@ -238,6 +238,8 @@ The API records file operation state in PostgreSQL so work interrupted by an API
 
 Moves use SFTP rename within a filesystem. When the local SFTP monitor reports a cross-filesystem rename failure, the API copies the affected entries and deletes their originals after the copy completes. The API receives those reports through `SFTP_MONITOR_SOCKET`. The socket probe uses `SFTP_MONITOR_PROBE_TIMEOUT` in milliseconds.
 
+When a write fails, the API can correlate a generic SFTP failure with a storage error reported by the monitor. An exceeded quota (`EDQUOT`) returns HTTP `507` with `FTP_QUOTA_EXCEEDED`. A full filesystem (`ENOSPC`) returns HTTP `507` with `FTP_STORAGE_FULL`. The API attempts any applicable rollback before sending the error response.
+
 A disconnected SFTP server normally returns HTTP `503` with `FTP_POOL_RESTORE_FAILED`. When a persisted copy, move, delete, mkdir or rename will resume in the background, the API returns HTTP `500` with the corresponding `FTP_<OPERATION>_INTERRUPTED` code and a message in `details` explaining that it will resume on reconnection. Operation errors are reported to the requesting client or logged for background work. After any applicable cleanup, they end the operation.
 
 Transfers, copies, moves and deletions protect their selected entries and the directory paths needed by the operation. Downloads can read the same file or directory concurrently, while conflicting writes and deletions wait. Independent work in the same directory can continue. Upload, move and delete retain their path locks through the final directory refresh; download locks are released after all file streams finish. Locks are managed per user and do not prevent changes made outside the API.
