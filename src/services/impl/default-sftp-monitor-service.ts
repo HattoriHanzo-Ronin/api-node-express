@@ -97,18 +97,32 @@ export default class DefaultSftpMonitorService implements SftpMonitorService {
 
     async consume(params: SftpMonitorSearch) {
         const deadline = params.timestamp + sftpMonitorEventWindow;
+        const includeStorage = params.error === "EXDEV" && params.includeStorage;
         while (true) {
             this.prune();
             const events = this.events.get(params.userId);
-            const index =
-                events?.findIndex((event) => {
-                    return (
-                        event.error === params.error &&
-                        Math.abs(event.timestamp - params.timestamp) <= sftpMonitorEventWindow &&
-                        event.origin === params.origin &&
-                        event.destination === params.destination
-                    );
-                }) ?? -1;
+            let index = -1;
+            for (const [candidate, event] of events?.entries() ?? []) {
+                if (!(Math.abs(event.timestamp - params.timestamp) <= sftpMonitorEventWindow)) {
+                    continue;
+                }
+
+                const matches =
+                    event.error === "EXDEV"
+                        ? params.error === "EXDEV" &&
+                          event.origin === params.origin &&
+                          event.destination === params.destination
+                        : params.error === "storage" || params.error === event.error;
+                if (matches) {
+                    index = candidate;
+                    break;
+                }
+
+                if (includeStorage && index < 0 && event.error !== "EXDEV") {
+                    index = candidate;
+                }
+            }
+
             if (events && index >= 0) {
                 const [event] = events.splice(index, 1);
                 if (!events.length) {

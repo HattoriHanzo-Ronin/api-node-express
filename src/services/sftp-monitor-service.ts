@@ -34,9 +34,10 @@ export default interface SftpMonitorService {
      *
      * @param params.userId User identifier
      * @param params.timestamp Time of the SFTP failure
-     * @param params.error Error to find
-     * @param params.origin Source path for EXDEV
-     * @param params.destination Destination path for EXDEV
+     * @param params.error Error to find, or storage to match any storage error
+     * @param [params.origin] Source path for EXDEV
+     * @param [params.destination] Destination path for EXDEV
+     * @param [params.includeStorage] Also matches storage errors during an EXDEV search
      * @returns Matching error or undefined
      */
     consume(params: SftpMonitorSearch): Promise<SftpMonitorError | undefined>;
