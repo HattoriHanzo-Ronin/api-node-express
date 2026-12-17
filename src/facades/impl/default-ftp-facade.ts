@@ -1515,7 +1515,11 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 });
             }
 
-            if (compound && error instanceof ApiError && error.code === API_ERROR.ftpMoveFailed) {
+            if (
+                compound &&
+                error instanceof ApiError &&
+                (error.code === API_ERROR.ftpMoveFailed || SftpErrors.isStorageFailure(error))
+            ) {
                 throw error;
             }
 
@@ -1862,7 +1866,10 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     }
 
     private static operationError({ operation, error, ownerId, id, connectionLost }: FtpOperationFailure): ApiError {
-        if (error instanceof ApiError && error.code === ftpQueuePersistenceFailed) {
+        if (
+            error instanceof ApiError &&
+            (error.code === ftpQueuePersistenceFailed || (!connectionLost && SftpErrors.isStorageFailure(error)))
+        ) {
             return error;
         }
 
@@ -2027,7 +2034,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 !connectionLost &&
                 status === FTP_OPERATION_STATUS.pending &&
                 error instanceof ApiError &&
-                error.code === API_ERROR.ftpCopyFailed
+                (error.code === API_ERROR.ftpCopyFailed || SftpErrors.isStorageFailure(error))
             ) {
                 try {
                     const current = await this.dependencies.ftpOperationsFacade.getById({ id });

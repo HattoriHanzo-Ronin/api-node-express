@@ -49,6 +49,8 @@ const API_ERROR = Object.freeze({
     ftpUploadFailed: "FTP_UPLOAD_FAILED",
     ftpUploadChunkTooLarge: "FTP_UPLOAD_CHUNK_TOO_LARGE",
     ftpUploadSizeExceeded: "FTP_UPLOAD_SIZE_EXCEEDED",
+    ftpQuotaExceeded: "FTP_QUOTA_EXCEEDED",
+    ftpStorageFull: "FTP_STORAGE_FULL",
     ftpDownloadFailed: "FTP_DOWNLOAD_FAILED",
     ftpDownloadStale: "FTP_DOWNLOAD_STALE",
     ftpDirFailed: "FTP_DIR_FAILED",

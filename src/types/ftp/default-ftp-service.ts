@@ -3,6 +3,7 @@ import type { Readable, Transform, Writable } from "node:stream";
 import type { FTP_TRANSFER_TYPE } from "../../config/constants.js";
 import type FtpConnectionManager from "../../utils/connection/ftp/manager/ftp-connection-manager.js";
 import type SftpMonitorService from "../../services/sftp-monitor-service.js";
+import type { SftpStorageError } from "../sftp-monitor/sftp-monitor-service.js";
 import type { FtpSessionUser, Release } from "./ftp-connection-manager.js";
 import type {
     FtpCompleteUploadParams,
@@ -112,7 +113,16 @@ export type FtpCopyEntryParams = {
     createdFiles?: string[];
     createdDirs?: string[];
     onCreated?: () => void;
+    onWriteFailure?: (params: { error: unknown; destinationPath: string }) => Promise<void>;
     signal?: AbortSignal;
+};
+
+export type FtpWriteErrorParams = {
+    error: unknown;
+    ownerId: string;
+    timestamp: number;
+    context: string;
+    monitorError?: SftpStorageError | null;
 };
 
 export type FtpCopyCleanupParams = Pick<FtpCopyEntryParams, "client"> &

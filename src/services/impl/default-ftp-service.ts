@@ -35,7 +35,8 @@ import type {
     FtpRenameAvailableParams,
     FtpRestoreMovedEntryParams,
     FtpRestoreCopiedEntryParams,
-    FtpMissingDirectoriesParams
+    FtpMissingDirectoriesParams,
+    FtpWriteErrorParams
 } from "../../types/ftp/default-ftp-service.js";
 import type {
     FtpCompleteUploadParams,
@@ -71,13 +72,14 @@ import { PassThrough, Transform } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
 import path from "node:path";
 import ApiError from "../../utils/error/api-error.js";
+import SftpErrors from "../../utils/error/sftp-errors.js";
 import { FILE_TYPE, FTP_TRANSFER_TYPE } from "../../config/constants.js";
 import API_ERROR from "../../config/errors.js";
 import ENV from "../../config/environment.js";
 import LOG_EVENT from "../../config/log-events.js";
 import Logger from "../../utils/logger/logger.js";
 
-const { backgroundFailed } = LOG_EVENT;
+const { backgroundFailed, sftpOperationCompleted, sftpOperationCancelled, sftpOperationFailed } = LOG_EVENT;
 
 const {
     ftpMediaSessionTimeout,
@@ -103,7 +105,9 @@ const {
     ftpThumbnailTooLarge,
     ftpFileRequired,
     ftpPoolRestoreFailed,
-    ftpQueuePersistenceFailed
+    ftpQueuePersistenceFailed,
+    ftpQuotaExceeded,
+    ftpStorageFull
 } = API_ERROR;
 
 /**
@@ -119,6 +123,18 @@ export default class DefaultFtpService implements FtpService<
     FtpSourceEntry
 > {
     private static readonly LOGGER = Logger.getLogger(DefaultFtpService);
+    private static readonly STORAGE_ERRORS = Object.freeze({
+        EDQUOT: {
+            apiError: ftpQuotaExceeded,
+            message: "Se ha superado la cuota de almacenamiento",
+            logMessage: "SFTP storage quota exceeded"
+        },
+        ENOSPC: {
+            apiError: ftpStorageFull,
+            message: "No hay espacio de almacenamiento suficiente",
+            logMessage: "SFTP filesystem has insufficient storage"
+        }
+    } as const);
     private readonly dependencies: FtpServiceDependencies<SftpClient>;
     private readonly transferSessions = new Map<string, FtpTransferState>();
     private readonly mediaSessions = new Map<string, FtpMediaState>();
@@ -373,10 +389,17 @@ export default class DefaultFtpService implements FtpService<
                             const result = await client.mkdir(remotePath);
                             return result.endsWith(" already exists");
                         } catch (error) {
+                            const timestamp = Date.now();
                             if (await client.exists(remotePath)) {
                                 return true;
                             }
 
+                            await this.handleWriteError({
+                                error,
+                                ownerId: authUser.id,
+                                timestamp,
+                                context: `User: ${authUser.id}\nPath: ${remotePath}`
+                            });
                             throw error;
                         }
                     }
@@ -512,6 +535,14 @@ export default class DefaultFtpService implements FtpService<
                                     onCreated: () => {
                                         createdRoots.set(destinationPath, entry.type);
                                     },
+                                    onWriteFailure: ({ error, destinationPath }) => {
+                                        return this.handleWriteError({
+                                            error,
+                                            ownerId: authUser.id,
+                                            timestamp: Date.now(),
+                                            context: `User: ${authUser.id}\nDestination: ${destinationPath}`
+                                        });
+                                    },
                                     signal
                                 });
                                 signal.throwIfAborted();
@@ -559,6 +590,10 @@ export default class DefaultFtpService implements FtpService<
                         }
 
                         releaseDestination();
+                        if (SftpErrors.isStorageFailure(error)) {
+                            throw error;
+                        }
+
                         const collision = await this.dependencies.ftpConnectionManager.execute({
                             authUser,
                             pool: "transfer",
@@ -843,14 +878,28 @@ export default class DefaultFtpService implements FtpService<
                                             throw error;
                                         }
 
-                                        const matched = await this.dependencies.sftpMonitorService.consume({
-                                            userId: authUser.id,
-                                            timestamp: failedAt,
-                                            error: "EXDEV",
-                                            origin: sourcePath,
-                                            destination: destinationPath
-                                        });
-                                        if (!matched) {
+                                        const code = error instanceof Error && "code" in error ? error.code : undefined;
+                                        const directStorageError =
+                                            typeof code === "string" &&
+                                            Object.hasOwn(DefaultFtpService.STORAGE_ERRORS, code);
+                                        const matched = directStorageError
+                                            ? undefined
+                                            : await this.dependencies.sftpMonitorService.consume({
+                                                  userId: authUser.id,
+                                                  timestamp: failedAt,
+                                                  error: "EXDEV",
+                                                  origin: sourcePath,
+                                                  destination: destinationPath,
+                                                  ...(code === 4 && { includeStorage: true })
+                                              });
+                                        if (matched?.error !== "EXDEV") {
+                                            await this.handleWriteError({
+                                                error,
+                                                ownerId: authUser.id,
+                                                timestamp: failedAt,
+                                                context: `User: ${authUser.id}\nSource: ${sourcePath}\nDestination: ${destinationPath}`,
+                                                monitorError: matched?.error ?? null
+                                            });
                                             throw error;
                                         }
 
@@ -1142,7 +1191,29 @@ export default class DefaultFtpService implements FtpService<
                             return false;
                         }
 
-                        return DefaultFtpService.renameAvailable({ client, sourcePath, destinationPath });
+                        let failedAt: number | undefined;
+                        try {
+                            return await DefaultFtpService.renameAvailable({
+                                client,
+                                sourcePath,
+                                destinationPath,
+                                onFailure: (timestamp) => {
+                                    failedAt = timestamp;
+                                }
+                            });
+                        } catch (error) {
+                            if (failedAt === undefined) {
+                                throw error;
+                            }
+
+                            await this.handleWriteError({
+                                error,
+                                ownerId: authUser.id,
+                                timestamp: failedAt,
+                                context: `User: ${authUser.id}\nSource: ${sourcePath}\nDestination: ${destinationPath}`
+                            });
+                            throw error;
+                        }
                     }
                 })
             ) {
@@ -1200,6 +1271,25 @@ export default class DefaultFtpService implements FtpService<
                 },
                 paths: [`\0upload:${dir}`],
                 callback: async ({ client }) => {
+                    const createDirectory = async (remoteDir: string): Promise<void> => {
+                        await DefaultFtpService.trackMissingDirectories({
+                            client,
+                            remoteDir,
+                            directories: session.createdDirs
+                        });
+                        DefaultFtpService.ensureUploadActive(session);
+                        try {
+                            await client.mkdir(remoteDir, true);
+                        } catch (error) {
+                            await this.handleWriteError({
+                                error,
+                                ownerId: authUser.id,
+                                timestamp: Date.now(),
+                                context: `User: ${authUser.id}\nTransfer: ${id}\nPath: ${remoteDir}`
+                            });
+                            throw error;
+                        }
+                    };
                     const list: Array<{ name: string }> = (await client.exists(dir)) ? await client.list(dir) : [];
                     DefaultFtpService.ensureUploadActive(session);
                     const roots = new Map<string, string>();
@@ -1218,13 +1308,7 @@ export default class DefaultFtpService implements FtpService<
                     preparation = onPrepared?.({ id, entries: resolvedEntries });
                     session.lifecycle = await preparation;
                     DefaultFtpService.ensureUploadActive(session);
-                    await DefaultFtpService.trackMissingDirectories({
-                        client,
-                        remoteDir: dir,
-                        directories: session.createdDirs
-                    });
-                    DefaultFtpService.ensureUploadActive(session);
-                    await client.mkdir(dir, true);
+                    await createDirectory(dir);
                     session.protectedDirs = [
                         ...new Set(
                             resolvedEntries
@@ -1252,14 +1336,7 @@ export default class DefaultFtpService implements FtpService<
                     }
                     for (const entry of resolvedEntries.filter(({ type }) => type === dirType)) {
                         DefaultFtpService.ensureUploadActive(session);
-                        const remoteDir = path.posix.join(dir, entry.path);
-                        await DefaultFtpService.trackMissingDirectories({
-                            client,
-                            remoteDir,
-                            directories: session.createdDirs
-                        });
-                        DefaultFtpService.ensureUploadActive(session);
-                        await client.mkdir(remoteDir, true);
+                        await createDirectory(path.posix.join(dir, entry.path));
                     }
 
                     const sessionEntries: Array<[string, FtpUploadEntry]> = resolvedEntries.map((entry) => {
@@ -1350,6 +1427,7 @@ export default class DefaultFtpService implements FtpService<
         ]);
         const entry = uploadEntry!;
         const uploadedFile = file!;
+        const errorContext = `User: ${authUser.id}\nTransfer: ${id}\nPath: ${entryPath}`;
         let destination: ReturnType<SftpClient["createWriteStream"]> | undefined;
         let checkpoint: Promise<void> | undefined;
         const onConnectionFailure = () => {
@@ -1410,10 +1488,17 @@ export default class DefaultFtpService implements FtpService<
                                     writeStreamOptions: { flags: "wx" }
                                 } as unknown as Parameters<SftpClient["put"]>[2]);
                             } catch (error) {
+                                const timestamp = Date.now();
                                 if (await client.exists(remotePath)) {
                                     return { collision: true };
                                 }
 
+                                await this.handleWriteError({
+                                    error,
+                                    ownerId: authUser.id,
+                                    timestamp,
+                                    context: errorContext
+                                });
                                 throw error;
                             }
 
@@ -1428,7 +1513,18 @@ export default class DefaultFtpService implements FtpService<
                             offset,
                             maxSize: ftpMaxUploadChunkSize
                         });
-                        await pipeline(uploadedFile.stream, counter, destination);
+                        try {
+                            await pipeline(uploadedFile.stream, counter, destination);
+                        } catch (error) {
+                            await this.handleWriteError({
+                                error,
+                                ownerId: authUser.id,
+                                timestamp: Date.now(),
+                                context: errorContext
+                            });
+                            throw error;
+                        }
+
                         DefaultFtpService.ensureUploadActive(session);
                         entry.receivedBytes = counter.size;
                         const uploaded = entry.size === undefined || entry.receivedBytes === entry.size;
@@ -1482,7 +1578,7 @@ export default class DefaultFtpService implements FtpService<
                 message: "Error al subir los datos",
                 apiError: ftpUploadFailed,
                 cause: err,
-                context: `User: ${authUser.id}\nTransfer: ${id}\nPath: ${entryPath}`,
+                context: errorContext,
                 cancelled: alreadyCancelled
             });
         } finally {
@@ -1526,7 +1622,7 @@ export default class DefaultFtpService implements FtpService<
             this.transferSessions.delete(id);
             const size = DefaultFtpService.transferSize({ session });
             DefaultFtpService.LOGGER.info({
-                event: LOG_EVENT.sftpOperationCompleted,
+                event: sftpOperationCompleted,
                 message: "SFTP transfer completed",
                 context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: upload\nSize: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
             });
@@ -1893,7 +1989,23 @@ export default class DefaultFtpService implements FtpService<
                         }
 
                         if (target) {
-                            await DefaultFtpService.deleteEntry({ client, remotePath, type: target.type, recursive });
+                            try {
+                                await DefaultFtpService.deleteEntry({
+                                    client,
+                                    remotePath,
+                                    type: target.type,
+                                    recursive
+                                });
+                            } catch (error) {
+                                await this.handleWriteError({
+                                    error,
+                                    ownerId: authUser.id,
+                                    timestamp: Date.now(),
+                                    context: `User: ${authUser.id}\nPath: ${remotePath}`
+                                });
+                                throw error;
+                            }
+
                             if (connectionLost) {
                                 return;
                             }
@@ -2241,7 +2353,7 @@ export default class DefaultFtpService implements FtpService<
     private static createStaleDownloadError(cause?: unknown, context?: string): ApiError {
         if (cause !== undefined && !(cause instanceof ApiError)) {
             DefaultFtpService.LOGGER.error({
-                event: LOG_EVENT.sftpOperationFailed,
+                event: sftpOperationFailed,
                 message: "Failed to check download file",
                 context,
                 error: cause
@@ -2289,7 +2401,7 @@ export default class DefaultFtpService implements FtpService<
         session.completionLogged = true;
         const size = DefaultFtpService.transferSize({ session });
         DefaultFtpService.LOGGER.info({
-            event: LOG_EVENT.sftpOperationCompleted,
+            event: sftpOperationCompleted,
             message: "SFTP transfer completed",
             context: `User: ${session.ownerId}\nTransfer: ${id}\nOperation: download\nSize: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
         });
@@ -2310,7 +2422,7 @@ export default class DefaultFtpService implements FtpService<
         const size = DefaultFtpService.transferSize({ session });
         const sizeLabel = session.type === FTP_TRANSFER_TYPE.download ? "Total size" : "Received size";
         DefaultFtpService.LOGGER.info({
-            event: LOG_EVENT.sftpOperationCancelled,
+            event: sftpOperationCancelled,
             message,
             context: `User: ${session.ownerId}\nTransfer: ${id}\nOperation: ${session.type.toLowerCase()}\n${sizeLabel}: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
         });
@@ -2391,27 +2503,33 @@ export default class DefaultFtpService implements FtpService<
         createdFiles,
         createdDirs,
         onCreated,
+        onWriteFailure,
         signal
     }: FtpCopyEntryParams): Promise<void> {
         signal?.throwIfAborted();
-        if (type === fileType) {
-            await client.put(Buffer.alloc(0), destinationPath, {
-                writeStreamOptions: { flags: "wx" }
-            } as unknown as Parameters<SftpClient["put"]>[2]);
-            createdFiles?.push(destinationPath);
-            onCreated?.();
-            signal?.throwIfAborted();
-            await pipeline(
-                client.createReadStream(sourcePath),
-                client.createWriteStream(destinationPath, { flags: "r+" }),
-                { signal }
-            );
-            return;
-        }
+        try {
+            if (type === fileType) {
+                await client.put(Buffer.alloc(0), destinationPath, {
+                    writeStreamOptions: { flags: "wx" }
+                } as unknown as Parameters<SftpClient["put"]>[2]);
+                createdFiles?.push(destinationPath);
+                onCreated?.();
+                signal?.throwIfAborted();
+                await pipeline(
+                    client.createReadStream(sourcePath),
+                    client.createWriteStream(destinationPath, { flags: "r+" }),
+                    { signal }
+                );
+                return;
+            }
 
-        const result = await client.mkdir(destinationPath, false);
-        if (result.endsWith(" already exists")) {
-            throw new Error("The destination directory already exists");
+            const result = await client.mkdir(destinationPath, false);
+            if (result.endsWith(" already exists")) {
+                throw new Error("The destination directory already exists");
+            }
+        } catch (error) {
+            await onWriteFailure?.({ error, destinationPath });
+            throw error;
         }
 
         createdDirs?.push(destinationPath);
@@ -2429,6 +2547,7 @@ export default class DefaultFtpService implements FtpService<
                 type: entry.type === "d" ? dirType : fileType,
                 createdFiles,
                 createdDirs,
+                onWriteFailure,
                 signal
             });
         }
@@ -2679,6 +2798,51 @@ export default class DefaultFtpService implements FtpService<
         }
     }
 
+    private async handleWriteError({
+        error,
+        ownerId,
+        timestamp,
+        context,
+        monitorError
+    }: FtpWriteErrorParams): Promise<void> {
+        if (!(error instanceof Error) || !("code" in error)) {
+            return;
+        }
+
+        let { code } = error;
+        if (code === 4) {
+            const event =
+                monitorError === undefined
+                    ? await this.dependencies.sftpMonitorService.consume({
+                          userId: ownerId,
+                          timestamp,
+                          error: "storage"
+                      })
+                    : undefined;
+            code = monitorError ?? event?.error;
+        }
+
+        ApiError.handle(
+            Object.entries(DefaultFtpService.STORAGE_ERRORS).map(([errno, { apiError, message, logMessage }]) => {
+                return {
+                    condition: code === errno,
+                    message,
+                    status: 507,
+                    apiError,
+                    cause: error,
+                    execute: () => {
+                        DefaultFtpService.LOGGER.error({
+                            event: sftpOperationFailed,
+                            message: logMessage,
+                            context: `Error code: ${apiError}\n${context}`,
+                            error
+                        });
+                    }
+                };
+            })
+        );
+    }
+
     private static ftpError({
         message,
         apiError,
@@ -2687,7 +2851,7 @@ export default class DefaultFtpService implements FtpService<
         cancelled
     }: Pick<ApiErrorOptions, "message" | "apiError" | "cause"> & { context?: string; cancelled?: boolean }): ApiError {
         const isApiError = cause instanceof ApiError;
-        if (isApiError && cause.code === ftpQueuePersistenceFailed) {
+        if (isApiError && (cause.code === ftpQueuePersistenceFailed || SftpErrors.isStorageFailure(cause))) {
             return cause;
         }
 
@@ -2699,7 +2863,7 @@ export default class DefaultFtpService implements FtpService<
             (cause.code === "ERR_STREAM_PREMATURE_CLOSE" || cause.code === "ABORT_ERR");
         if (!cancelledStream && (!isApiError || (disconnected && !cancelled))) {
             DefaultFtpService.LOGGER.error({
-                event: LOG_EVENT.sftpOperationFailed,
+                event: sftpOperationFailed,
                 message: "SFTP operation failed",
                 context: `Error code: ${apiError}${context ? `\n${context}` : ""}`,
                 error: cause
