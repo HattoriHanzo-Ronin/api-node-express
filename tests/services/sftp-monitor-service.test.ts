@@ -50,16 +50,16 @@ describe("SFTP monitor service", () => {
         expect(await service.consume({ ...search, timestamp: timestamp - 2000 })).toBeUndefined();
     });
 
-    it("ignores unreadable JSON and consumes an event only once", async () => {
+    it("ignores unreadable JSON and consumes a quota event only once", async () => {
         const service = new DefaultSftpMonitorService();
         const timestamp = Date.now() - 50;
         service.receive({ message: "not json" });
         expect(LOGGER.warn).toHaveBeenCalledWith(
             expect.objectContaining({ event: "sftp.monitor.message.invalid", error: expect.any(SyntaxError) })
         );
-        const event = { type: "error", userId: USER_ID, timestamp, error: "EXDEV", origin: "a", destination: "b" };
+        const event = { type: "error", userId: USER_ID, timestamp, error: "EDQUOT" };
         service.receive({ message: JSON.stringify(event) });
-        const search = { userId: USER_ID, timestamp, error: "EXDEV" as const, origin: "a", destination: "b" };
+        const search = { userId: USER_ID, timestamp, error: "EDQUOT" as const };
         expect(await service.consume(search)).toEqual(event);
         expect(await service.consume(search)).toBeUndefined();
     });
@@ -68,13 +68,7 @@ describe("SFTP monitor service", () => {
         vi.useFakeTimers();
         try {
             const service = new DefaultSftpMonitorService();
-            const pending = service.consume({
-                userId: USER_ID,
-                timestamp: Date.now(),
-                error: "EXDEV",
-                origin: "a",
-                destination: "b"
-            });
+            const pending = service.consume({ userId: USER_ID, timestamp: Date.now(), error: "EDQUOT" });
             await vi.advanceTimersByTimeAsync(ENV.sftpMonitorEventWindow);
             expect(await pending).toBeUndefined();
         } finally {
@@ -82,12 +76,36 @@ describe("SFTP monitor service", () => {
         }
     });
 
+    it("prioritizes an exact move event and correlates storage events without paths", async () => {
+        const service = new DefaultSftpMonitorService();
+        const timestamp = Date.now();
+        const quota = { type: "error", userId: USER_ID, timestamp, error: "EDQUOT" };
+        const crossDevice = {
+            type: "error",
+            userId: USER_ID,
+            timestamp,
+            error: "EXDEV",
+            origin: "a",
+            destination: "b"
+        };
+        service.receive({ message: JSON.stringify(quota) });
+        service.receive({ message: JSON.stringify(crossDevice) });
+        const { userId, origin, destination } = crossDevice;
+        const move = { userId, timestamp, error: "EXDEV" as const, origin, destination, includeStorage: true };
+        await expect(service.consume(move)).resolves.toEqual(crossDevice);
+        await expect(service.consume(move)).resolves.toEqual(quota);
+
+        const full = { ...quota, error: "ENOSPC" };
+        service.receive({ message: JSON.stringify(full) });
+        await expect(service.consume({ userId, timestamp, error: "storage" })).resolves.toEqual(full);
+    });
+
     it("delivers one event to only one concurrent consumer", async () => {
         vi.useFakeTimers();
         try {
             const service = new DefaultSftpMonitorService();
             const timestamp = Date.now();
-            const search = { userId: USER_ID, timestamp, error: "EXDEV" as const, origin: "a", destination: "b" };
+            const search = { userId: USER_ID, timestamp, error: "EDQUOT" as const };
             const first = service.consume(search);
             const second = service.consume(search);
             const event = { type: "error", ...search };
