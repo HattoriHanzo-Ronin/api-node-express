@@ -50,6 +50,7 @@ export default interface DevicesFacade {
      * @param params.routerId Router identifier
      * @param params.allowedDevice Device and connection to update
      * @param params.add Whether to add the connection to the whitelist
+     * @param [params.onPrepared] Receives the persisted operation identifier
      * @returns Whether the whitelist changed
      */
     changeWhitelist(params: ChangeWhitelistParams): Promise<boolean>;

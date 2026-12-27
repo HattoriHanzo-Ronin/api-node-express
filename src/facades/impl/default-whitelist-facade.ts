@@ -27,12 +27,20 @@ export default class DefaultWhitelistFacade implements WhitelistFacade {
 
     private async change({ routerId, allowedDevice, add }: ChangeWhitelistParams): Promise<AllowedDevice> {
         const started = performance.now();
-        const changed = await this.devicesFacade.changeWhitelist({ routerId, allowedDevice, add });
+        let operationId: string | undefined;
+        const changed = await this.devicesFacade.changeWhitelist({
+            routerId,
+            allowedDevice,
+            add,
+            onPrepared: (id) => {
+                operationId = id;
+            }
+        });
         if (changed) {
             DefaultWhitelistFacade.LOGGER.info({
                 event: LOG_EVENT.whitelistOperationCompleted,
                 message: add ? "Device added in router whitelist" : "Device removed in router whitelist",
-                context: `Router: ${routerId}\nDevice: ${allowedDevice.id}\nOperation: ${add ? "add" : "delete"}\nDuration: ${performance.now() - started} ms`
+                context: `Router: ${routerId}\nDevice: ${allowedDevice.id}\nMAC: ${allowedDevice.mac}\nOperation: ${add ? "whitelist_create" : "whitelist_delete"}${operationId ? `\noperationId: ${operationId}` : ""}\nDuration: ${performance.now() - started} ms`
             });
         }
 
