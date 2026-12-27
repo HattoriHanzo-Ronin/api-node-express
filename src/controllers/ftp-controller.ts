@@ -70,7 +70,7 @@ export default class FtpController {
             return;
         }
 
-        res.type("jpeg").send(thumbnail);
+        res.type("webp").send(thumbnail);
     };
 
     makeDir: FtpMakeDirHandler = async (req, res) => {
