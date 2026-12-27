@@ -166,6 +166,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
     }
 
     async create({ device }: CreateDeviceParams) {
+        const started = performance.now();
         const { result, versions } = await this.dependencies.tx(async (clientTx) => {
             const { connections, ...newDevice } = device;
             const result = await this.dependencies.devicesService.create({
@@ -190,7 +191,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         DefaultDevicesFacade.LOGGER.info({
             event: deviceOperationCompleted,
             message: "Device operation completed",
-            context: `Device: ${result.id}\nOperation: create`
+            context: `Device: ${result.id}\nOperation: create\nDuration: ${performance.now() - started} ms`
         });
         return result;
     }
@@ -303,13 +304,13 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
                     event: LOG_EVENT.deviceOperationRecovered,
                     message:
                         status === rollingBack ? "Device operation rollback recovered" : "Device operation recovered",
-                    context: `Device: ${device_id}\nOperation: ${id}\nDuration: ${performance.now() - started} ms`
+                    context: `Device: ${device_id}\nOperation: ${type.toLowerCase()}\noperationId: ${id}\nDuration: ${performance.now() - started} ms`
                 });
             } catch (error) {
                 DefaultDevicesFacade.LOGGER.error({
                     event: backgroundFailed,
                     message: "Device operation recovery failed",
-                    context: `Device: ${device_id}\nOperation: ${id}`,
+                    context: `Device: ${device_id}\noperationId: ${id}`,
                     error
                 });
             }
@@ -319,7 +320,8 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
     private async changeWhitelistEntry({
         routerId,
         allowedDevice: { id, mac },
-        add: adding
+        add: adding,
+        onPrepared
     }: ChangeWhitelistParams): Promise<boolean> {
         const { name, connections } = await this.getById({ id });
         const connection = connections.find(({ mac: connectionMac }) => connectionMac === mac);
@@ -364,6 +366,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         const item = { router_id: routerId, ctype: selectedConnection.ctype, key, action: adding ? add : remove };
         const { versions } = await this.executePersistedMutation({
             operation: { device_id: id, type, device_data: { name, connections: [selectedConnection] } },
+            onPrepared,
             oldName: name,
             routers,
             actions: [item],
@@ -376,6 +379,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
 
     private async updateDevice({ data }: UpdateDeviceFacadeParams): Promise<Device> {
         const started = performance.now();
+        let operationId: string | undefined;
         const { id, ...deviceData } = data;
         const { connections, name: newName } = deviceData;
         const previous = await this.getById({ id });
@@ -385,6 +389,9 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         const actions = this.planRouterActions({ routers, connections: connections ?? oldConnections, nameChanged });
         const { result, versions } = await this.persistDeviceMutation({
             operation: { device_id: id, type: updateOperation, device_data: deviceData },
+            onPrepared: (id) => {
+                operationId = id;
+            },
             oldName,
             routers,
             actions,
@@ -395,13 +402,14 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         DefaultDevicesFacade.LOGGER.info({
             event: deviceOperationCompleted,
             message: "Device operation completed",
-            context: `Device: ${id}\nOperation: update\nDuration: ${performance.now() - started} ms`
+            context: `Device: ${id}\nOperation: update${operationId ? `\noperationId: ${operationId}` : ""}\nDuration: ${performance.now() - started} ms`
         });
         return device;
     }
 
     private async deleteDevice({ id }: DeviceId): Promise<DeviceId> {
         const started = performance.now();
+        let operationId: string | undefined;
         const { name } = await this.getById({ id });
         const operations = await this.dependencies.deviceOperationsFacade.getAll({
             statuses: ACTIVE_DEVICE_OPERATION_STATUSES
@@ -411,6 +419,9 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         const actions = this.planRouterActions({ routers, connections: [], nameChanged: false });
         const deletion = await this.persistDeviceMutation({
             operation: { device_id: id, type: deleteOperation },
+            onPrepared: (id) => {
+                operationId = id;
+            },
             oldName: name,
             routers,
             actions,
@@ -425,7 +436,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         DefaultDevicesFacade.LOGGER.info({
             event: deviceOperationCompleted,
             message: "Device operation completed",
-            context: `Device: ${id}\nOperation: delete\nDuration: ${performance.now() - started} ms`
+            context: `Device: ${id}\nOperation: delete${operationId ? `\noperationId: ${operationId}` : ""}\nDuration: ${performance.now() - started} ms`
         });
         return result;
     }
@@ -543,6 +554,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         oldName,
         routers,
         actions: [first, ...remaining],
+        onPrepared,
         execute
     }: DeviceMutation<Transaction, Result>): Promise<Result> {
         if (!first) {
@@ -555,7 +567,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         return this.withRouterMutation({
             deviceId: device_id,
             routerIds,
-            execute: () => this.executePersistedMutation({ operation, oldName, routers, actions, execute })
+            execute: () => this.executePersistedMutation({ operation, oldName, routers, actions, onPrepared, execute })
         });
     }
 
@@ -586,6 +598,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         routers,
         actions,
         automations = new Map<string, RouterAutomation>(),
+        onPrepared,
         execute
     }: DeviceMutation<Transaction, Result> & {
         actions: [DeviceRouterAction, ...DeviceRouterAction[]];
@@ -596,6 +609,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
         const newName = device_data?.name ?? oldName;
         const created = await tx((clientTx) => deviceOperationsFacade.create({ clientTx, operation, items: actions }));
         const { id } = created;
+        onPrepared?.(id);
         await this.saveOperationStatus({ id, status: inProgress });
         const items = this.resolveRouterItems({
             items: created.items.map(({ id: itemId, position }) => {
@@ -704,7 +718,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
                 DefaultDevicesFacade.LOGGER.warn({
                     event: databaseOperationFailed,
                     message: "Device transaction returned a commit error",
-                    context: `Device: ${device_id}\nOperation: ${id}\nPersisted status: ${status ?? "deleted"}`,
+                    context: `Device: ${device_id}\noperationId: ${id}\nPersisted status: ${status ?? "deleted"}`,
                     error: cause
                 });
             }
@@ -714,7 +728,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
             DefaultDevicesFacade.LOGGER.error({
                 event: databaseOperationFailed,
                 message: "Could not verify device transaction commit",
-                context: `Device: ${device_id}\nOperation: ${id}`,
+                context: `Device: ${device_id}\noperationId: ${id}`,
                 error: { cause, verification: error }
             });
             return undefined;
@@ -834,7 +848,7 @@ export default class DefaultDevicesFacade<Transaction> implements DevicesFacade 
                 message: "Router whitelist reconciliation failed",
                 context: [
                     `Device: ${device_id}`,
-                    `Operation: ${id}`,
+                    `operationId: ${id}`,
                     `Previous name: ${oldName}`,
                     `Requested name: ${newName}`,
                     `Affected routers: ${affectedRouters}`,

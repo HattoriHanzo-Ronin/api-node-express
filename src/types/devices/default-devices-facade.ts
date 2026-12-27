@@ -57,6 +57,7 @@ export type DeviceRouterPlan = {
 };
 
 export type DeviceMutation<Transaction, Result> = {
+    onPrepared?: (id: string) => void;
     operation: Omit<DeviceOperationInput, "type"> & { type: DeviceMutationType };
     oldName: DeviceModel["name"];
     routers: RouterAutomationSource[];
