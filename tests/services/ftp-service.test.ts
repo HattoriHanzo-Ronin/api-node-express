@@ -1688,7 +1688,7 @@ describe("FtpService", () => {
                 expect(logger.error).toHaveBeenCalledExactlyOnceWith(
                     expect.objectContaining({
                         event: "sftp.operation.failed",
-                        context: `Error code: ${code}\nUser: ${authUser.id}\nTransfer: ${id}\nPath: a.txt`,
+                        context: `Error code: ${code}\nUser: ${authUser.id}\nuploadId: ${id}\nOperation: upload\nPath: a.txt`,
                         error: cause
                     })
                 );
@@ -1955,7 +1955,18 @@ describe("FtpService", () => {
                 { path: "images", type: "DIR" },
                 { path: "images/photo.jpg", type: "FILE" }
             ];
-            const session = await ftpService.createUpload({ dir: "upload/new", entries, authUser });
+            const session = await ftpService.createUpload({
+                dir: "upload/new",
+                entries,
+                authUser,
+                onPrepared: async () => ({
+                    operationId: "operation-id",
+                    start: vi.fn(),
+                    applied: vi.fn(),
+                    restoring: vi.fn(),
+                    restored: vi.fn()
+                })
+            });
             expect(session.entries).toEqual([
                 { path: "images (2)", type: "DIR" },
                 { path: "images (2)/photo.jpg", type: "FILE" }
@@ -1990,7 +2001,9 @@ describe("FtpService", () => {
                 expect.objectContaining({
                     event: "sftp.operation.completed",
                     context: expect.stringMatching(
-                        new RegExp(`Transfer: ${session.id}\nOperation: upload\nSize: 5 bytes\nDuration: .* ms`)
+                        new RegExp(
+                            `uploadId: ${session.id}\noperationId: operation-id\nOperation: upload\nSize: 5 bytes\nDuration: .* ms`
+                        )
                     )
                 })
             );
@@ -2762,7 +2775,7 @@ describe("FtpService", () => {
                 expect.objectContaining({
                     event: "sftp.operation.completed",
                     context: expect.stringMatching(
-                        new RegExp(`Transfer: ${session.id}\nOperation: download\nSize: 8 bytes\nDuration: .* ms`)
+                        new RegExp(`downloadId: ${session.id}\nOperation: download\nSize: 8 bytes\nDuration: .* ms`)
                     )
                 })
             );
@@ -2858,7 +2871,7 @@ describe("FtpService", () => {
                 expect.objectContaining({
                     event: "sftp.operation.completed",
                     context: expect.stringMatching(
-                        new RegExp(`Transfer: ${id}\nOperation: download\nSize: 4 bytes\nDuration: .* ms`)
+                        new RegExp(`downloadId: ${id}\nOperation: download\nSize: 4 bytes\nDuration: .* ms`)
                     )
                 })
             );
@@ -3098,7 +3111,7 @@ describe("FtpService", () => {
                         message: "SFTP transfer expired",
                         context: expect.stringMatching(
                             new RegExp(
-                                `Transfer: ${session.id}\nOperation: download\nTotal size: 4 bytes\nDuration: .* ms`
+                                `downloadId: ${session.id}\nOperation: download\nTotal size: 4 bytes\nDuration: .* ms`
                             )
                         )
                     })

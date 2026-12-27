@@ -1066,6 +1066,7 @@ describe("FtpFacade", () => {
             });
             ftpService.createUpload.mockImplementation(async ({ onPrepared }) => {
                 const lifecycle = await onPrepared({ id: "upload-id", entries });
+                expect(lifecycle.operationId).toBe("operation-id");
                 await lifecycle.start({ root: "photos", destination: "files/photos" });
                 await lifecycle.applied({ root: "photos" });
                 return { id: "upload-id", entries };
@@ -1255,8 +1256,9 @@ describe("FtpFacade", () => {
             expect(log).toHaveBeenCalledWith(
                 expect.objectContaining({
                     event: "sftp.operation.cancelled",
+                    message: "SFTP upload expired",
                     context:
-                        "User: user-id\nTransfer: upload-id\nOperation: upload\nReceived size: 4 bytes\nDuration: 120 ms"
+                        "User: user-id\nuploadId: upload-id\noperationId: operation-id\nOperation: upload\nReceived size: 4 bytes\nDuration: 120 ms"
                 })
             );
         });
@@ -1566,6 +1568,7 @@ describe("FtpFacade", () => {
         });
 
         it("coordinates a cross-volume move with one operation ID", async () => {
+            using log = vi.spyOn(Logger.prototype, "info").mockImplementation(() => {});
             const authUser = { iat: 1_800_000_000, exp: 1_900_000_000, id: "user-id", roles: ["FTP"] as Role[] };
             const entries: FtpEntry[] = [{ name: "file.txt", type: "FILE" }];
             ftpService.move.mockImplementation(async ({ onPrepared, onStart, onDeferred }) => {
@@ -1591,6 +1594,11 @@ describe("FtpFacade", () => {
             await expect(ftpFacade.move({ dir: "source", destination: "target", entries, authUser })).resolves.toEqual({
                 origin: { hash: expect.any(String), data: [] },
                 destination: { hash: expect.any(String), data: [] }
+            });
+            expect(log).toHaveBeenCalledExactlyOnceWith({
+                event: "sftp.operation.completed",
+                message: "SFTP operation completed",
+                context: expect.stringMatching(/Operation: move\noperationId: operation-id\nDuration: .* ms/)
             });
             expect(ftpService.copy).toHaveBeenCalledWith(
                 expect.objectContaining({ operationId: "operation-id", entries })
