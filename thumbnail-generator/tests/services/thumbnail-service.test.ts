@@ -88,9 +88,10 @@ describe("ThumbnailService", () => {
         }
     });
 
-    it("should create a JPEG using HTTP range requests", async () => {
+    it("should create a WebP thumbnail using HTTP range requests", async () => {
         const thumbnail = await service.create({ id: "550e8400-e29b-41d4-a716-446655440000" });
-        expect(thumbnail.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+        expect(thumbnail.toString("ascii", 0, 4)).toBe("RIFF");
+        expect(thumbnail.toString("ascii", 8, 12)).toBe("WEBP");
         expect(ranges.some(Boolean)).toBe(true);
         expect(paths).toContain("/ftp/media/550e8400-e29b-41d4-a716-446655440000");
     });
