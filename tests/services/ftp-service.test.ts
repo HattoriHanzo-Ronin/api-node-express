@@ -291,6 +291,7 @@ describe("FtpService", () => {
 
     describe("getThumbnails", () => {
         const media = Buffer.from("0123456789".repeat(10));
+        const thumbnail = Buffer.from("RIFF\x04\x00\x00\x00WEBP");
 
         beforeEach(() => {
             vi.clearAllMocks();
@@ -325,7 +326,6 @@ describe("FtpService", () => {
 
         it("delegates thumbnail generation to the isolated service", async () => {
             const execute = vi.spyOn(ftpConnectionManager, "execute");
-            const thumbnail = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
             vi.stubGlobal(
                 "fetch",
                 vi.fn(() => Promise.resolve(new Response(thumbnail)))
@@ -374,7 +374,6 @@ describe("FtpService", () => {
         });
 
         it("streams registered media ranges while thumbnail generation is active", async () => {
-            const thumbnail = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
             vi.stubGlobal(
                 "fetch",
                 vi.fn(async (url) => {
@@ -461,7 +460,7 @@ describe("FtpService", () => {
                         await secondPending;
                     }
 
-                    return new Response(Buffer.from([0xff, 0xd8]));
+                    return new Response(thumbnail);
                 })
             );
             const operation = ftpService.getThumbnails({
@@ -499,7 +498,7 @@ describe("FtpService", () => {
                     output.destroy();
                     await expect(pending).resolves.toBeUndefined();
                     expect(source.destroyed).toBe(true);
-                    return new Response(Buffer.from([0xff, 0xd8]));
+                    return new Response(thumbnail);
                 })
             );
             await ftpService.getThumbnails({ dir: "media", names: ["photo.PNG"], authUser, callback: vi.fn() });
@@ -522,7 +521,7 @@ describe("FtpService", () => {
                     const pending = ftpService.streamMedia({ id, method: "GET", stream: output });
                     source.destroy(error);
                     await expect(pending).rejects.toBe(error);
-                    return new Response(Buffer.from([0xff, 0xd8]));
+                    return new Response(thumbnail);
                 })
             );
             await ftpService.getThumbnails({ dir: "media", names: ["photo.PNG"], authUser, callback: vi.fn() });
@@ -544,7 +543,7 @@ describe("FtpService", () => {
                     const pending = ftpService.streamMedia({ id, method: "GET", stream: output });
                     source.destroy();
                     await expect(pending).rejects.toMatchObject({ code: "ERR_STREAM_PREMATURE_CLOSE" });
-                    return new Response(Buffer.from([0xff, 0xd8]));
+                    return new Response(thumbnail);
                 })
             );
             await ftpService.getThumbnails({ dir: "media", names: ["photo.PNG"], authUser, callback: vi.fn() });

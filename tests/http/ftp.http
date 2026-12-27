@@ -90,10 +90,10 @@ Authorization: Bearer {{token}}
 #
 # Expected:
 # Status: 200
-# Content-Type: image/jpeg
+# Content-Type: image/webp
 #
 # Response:
-# JPEG image
+# WebP image
 ############################################################
 
 GET {{baseUrl}}/thumbnail/{{thumbnailName}}?dir=.
