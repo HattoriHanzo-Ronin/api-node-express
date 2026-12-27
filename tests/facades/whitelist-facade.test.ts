@@ -14,11 +14,23 @@ describe("WhitelistFacade", () => {
     beforeEach(() => vi.resetAllMocks());
 
     it.each(["create", "delete"] as const)("returns the existing response after a journaled %s", async (method) => {
-        devicesFacade.changeWhitelist.mockResolvedValue(true);
+        devicesFacade.changeWhitelist.mockImplementation(async ({ onPrepared }) => {
+            onPrepared("operation-id");
+            return true;
+        });
         await expect(facade[method](PARAMS)).resolves.toEqual(PARAMS.allowedDevice);
-        expect(devicesFacade.changeWhitelist).toHaveBeenCalledExactlyOnceWith({ ...PARAMS, add: method === "create" });
+        expect(devicesFacade.changeWhitelist).toHaveBeenCalledExactlyOnceWith({
+            ...PARAMS,
+            add: method === "create",
+            onPrepared: expect.any(Function)
+        });
         expect(LOGGER.info).toHaveBeenCalledExactlyOnceWith(
-            expect.objectContaining({ event: "whitelist.operation.completed" })
+            expect.objectContaining({
+                event: "whitelist.operation.completed",
+                context: expect.stringContaining(
+                    `MAC: ${PARAMS.allowedDevice.mac}\nOperation: whitelist_${method}\noperationId: operation-id\nDuration:`
+                )
+            })
         );
     });
 

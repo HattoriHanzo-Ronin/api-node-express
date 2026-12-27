@@ -185,9 +185,11 @@ describe("DevicesFacade", () => {
                 deviceOperationsFacade.getStatusForUpdate.mockResolvedValue("COMPLETED");
             }
 
-            await expect(devicesFacade.changeWhitelist({ routerId, allowedDevice: { id, mac }, add })).resolves.toBe(
-                true
-            );
+            const onPrepared = vi.fn();
+            await expect(
+                devicesFacade.changeWhitelist({ routerId, allowedDevice: { id, mac }, add, onPrepared })
+            ).resolves.toBe(true);
+            expect(onPrepared).toHaveBeenCalledExactlyOnceWith("operation-1");
 
             const automation = routerAutomation.mock.results[0].value;
             const mutateRouter = add ? automation.create : automation.delete;
@@ -462,6 +464,12 @@ describe("DevicesFacade", () => {
 
         await devicesFacade.update({ data });
 
+        expect(logger.info).toHaveBeenCalledWith(
+            expect.objectContaining({
+                event: "device.operation.completed",
+                context: expect.stringContaining("Operation: update\noperationId: operation-1\nDuration:")
+            })
+        );
         expect(devicesService.update).toHaveBeenCalledWith({ clientTx: {}, id: data.id, data: { name: data.name } });
         expect(deviceOperationsFacade.create).toHaveBeenCalledWith({
             clientTx: {},
