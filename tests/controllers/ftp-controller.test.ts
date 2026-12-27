@@ -91,7 +91,7 @@ describe("FtpController", () => {
     });
 
     describe("getThumbnail", () => {
-        it("should return a cached JPEG thumbnail", async () => {
+        it("should return a cached WebP thumbnail", async () => {
             const thumbnail = Buffer.from("thumbnail");
             req.params.name = "photo.jpg";
             req.query.dir = "files";
@@ -102,7 +102,7 @@ describe("FtpController", () => {
                 name: "photo.jpg",
                 authUser: req.user
             });
-            expect(res.type).toHaveBeenCalledWith("jpeg");
+            expect(res.type).toHaveBeenCalledWith("webp");
             expect(res.send).toHaveBeenCalledWith(thumbnail);
         });
 
