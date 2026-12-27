@@ -96,6 +96,7 @@ describe("Thumbnail routes", () => {
                 headers: { "X-Thumbnail-Batch-Id": batch }
             });
             expect(created.status).toBe(200);
+            expect(created.headers.get("content-type")).toBe("image/webp");
             expect(service.create).toHaveBeenCalledWith(expect.objectContaining({ id: "media-id", batchId: batch }));
         } finally {
             await new Promise<void>((resolve, reject) => {
