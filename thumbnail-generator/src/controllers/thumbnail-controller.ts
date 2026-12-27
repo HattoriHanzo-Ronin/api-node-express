@@ -30,7 +30,7 @@ export default class ThumbnailController {
             return;
         }
 
-        res.type("jpeg").send(thumbnail);
+        res.type("webp").send(thumbnail);
     };
 
     registerBatch: RegisterThumbnailBatchHandler = (req, res) => {

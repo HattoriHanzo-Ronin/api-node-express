@@ -7,12 +7,12 @@ import type { CreateThumbnailParams, RegisterThumbnailBatchParams } from "../typ
  */
 export default interface ThumbnailService<Thumbnail> {
     /**
-     * Creates a JPEG thumbnail from a media session
+     * Creates a WebP thumbnail from a media session
      *
      * @param params.id Media session identifier
      * @param [params.batchId] Batch identifier
      * @param [params.signal] Request cancellation signal
-     * @returns JPEG thumbnail
+     * @returns WebP thumbnail
      */
     create(params: CreateThumbnailParams): Promise<Thumbnail>;
 

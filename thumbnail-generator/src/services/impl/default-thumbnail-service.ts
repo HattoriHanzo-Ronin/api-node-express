@@ -296,9 +296,17 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
             "-vf",
             "scale=320:320:force_original_aspect_ratio=decrease",
             "-c:v",
-            "mjpeg",
+            "libwebp",
+            "-lossless",
+            "0",
+            "-quality",
+            "90",
+            "-compression_level",
+            "6",
+            "-map_metadata",
+            "-1",
             "-f",
-            "image2pipe",
+            "webp",
             "pipe:1"
         ]);
         const chunks: Buffer[] = [];
