@@ -101,6 +101,7 @@ export type FtpRenameParams = FtpDirectoryParams & FtpMutationCheckpoint & { ent
 export type FtpTransferEntry = { path: string; type: FtpEntryType; size?: number };
 
 export type FtpUploadLifecycle = {
+    operationId?: string;
     start: (params: { root: string; destination: string }) => Promise<void>;
     applied: (params: { root: string }) => Promise<void>;
     restoring: (params: { root: string }) => Promise<void>;

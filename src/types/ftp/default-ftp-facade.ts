@@ -65,7 +65,18 @@ export type FtpWatchDirectoryParams = FtpDirectoryParams &
 
 export type FtpNotificationParams = { authUser: FtpSessionUser; dir: string; version: string };
 
-export type FtpRollbackUploadParams = FtpFacadeTransferParams & { cancelled: boolean };
+export type FtpRollbackUploadParams = FtpFacadeTransferParams & { cancelled: boolean; expired?: boolean };
+
+export type FtpCompletionLogParams = Pick<FtpRecoverOperationParams, "authUser"> & {
+    operation: FtpPersistableOperationType;
+    operationId?: string;
+    started: number;
+};
+
+export type FtpRecoveryLogParams = FtpRecoverOperationParams & {
+    started: number;
+    outcome?: "completed" | "rolled_back" | "cleaned";
+};
 
 export type FtpRecoverOperationParams = { operation: FtpOperationDetails; authUser: FtpSessionUser };
 
