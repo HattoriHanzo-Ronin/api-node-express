@@ -1285,7 +1285,7 @@ export default class DefaultFtpService implements FtpService<
                                 error,
                                 ownerId: authUser.id,
                                 timestamp: Date.now(),
-                                context: `User: ${authUser.id}\nTransfer: ${id}\nPath: ${remoteDir}`
+                                context: `${DefaultFtpService.transferLogContext({ id, session })}\nPath: ${remoteDir}`
                             });
                             throw error;
                         }
@@ -1393,7 +1393,7 @@ export default class DefaultFtpService implements FtpService<
                 message: "Error al preparar la subida",
                 apiError: ftpUploadFailed,
                 cause: err,
-                context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: upload`
+                context: DefaultFtpService.transferLogContext({ id, session })
             });
         }
     }
@@ -1427,7 +1427,7 @@ export default class DefaultFtpService implements FtpService<
         ]);
         const entry = uploadEntry!;
         const uploadedFile = file!;
-        const errorContext = `User: ${authUser.id}\nTransfer: ${id}\nPath: ${entryPath}`;
+        const errorContext = `${DefaultFtpService.transferLogContext({ id, session })}\nPath: ${entryPath}`;
         let destination: ReturnType<SftpClient["createWriteStream"]> | undefined;
         let checkpoint: Promise<void> | undefined;
         const onConnectionFailure = () => {
@@ -1624,7 +1624,7 @@ export default class DefaultFtpService implements FtpService<
             DefaultFtpService.LOGGER.info({
                 event: sftpOperationCompleted,
                 message: "SFTP transfer completed",
-                context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: upload\nSize: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
+                context: `${DefaultFtpService.transferLogContext({ id, session })}\nSize: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
             });
             return result;
         } catch (error) {
@@ -1636,7 +1636,7 @@ export default class DefaultFtpService implements FtpService<
                 message: "Error al completar la subida",
                 apiError: ftpUploadFailed,
                 cause: error,
-                context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: upload`
+                context: DefaultFtpService.transferLogContext({ id, session })
             });
         } finally {
             if (!this.transferSessions.has(id)) {
@@ -1745,7 +1745,7 @@ export default class DefaultFtpService implements FtpService<
                 message: "Error al preparar la descarga",
                 apiError: ftpDownloadFailed,
                 cause: err,
-                context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: download`
+                context: `User: ${authUser.id}\ndownloadId: ${id}\nOperation: download`
             });
         }
     }
@@ -1821,7 +1821,7 @@ export default class DefaultFtpService implements FtpService<
 
                         throw DefaultFtpService.createStaleDownloadError(
                             error,
-                            `User: ${authUser.id}\nTransfer: ${id}\nFile: ${entryPath}`
+                            `${DefaultFtpService.transferLogContext({ id, session })}\nFile: ${entryPath}`
                         );
                     }
 
@@ -1903,7 +1903,7 @@ export default class DefaultFtpService implements FtpService<
                 message: "Error al descargar",
                 apiError: ftpDownloadFailed,
                 cause: err,
-                context: `User: ${authUser.id}\nTransfer: ${id}\nPath: ${entryPath}`,
+                context: `${DefaultFtpService.transferLogContext({ id, session })}\nPath: ${entryPath}`,
                 cancelled: alreadyCancelled || clientCancelled
             });
         } finally {
@@ -2403,9 +2403,15 @@ export default class DefaultFtpService implements FtpService<
         DefaultFtpService.LOGGER.info({
             event: sftpOperationCompleted,
             message: "SFTP transfer completed",
-            context: `User: ${session.ownerId}\nTransfer: ${id}\nOperation: download\nSize: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
+            context: `${DefaultFtpService.transferLogContext({ id, session })}\nSize: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
         });
         return true;
+    }
+
+    private static transferLogContext({ id, session }: Pick<FtpTransferCancellationLog, "id" | "session">): string {
+        const upload = session.type === FTP_TRANSFER_TYPE.upload;
+        const operationId = upload ? session.lifecycle?.operationId : undefined;
+        return `User: ${session.ownerId}\n${upload ? "uploadId" : "downloadId"}: ${id}${operationId ? `\noperationId: ${operationId}` : ""}\nOperation: ${session.type.toLowerCase()}`;
     }
 
     private static transferSize({ session }: Required<FtpTransferCleanupParams>): number {
@@ -2424,7 +2430,7 @@ export default class DefaultFtpService implements FtpService<
         DefaultFtpService.LOGGER.info({
             event: sftpOperationCancelled,
             message,
-            context: `User: ${session.ownerId}\nTransfer: ${id}\nOperation: ${session.type.toLowerCase()}\n${sizeLabel}: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
+            context: `${DefaultFtpService.transferLogContext({ id, session })}\n${sizeLabel}: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
         });
     }
 
@@ -2661,7 +2667,7 @@ export default class DefaultFtpService implements FtpService<
                     DefaultFtpService.LOGGER.warn({
                         event: backgroundFailed,
                         message: "Failed to record SFTP upload cleanup",
-                        context: `User: ${session.ownerId}\nItem: ${root}`,
+                        context: `${DefaultFtpService.transferLogContext({ id: session.id, session })}\nItem: ${root}`,
                         error
                     });
                 }
@@ -2721,7 +2727,7 @@ export default class DefaultFtpService implements FtpService<
                         DefaultFtpService.LOGGER.warn({
                             event: backgroundFailed,
                             message: "SFTP upload cleanup connection closed",
-                            context: `User: ${session.ownerId}\nDirectory: ${params.dir}`,
+                            context: `${DefaultFtpService.transferLogContext({ id: session.id, session })}\nDirectory: ${params.dir}`,
                             error
                         });
                     }
@@ -2753,7 +2759,7 @@ export default class DefaultFtpService implements FtpService<
             DefaultFtpService.LOGGER.warn({
                 event: backgroundFailed,
                 message: "SFTP upload cleanup failed",
-                context: `User: ${session.ownerId}`,
+                context: DefaultFtpService.transferLogContext({ id: session.id, session }),
                 error
             });
         } finally {

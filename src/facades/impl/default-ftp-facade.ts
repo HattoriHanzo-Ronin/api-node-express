@@ -37,6 +37,8 @@ import type {
     FtpPreparedOperation,
     FtpRollbackUploadParams,
     FtpRecoverOperationParams,
+    FtpRecoveryLogParams,
+    FtpCompletionLogParams,
     FtpPendingRecoveryParams,
     FtpCopyTrackingParams,
     FtpCopyTrackingCallbacks,
@@ -157,20 +159,24 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     }
 
     async makeDir({ dir, name, authUser }: FtpFacadeMakeDirParams) {
-        await this.runQueued({
+        const started = performance.now();
+        const operationId = await this.runQueued({
             authUser,
             type: FTP_OPERATION_TYPE.mkdir,
             items: [{ source_path: null, destination_path: path.posix.join(dir, name) }],
-            execute: () => {
-                return this.dependencies.ftpService.makeDir({
+            execute: async () => {
+                await this.dependencies.ftpService.makeDir({
                     dir,
                     name,
                     authUser,
                     onApplying: (destinationPath) => this.checkpointMutation({ destination_path: destinationPath })
                 });
+                return (await this.getQueuedOperation())?.id;
             }
         });
-        return this.refreshDirectory({ dir, authUser });
+        const result = await this.refreshDirectory({ dir, authUser });
+        this.logOperationCompletion({ authUser, operation: FTP_OPERATION_TYPE.mkdir, operationId, started });
+        return result;
     }
 
     async copy({ dir, entries, destination, authUser }: FtpFacadeMoveParams) {
@@ -252,13 +258,12 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 this.retryDestinationThumbnails({ authUser, items: operation.items });
             }
 
-            if (!this.queuedRequest.getStore()?.recovering) {
-                DefaultFtpFacade.LOGGER.info({
-                    event: sftpOperationCompleted,
-                    message: "SFTP operation completed",
-                    context: `User: ${authUser.id}\nOperation: copy${activeId ? `\nOperation ID: ${activeId}` : ""}\nDuration: ${performance.now() - started} ms`
-                });
-            }
+            this.logOperationCompletion({
+                authUser,
+                operation: FTP_OPERATION_TYPE.copy,
+                operationId: activeId,
+                started
+            });
 
             return result;
         } catch (error) {
@@ -292,7 +297,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         let result!: FtpMoveResponse;
         const movedDirectories: { source: string; destination: string }[] = [];
         try {
-            await this.executeMove({
+            const operationId = await this.executeMove({
                 dir,
                 destination,
                 entries,
@@ -316,13 +321,12 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 }
             });
             this.notifyMoveDirectories({ dir, destination, authUser, result });
-            if (!this.queuedRequest.getStore()?.recovering) {
-                DefaultFtpFacade.LOGGER.info({
-                    event: sftpOperationCompleted,
-                    message: "SFTP operation completed",
-                    context: `User: ${authUser.id}\nOperation: move\nDuration: ${performance.now() - started} ms`
-                });
-            }
+            this.logOperationCompletion({
+                authUser,
+                operation: FTP_OPERATION_TYPE.move,
+                operationId,
+                started
+            });
 
             return result;
         } catch (error) {
@@ -338,18 +342,22 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
     }
 
     async rename({ dir, entry, newName, authUser }: FtpFacadeRenameParams) {
+        const started = performance.now();
+        let operationId: string | undefined;
         const renamedEntry = await this.runQueued({
             authUser,
             type: FTP_OPERATION_TYPE.rename,
             items: [{ source_path: path.posix.join(dir, entry.name), destination_path: path.posix.join(dir, newName) }],
-            execute: () => {
-                return this.dependencies.ftpService.rename({
+            execute: async () => {
+                const renamed = await this.dependencies.ftpService.rename({
                     dir,
                     entry,
                     newName,
                     authUser,
                     onApplying: (destinationPath) => this.checkpointMutation({ destination_path: destinationPath })
                 });
+                operationId = (await this.getQueuedOperation())?.id;
+                return renamed;
             }
         });
         if (entry.type === directoryType) {
@@ -360,7 +368,9 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             );
         }
 
-        return this.refreshDirectory({ dir, authUser });
+        const result = await this.refreshDirectory({ dir, authUser });
+        this.logOperationCompletion({ authUser, operation: FTP_OPERATION_TYPE.rename, operationId, started });
+        return result;
     }
 
     async createUpload({ dir, entries, authUser }: FtpFacadeCreateUploadParams) {
@@ -382,7 +392,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 entries,
                 authUser,
                 onExpired: async ({ id }) => {
-                    await this.rollbackUpload({ id, authUser, cancelled: true });
+                    await this.rollbackUpload({ id, authUser, cancelled: true, expired: true });
                 },
                 onPrepared: async ({ id, entries: resolved }) => {
                     uploadId = id;
@@ -425,6 +435,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         return id!;
                     };
                     return {
+                        operationId: operation.id,
                         start: async ({ root, destination }) => {
                             const id = getItemId(root);
                             await this.dependencies.ftpOperationsFacade.updateItemDestination({
@@ -617,13 +628,12 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     result = await this.refreshDirectory({ dir, authUser, list });
                 }
             });
-            if (!this.queuedRequest.getStore()?.recovering) {
-                DefaultFtpFacade.LOGGER.info({
-                    event: sftpOperationCompleted,
-                    message: "SFTP operation completed",
-                    context: `User: ${authUser.id}\nOperation: delete\nOperation ID: ${operation?.id}\nDuration: ${performance.now() - started} ms`
-                });
-            }
+            this.logOperationCompletion({
+                authUser,
+                operation: FTP_OPERATION_TYPE.delete,
+                operationId: operation?.id,
+                started
+            });
 
             return result;
         } catch (error) {
@@ -637,7 +647,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 DefaultFtpFacade.LOGGER.error({
                     event: LOG_EVENT.sftpOperationFailed,
                     message: "SFTP delete connection closed",
-                    context: `User: ${authUser.id}${id ? `\nOperation: ${id}` : ""}`,
+                    context: `User: ${authUser.id}\nOperation: delete${id ? `\noperationId: ${id}` : ""}`,
                     error
                 });
                 throw SftpErrors.disconnected({
@@ -756,7 +766,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 DefaultFtpFacade.LOGGER.warn({
                     event: backgroundFailed,
                     message: "SFTP operation recovery could not be started",
-                    context: `User: ${ownerId}\nOperation: ${id}\nType: ${type}`,
+                    context: `User: ${ownerId}\noperationId: ${id}\nOperation: ${type.toLowerCase()}`,
                     error
                 });
             }
@@ -1092,14 +1102,11 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     recovering: operation,
                     execute: () => this.replayQueued({ operation, authUser })
                 });
-                DefaultFtpFacade.LOGGER.info({
-                    event: LOG_EVENT.sftpRecoveryCompleted,
-                    message: "Queued SFTP operation recovered",
-                    context: `User: ${ownerId}\nOperation: ${id}\nType: ${type}\nDuration: ${performance.now() - started} ms`
-                });
                 if (changedDirectory !== null) {
                     await this.refreshDirectory({ dir: changedDirectory, authUser });
                 }
+
+                DefaultFtpFacade.logRecoveryCompletion({ operation, authUser, started });
             } catch (error) {
                 const interrupted =
                     error instanceof ApiError && DefaultFtpFacade.INTERRUPTED_OPERATIONS.has(error.code);
@@ -1107,7 +1114,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     DefaultFtpFacade.LOGGER.error({
                         event: backgroundFailed,
                         message: "Queued SFTP operation recovery failed",
-                        context: `User: ${ownerId}\nOperation: ${id}\nType: ${type}`,
+                        context: `User: ${ownerId}\noperationId: ${id}\nOperation: ${type.toLowerCase()}`,
                         error
                     });
                 }
@@ -1186,6 +1193,36 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         return null;
     }
 
+    private logOperationCompletion({
+        authUser: { id },
+        operation,
+        operationId,
+        started
+    }: FtpCompletionLogParams): void {
+        if (this.queuedRequest.getStore()?.recovering) {
+            return;
+        }
+
+        DefaultFtpFacade.LOGGER.info({
+            event: sftpOperationCompleted,
+            message: "SFTP operation completed",
+            context: `User: ${id}\nOperation: ${operation.toLowerCase()}${operationId ? `\noperationId: ${operationId}` : ""}\nDuration: ${performance.now() - started} ms`
+        });
+    }
+
+    private static logRecoveryCompletion({
+        operation: { id, type },
+        authUser: { id: userId },
+        started,
+        outcome = "completed"
+    }: FtpRecoveryLogParams): void {
+        DefaultFtpFacade.LOGGER.info({
+            event: LOG_EVENT.sftpRecoveryCompleted,
+            message: "SFTP operation recovery completed",
+            context: `User: ${userId}\nOperation: ${type.toLowerCase()}\noperationId: ${id}\nOutcome: ${outcome}\nDuration: ${performance.now() - started} ms`
+        });
+    }
+
     private async recoverMove({ operation, authUser }: FtpRecoverOperationParams): Promise<void> {
         const started = performance.now();
         const { id, status, items } = operation;
@@ -1230,11 +1267,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 }
 
                 if (restored) {
-                    DefaultFtpFacade.LOGGER.info({
-                        event: LOG_EVENT.sftpRecoveryCompleted,
-                        message: "SFTP move rollback recovered",
-                        context: `User: ${authUser.id}\nOperation: ${id}\nDuration: ${performance.now() - started} ms`
-                    });
+                    DefaultFtpFacade.logRecoveryCompletion({ operation, authUser, started, outcome: "rolled_back" });
                 }
 
                 return;
@@ -1243,6 +1276,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             if (compound?.status === FTP_OPERATION_STATUS.completed) {
                 await ftpOperationsFacade.updateStatus({ id, status: FTP_OPERATION_STATUS.completed });
                 this.retryDestinationThumbnails({ authUser, items: [...items, ...compound.items] });
+                DefaultFtpFacade.logRecoveryCompletion({ operation, authUser, started });
                 return;
             }
 
@@ -1250,6 +1284,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             const [first] = paths;
             if (!first) {
                 await ftpOperationsFacade.updateStatus({ id, status: FTP_OPERATION_STATUS.completed });
+                DefaultFtpFacade.logRecoveryCompletion({ operation, authUser, started });
                 return;
             }
 
@@ -1327,11 +1362,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 this.notifyMoveDirectories({ dir, destination, authUser, result });
             }
 
-            DefaultFtpFacade.LOGGER.info({
-                event: LOG_EVENT.sftpRecoveryCompleted,
-                message: "SFTP move recovery completed",
-                context: `User: ${authUser.id}\nOperation: ${id}\nDuration: ${performance.now() - started} ms`
-            });
+            DefaultFtpFacade.logRecoveryCompletion({ operation, authUser, started });
         } catch (error) {
             if (
                 error instanceof ApiError &&
@@ -1343,7 +1374,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             DefaultFtpFacade.LOGGER.warn({
                 event: backgroundFailed,
                 message: "SFTP move recovery failed",
-                context: `User: ${authUser.id}\nOperation: ${id}`,
+                context: `User: ${authUser.id}\nOperation: move\noperationId: ${id}`,
                 error
             });
         }
@@ -1381,7 +1412,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         onEntry,
         onComplete,
         operation
-    }: FtpMoveExecution): Promise<void> {
+    }: FtpMoveExecution): Promise<string | undefined> {
         const { ftpService, ftpOperationsFacade, tx } = this.dependencies;
         const finished = Promise.withResolvers<void>();
         const activeIds: string[] = [];
@@ -1460,7 +1491,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     this.retryDestinationThumbnails({ authUser, items: current.items });
                 }
 
-                return;
+                return current?.id;
             }
 
             ApiError.handle([
@@ -1499,6 +1530,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             parent.items = allItems.filter((item) => !items.includes(item));
             await this.completeCompoundMove(compound);
             this.retryDestinationThumbnails({ authUser, items: allItems });
+            return current?.id;
         } catch (error) {
             if (error instanceof ApiError && error.code === API_ERROR.ftpMoveInterrupted) {
                 throw error;
@@ -1738,7 +1770,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             DefaultFtpFacade.LOGGER.warn({
                 event: backgroundFailed,
                 message: "SFTP move rollback failed",
-                context: `User: ${authUser.id}\nOperation: ${id}\nUnrestored paths: ${unrestored.join(", ")}`,
+                context: `User: ${authUser.id}\noperationId: ${id}\nUnrestored paths: ${unrestored.join(", ")}`,
                 error
             });
         }
@@ -1753,7 +1785,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             DefaultFtpFacade.LOGGER.warn({
                 event: backgroundFailed,
                 message: "Could not record the outcome of the SFTP move rollback",
-                context: `User: ${authUser.id}\nOperation: ${id}`,
+                context: `User: ${authUser.id}\noperationId: ${id}`,
                 error
             });
             return undefined;
@@ -1876,7 +1908,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         DefaultFtpFacade.LOGGER.error({
             event: LOG_EVENT.sftpOperationFailed,
             message: `SFTP ${operation} ${connectionLost ? "connection closed" : "failed"}`,
-            context: `User: ${ownerId}${id ? `\nOperation: ${id}` : ""}`,
+            context: `User: ${ownerId}\nOperation: ${operation}${id ? `\noperationId: ${id}` : ""}`,
             error
         });
 
@@ -2020,10 +2052,11 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 this.retryDestinationThumbnails({ authUser, items });
             }
 
-            DefaultFtpFacade.LOGGER.info({
-                event: LOG_EVENT.sftpRecoveryCompleted,
-                message: "SFTP copy recovery completed",
-                context: `User: ${authUser.id}\nOperation: ${id}\nDuration: ${performance.now() - started} ms`
+            DefaultFtpFacade.logRecoveryCompletion({
+                operation,
+                authUser,
+                started,
+                outcome: status === FTP_OPERATION_STATUS.rollingBack ? "rolled_back" : "completed"
             });
         } catch (error) {
             if (error instanceof ApiError && error.code === API_ERROR.ftpCopyInterrupted) {
@@ -2054,7 +2087,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     DefaultFtpFacade.LOGGER.warn({
                         event: backgroundFailed,
                         message: "SFTP copy recovery cleanup failed",
-                        context: `User: ${authUser.id}\nOperation: ${id}`,
+                        context: `User: ${authUser.id}\nOperation: copy\noperationId: ${id}`,
                         error: cleanupError
                     });
                     return;
@@ -2064,7 +2097,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             DefaultFtpFacade.LOGGER.warn({
                 event: backgroundFailed,
                 message: "SFTP copy recovery failed",
-                context: `User: ${authUser.id}\nOperation: ${id}`,
+                context: `User: ${authUser.id}\nOperation: copy\noperationId: ${id}`,
                 error
             });
         }
@@ -2097,7 +2130,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         DefaultFtpFacade.LOGGER.warn({
                             event: backgroundFailed,
                             message: "Failed to record SFTP copy rollback",
-                            context: `User: ${authUser.id}\nOperation: ${id}`,
+                            context: `User: ${authUser.id}\nOperation: copy\noperationId: ${id}`,
                             error
                         });
                     }
@@ -2130,7 +2163,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                         DefaultFtpFacade.LOGGER.warn({
                             event: backgroundFailed,
                             message: "SFTP copy rollback failed",
-                            context: `User: ${authUser.id}\nOperation: ${id}`,
+                            context: `User: ${authUser.id}\nOperation: copy\noperationId: ${id}`,
                             error
                         });
                     }
@@ -2212,7 +2245,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
         }
     }
 
-    private async rollbackUpload({ id, authUser, cancelled }: FtpRollbackUploadParams): Promise<void> {
+    private async rollbackUpload({ id, authUser, cancelled, expired }: FtpRollbackUploadParams): Promise<void> {
         const operation = this.uploadOperations.get(id);
         if (!operation || operation.ownerId !== authUser.id) {
             return;
@@ -2237,7 +2270,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                     DefaultFtpFacade.LOGGER.warn({
                         event: backgroundFailed,
                         message: "Failed to record upload rollback",
-                        context: `User: ${authUser.id}\nOperation: ${operation.id}`,
+                        context: `User: ${authUser.id}\nOperation: upload\nuploadId: ${id}\noperationId: ${operation.id}`,
                         error
                     });
                 }
@@ -2253,15 +2286,15 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 if (cancelled && !result.failed && !result.connectionLost) {
                     DefaultFtpFacade.LOGGER.info({
                         event: LOG_EVENT.sftpOperationCancelled,
-                        message: "SFTP upload cancelled",
-                        context: `User: ${authUser.id}\nTransfer: ${id}\nOperation: upload\nReceived size: ${result.sizeBytes} bytes\nDuration: ${result.durationMs} ms`
+                        message: expired ? "SFTP upload expired" : "SFTP upload cancelled",
+                        context: `User: ${authUser.id}\nuploadId: ${id}\noperationId: ${operation.id}\nOperation: upload\nReceived size: ${result.sizeBytes} bytes\nDuration: ${result.durationMs} ms`
                     });
                 }
             } catch (error) {
                 DefaultFtpFacade.LOGGER.warn({
                     event: backgroundFailed,
                     message: "SFTP upload rollback failed",
-                    context: `User: ${authUser.id}\nOperation: ${operation.id}`,
+                    context: `User: ${authUser.id}\nOperation: upload\nuploadId: ${id}\noperationId: ${operation.id}`,
                     error
                 });
             } finally {
@@ -2285,16 +2318,12 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 status: FTP_OPERATION_STATUS.rollingBack
             });
             await this.cleanupOperation({ id: operation.id, items: operation.items, authUser });
-            DefaultFtpFacade.LOGGER.info({
-                event: LOG_EVENT.sftpRecoveryCompleted,
-                message: "SFTP upload cleanup recovered",
-                context: `User: ${authUser.id}\nOperation: ${operation.id}\nDuration: ${performance.now() - started} ms`
-            });
+            DefaultFtpFacade.logRecoveryCompletion({ operation, authUser, started, outcome: "cleaned" });
         } catch (error) {
             DefaultFtpFacade.LOGGER.warn({
                 event: backgroundFailed,
                 message: "SFTP upload recovery failed",
-                context: `User: ${authUser.id}\nOperation: ${operation.id}`,
+                context: `User: ${authUser.id}\nOperation: upload\noperationId: ${operation.id}`,
                 error
             });
         }
@@ -2342,11 +2371,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
                 id: operation.id,
                 status: FTP_OPERATION_STATUS.completed
             });
-            DefaultFtpFacade.LOGGER.info({
-                event: LOG_EVENT.sftpRecoveryCompleted,
-                message: "SFTP delete recovered",
-                context: `User: ${authUser.id}\nOperation: ${operation.id}\nDuration: ${performance.now() - started} ms`
-            });
+            DefaultFtpFacade.logRecoveryCompletion({ operation, authUser, started });
         } catch (error) {
             if (!connectionLost && !deleted) {
                 await this.recordOperationFailure({ id: operation.id, ownerId: authUser.id });
@@ -2355,7 +2380,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             DefaultFtpFacade.LOGGER.warn({
                 event: backgroundFailed,
                 message: "SFTP delete recovery failed",
-                context: `User: ${authUser.id}\nOperation: ${operation.id}`,
+                context: `User: ${authUser.id}\nOperation: delete\noperationId: ${operation.id}`,
                 error
             });
         }
@@ -2410,7 +2435,7 @@ export default class DefaultFtpFacade<Transaction = unknown> implements FtpFacad
             DefaultFtpFacade.LOGGER.warn({
                 event: backgroundFailed,
                 message: "Failed to record SFTP operation outcome",
-                context: `User: ${ownerId}\nOperation: ${id}`,
+                context: `User: ${ownerId}\noperationId: ${id}`,
                 error
             });
         }
