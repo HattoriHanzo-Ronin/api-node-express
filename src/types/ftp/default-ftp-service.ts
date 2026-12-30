@@ -1,6 +1,7 @@
 import type SftpClient from "ssh2-sftp-client";
 import type { Readable, Transform, Writable } from "node:stream";
 import type { FTP_TRANSFER_TYPE } from "../../config/constants.js";
+import type ApiError from "../../utils/error/api-error.js";
 import type FtpConnectionManager from "../../utils/connection/ftp/manager/ftp-connection-manager.js";
 import type SftpMonitorService from "../../services/sftp-monitor-service.js";
 import type { SftpStorageError } from "../sftp-monitor/sftp-monitor-service.js";
@@ -39,6 +40,8 @@ export type FtpUploadFileEntry = FtpTransferEntry & {
 };
 
 export type FtpUploadEntry = FtpUploadDirectoryEntry | FtpUploadFileEntry;
+
+export type FtpUploadFailure = { ownerId: string; error: ApiError };
 
 export type FtpUploadState = {
     type: (typeof FTP_TRANSFER_TYPE)["upload"];

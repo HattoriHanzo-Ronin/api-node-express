@@ -14,6 +14,7 @@ import type {
     FtpTransferState,
     FtpMediaState,
     FtpUploadState,
+    FtpUploadFailure,
     FtpUploadEntry,
     FtpDownloadState,
     FtpDownloadCompletionParams,
@@ -140,6 +141,7 @@ export default class DefaultFtpService implements FtpService<
     } as const);
     private readonly dependencies: FtpServiceDependencies<SftpClient>;
     private readonly transferSessions = new Map<string, FtpTransferState>();
+    private readonly uploadFailures = new Map<string, FtpUploadFailure>();
     private readonly mediaSessions = new Map<string, FtpMediaState>();
     private readonly pendingMoves = new Map<string, FtpPendingMove>();
 
@@ -1487,17 +1489,16 @@ export default class DefaultFtpService implements FtpService<
                                     writeStreamOptions: { flags: "wx" }
                                 } as unknown as Parameters<SftpClient["put"]>[2]);
                             } catch (error) {
-                                const timestamp = Date.now();
+                                await this.handleWriteError({
+                                    error,
+                                    ownerId: authUser.id,
+                                    timestamp: Date.now(),
+                                    context: errorContext
+                                });
                                 if (await client.exists(remotePath)) {
                                     return { collision: true };
                                 }
 
-                                await this.handleWriteError({
-                                    error,
-                                    ownerId: authUser.id,
-                                    timestamp,
-                                    context: errorContext
-                                });
                                 throw error;
                             }
 
@@ -1577,13 +1578,20 @@ export default class DefaultFtpService implements FtpService<
             const alreadyCancelled = session.cancelled;
             session.cancelled = true;
             clearTimeout(session.timeout);
-            throw DefaultFtpService.ftpError({
+            const failure = DefaultFtpService.ftpError({
                 message: "Error al subir los datos",
                 apiError: ftpUploadFailed,
                 cause: err,
                 context: errorContext,
                 cancelled: alreadyCancelled
             });
+            if (!this.uploadFailures.has(id) && SftpErrors.isStorageFailure(failure)) {
+                const timeout = setTimeout(() => this.uploadFailures.delete(id), ftpTransferSessionTimeout);
+                timeout.unref();
+                this.uploadFailures.set(id, { ownerId: authUser.id, error: failure });
+            }
+
+            throw failure;
         } finally {
             session.activeUploads.delete(upload.promise);
             upload.resolve();
@@ -2384,7 +2392,16 @@ export default class DefaultFtpService implements FtpService<
     private getTransferSession(params: FtpTransferLookup): FtpTransferState;
     private getTransferSession({ id, type, ownerId }: FtpTransferLookup): FtpTransferState {
         const session = this.transferSessions.get(id);
+        const failure = this.uploadFailures.get(id);
         ApiError.handle([
+            {
+                condition: !session && failure?.ownerId === ownerId && type !== FTP_TRANSFER_TYPE.download,
+                execute: failure
+                    ? () => {
+                          throw failure.error;
+                      }
+                    : undefined
+            },
             {
                 condition: !session || session.ownerId !== ownerId || Boolean(type && session.type !== type),
                 message: "Sesión de transferencia no válida",
