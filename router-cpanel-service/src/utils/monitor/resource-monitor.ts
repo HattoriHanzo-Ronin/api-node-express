@@ -174,21 +174,29 @@ export default class ResourceMonitor {
                 memoryBytes: Number(memory.trim()),
                 memoryLimit: limit.trim() === "max" ? totalmem() : Number(limit.trim())
             };
-        } catch {
-            const [cpu, quota, period, memory, limit] = await Promise.all([
-                readFile("/sys/fs/cgroup/cpuacct/cpuacct.usage", "utf8"),
-                readFile("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "utf8"),
-                readFile("/sys/fs/cgroup/cpu/cpu.cfs_period_us", "utf8"),
-                readFile("/sys/fs/cgroup/memory/memory.usage_in_bytes", "utf8"),
-                readFile("/sys/fs/cgroup/memory/memory.limit_in_bytes", "utf8")
-            ]);
-            return {
-                cpuUsage: Number(cpu.trim()) / 1000,
-                cpuLimit:
-                    Number(quota.trim()) < 0 ? availableParallelism() : Number(quota.trim()) / Number(period.trim()),
-                memoryBytes: Number(memory.trim()),
-                memoryLimit: Math.min(Number(limit.trim()), totalmem())
-            };
+        } catch (cause) {
+            try {
+                const [cpu, quota, period, memory, limit] = await Promise.all([
+                    readFile("/sys/fs/cgroup/cpuacct/cpuacct.usage", "utf8"),
+                    readFile("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "utf8"),
+                    readFile("/sys/fs/cgroup/cpu/cpu.cfs_period_us", "utf8"),
+                    readFile("/sys/fs/cgroup/memory/memory.usage_in_bytes", "utf8"),
+                    readFile("/sys/fs/cgroup/memory/memory.limit_in_bytes", "utf8")
+                ]);
+                return {
+                    cpuUsage: Number(cpu.trim()) / 1000,
+                    cpuLimit:
+                        Number(quota.trim()) < 0
+                            ? availableParallelism()
+                            : Number(quota.trim()) / Number(period.trim()),
+                    memoryBytes: Number(memory.trim()),
+                    memoryLimit: Math.min(Number(limit.trim()), totalmem())
+                };
+            } catch (error) {
+                throw new Error("Container resource reads failed for cgroups v2 and v1", {
+                    cause: { v2: cause, v1: error }
+                });
+            }
         }
     }
 

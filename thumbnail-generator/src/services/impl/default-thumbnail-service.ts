@@ -15,6 +15,7 @@ import type {
     CpuSample,
     ResourceUsage,
     ResourceUsageParams,
+    ResourceUsageFallbackParams,
     ThumbnailBatch,
     ThumbnailJob,
     ThumbnailGenerationParams,
@@ -589,12 +590,15 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
                 memoryCurrent: Number(memoryCurrent.trim()),
                 memoryLimit: memoryMax.trim() === "max" ? totalmem() : Number(memoryMax.trim())
             });
-        } catch {
-            return this.getLegacyResourceUsage(version);
+        } catch (error) {
+            return this.getLegacyResourceUsage({ version, cause: error });
         }
     }
 
-    private async getLegacyResourceUsage(version: number): Promise<ResourceUsage | null> {
+    private async getLegacyResourceUsage({
+        version,
+        cause
+    }: ResourceUsageFallbackParams): Promise<ResourceUsage | null> {
         try {
             const [cpuUsage, cpuQuota, cpuPeriod, memoryCurrent, memoryLimit] = await Promise.all([
                 readFile("/sys/fs/cgroup/cpuacct/cpuacct.usage", "utf8"),
@@ -624,7 +628,9 @@ export default class DefaultThumbnailService implements ThumbnailService<Buffer>
                 DefaultThumbnailService.LOGGER.warn({
                     event: thumbnailSchedulerResourcesUnavailable,
                     message: "Resource usage is unavailable; retaining the current concurrency target",
-                    error
+                    error: new Error("Container resource reads failed for cgroups v2 and v1", {
+                        cause: { v2: cause, v1: error }
+                    })
                 });
                 this.resourceWarningLogged = true;
             }
