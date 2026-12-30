@@ -1643,6 +1643,55 @@ describe("FtpService", () => {
     });
 
     describe("upload", () => {
+        it("keeps an upload active beyond the timeout and grants a new idle period after its chunk", async () => {
+            vi.useFakeTimers();
+            try {
+                mockClient.exists.mockResolvedValue(false);
+                const started = Promise.withResolvers<void>();
+                mockClient.createWriteStream.mockImplementationOnce(() => {
+                    started.resolve();
+                    return new Writable({ write: (_chunk, _encoding, callback) => callback() });
+                });
+                const session = await ftpService.createUpload({
+                    dir: "files",
+                    entries: [{ path: "file.txt", type: "FILE", size: 4 }],
+                    authUser
+                });
+                const source = new PassThrough();
+                const upload = ftpService.upload({
+                    id: session.id,
+                    entryPath: "file.txt",
+                    authUser,
+                    file: { originalname: "file.txt", mimetype: "application/octet-stream", stream: source }
+                });
+                await started.promise;
+                await vi.advanceTimersByTimeAsync(30 * 60_000);
+                expect(source.destroyed).toBe(false);
+                source.end("da");
+                await expect(upload).resolves.toEqual({ nextOffset: 2 });
+                await vi.advanceTimersByTimeAsync(15 * 60_000 - 1);
+                await expect(
+                    ftpService.upload({
+                        id: session.id,
+                        entryPath: "file.txt",
+                        offset: 2,
+                        authUser,
+                        file: {
+                            originalname: "file.txt",
+                            mimetype: "application/octet-stream",
+                            stream: Readable.from("ta")
+                        }
+                    })
+                ).resolves.toEqual({ nextOffset: 4 });
+                await ftpService.completeUpload({ id: session.id, authUser });
+                expect(logger.info).not.toHaveBeenCalledWith(
+                    expect.objectContaining({ message: "SFTP transfer expired" })
+                );
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
         it.each([
             ["EDQUOT", "FTP_QUOTA_EXCEEDED", 507],
             ["ENOSPC", "FTP_STORAGE_FULL", 507],
@@ -3077,45 +3126,60 @@ describe("FtpService", () => {
             );
         });
 
-        it("records transfer expiry without logging the stream cleanup as a failure", async () => {
+        it("keeps a download active beyond the session timeout and expires only after inactivity", async () => {
             vi.useFakeTimers();
             try {
                 mockClient.stat.mockResolvedValue({ size: 4 });
                 const source = new PassThrough();
-                let markStarted = () => {};
-                const started = new Promise<void>((resolve) => {
-                    markStarted = resolve;
-                });
-                mockClient.createReadStream.mockImplementation(() => {
-                    markStarted();
+                const started = Promise.withResolvers<void>();
+                mockClient.createReadStream.mockImplementationOnce(() => {
+                    started.resolve();
                     return source;
                 });
                 const session = await ftpService.createDownload({
                     dir: "files",
-                    entries: [{ name: "file.txt", type: "FILE" }],
+                    entries: [
+                        { name: "first.txt", type: "FILE" },
+                        { name: "second.txt", type: "FILE" }
+                    ],
                     authUser
                 });
-                const download = ftpService.download({
-                    id: session.id,
-                    entryPath: "file.txt",
-                    authUser,
-                    stream: new PassThrough()
-                });
-                const settled = Promise.allSettled([download]);
-                await started;
-                await vi.advanceTimersByTimeAsync(15 * 60_000);
-                await settled;
+                const stream = new PassThrough();
+                stream.resume();
+                const download = ftpService.download({ id: session.id, entryPath: "first.txt", authUser, stream });
+                await started.promise;
+                await vi.advanceTimersByTimeAsync(30 * 60_000);
+                expect(source.destroyed).toBe(false);
+                expect(stream.destroyed).toBe(false);
+                expect(logger.info).not.toHaveBeenCalledWith(
+                    expect.objectContaining({ message: "SFTP transfer expired" })
+                );
+                source.end("data");
+                await download;
+                await vi.advanceTimersByTimeAsync(15 * 60_000 - 1);
+                expect(logger.info).not.toHaveBeenCalledWith(
+                    expect.objectContaining({ message: "SFTP transfer expired" })
+                );
+                await vi.advanceTimersByTimeAsync(1);
                 expect(logger.info).toHaveBeenCalledWith(
                     expect.objectContaining({
                         event: "sftp.operation.cancelled",
                         message: "SFTP transfer expired",
                         context: expect.stringMatching(
                             new RegExp(
-                                `downloadId: ${session.id}\nOperation: download\nTotal size: 4 bytes\nDuration: .* ms`
+                                `downloadId: ${session.id}\\nOperation: download\\nTotal size: 8 bytes\\nDuration: .* ms`
                             )
                         )
                     })
                 );
+                await expect(
+                    ftpService.download({
+                        id: session.id,
+                        entryPath: "second.txt",
+                        authUser,
+                        stream: new PassThrough()
+                    })
+                ).rejects.toMatchObject({ code: "FTP_DOWNLOAD_FAILED" });
                 expect(logger.error).not.toHaveBeenCalledWith(
                     expect.objectContaining({ event: "sftp.operation.failed" })
                 );
