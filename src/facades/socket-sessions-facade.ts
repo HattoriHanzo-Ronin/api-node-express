@@ -11,6 +11,11 @@ import type {
     SocketSessionsVersionsNotification
 } from "../types/socket-sessions/socket-sessions-facade.js";
 
+/**
+ * Socket sessions facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface SocketSessionsFacade<Socket> {
     /**
      * Creates a socket session

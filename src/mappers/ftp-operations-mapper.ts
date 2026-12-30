@@ -5,6 +5,11 @@ import type {
 } from "../types/ftp-operations/ftp-operations-mapper.js";
 import type { FtpOperationItem } from "../types/ftp-operations/ftp-operation-items-model.js";
 
+/**
+ * FTP operations mapper contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface FtpOperationsMapper {
     /**
      * Maps operation items for persistence

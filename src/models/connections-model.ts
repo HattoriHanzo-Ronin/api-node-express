@@ -5,6 +5,11 @@ import type {
     WriteConnectionsParams
 } from "../types/connections/connections-model.js";
 
+/**
+ * Device connections model contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface ConnectionsModel<Transaction> {
     /**
      * Returns connections associated with devices

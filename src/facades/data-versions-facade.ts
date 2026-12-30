@@ -5,6 +5,11 @@ import type {
 } from "../types/data-versions/data-versions-model.js";
 import type { DataVersionsId } from "../types/data-versions/data-versions-facade.js";
 
+/**
+ * Data versions facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface DataVersionsFacade<Transaction> {
     /**
      * Returns data versions by their resource identifiers

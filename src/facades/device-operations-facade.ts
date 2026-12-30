@@ -16,6 +16,11 @@ import type {
 } from "../types/device-operations/device-operations-facade.js";
 import type { DeviceOperationDetails } from "../types/device-operations/device-operations-mapper.js";
 
+/**
+ * Device operations facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface DeviceOperationsFacade<Transaction> {
     /**
      * Returns an operation with its items

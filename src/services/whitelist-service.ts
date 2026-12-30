@@ -1,6 +1,11 @@
 import type { DeleteWhitelistParams, InsertWhitelistParams, Whitelist } from "../types/whitelist/whitelist-model.js";
 import type { GetWhitelistKeyParams } from "../types/whitelist/whitelist-service.js";
 
+/**
+ * Whitelist service contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface WhitelistService<Transaction> {
     /**
      * Generates a whitelist key for a router

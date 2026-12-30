@@ -2,6 +2,11 @@ import type { UserAclByUser, UserRolesWriteParams } from "../types/user-roles/us
 import type { UserAcl } from "../types/user-roles/user-roles-mapper.js";
 import type { UsersByIdParams } from "../types/user-roles/user-roles-model.js";
 
+/**
+ * User roles facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface UserRolesFacade<Transaction> {
     /**
      * Returns user ACL data indexed by user identifier

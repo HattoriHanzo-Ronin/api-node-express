@@ -9,6 +9,11 @@ import type {
     SocketSessionSubscribeParams
 } from "../types/socket-sessions/socket-sessions-service.js";
 
+/**
+ * Socket sessions service contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface SocketSessionsService<Socket> {
     /**
      * Creates a socket session for an authenticated user

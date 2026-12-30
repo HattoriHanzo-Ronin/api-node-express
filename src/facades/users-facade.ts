@@ -12,6 +12,11 @@ import type {
 import type { UserCredentials, UserId } from "../types/users/users-model.js";
 import type { MappedUser, MappedUserIdentity } from "../types/users/users-mapper.js";
 
+/**
+ * Users facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface UsersFacade {
     /**
      * Returns all users accessible by the authenticated user

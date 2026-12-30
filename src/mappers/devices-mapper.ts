@@ -7,6 +7,11 @@ import type {
     RouterAutomationSource
 } from "../types/devices/devices-mapper.js";
 
+/**
+ * Devices mapper contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface DevicesMapper {
     /**
      * Separates devices and connections from persistence rows

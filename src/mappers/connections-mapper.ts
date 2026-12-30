@@ -1,6 +1,11 @@
 import type { Connection, ConnectionData } from "../types/connections/connections-model.js";
 import type { ConnectionsToPersistenceParams } from "../types/connections/connections-mapper.js";
 
+/**
+ * Device connections mapper contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface ConnectionsMapper {
     /**
      * Maps persistence connections to the domain model

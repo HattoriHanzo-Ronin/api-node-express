@@ -9,6 +9,11 @@ import type {
     UserPasswordCheck
 } from "../types/users/users-model.js";
 
+/**
+ * Users service contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface UsersService<Transaction> {
     /**
      * Returns all users

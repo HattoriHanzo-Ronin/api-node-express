@@ -14,6 +14,11 @@ import type {
 } from "../types/ftp/ftp-facade.js";
 import type { FtpDownloadSession, FtpMediaParams, FtpUploadSession } from "../types/ftp/ftp-service.js";
 
+/**
+ * FTP facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface FtpFacade<MediaStream, DownloadStream, UploadFile, Thumbnail> {
     /**
      * Returns FTP directory content

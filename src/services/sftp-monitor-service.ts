@@ -6,6 +6,11 @@ import type {
     SftpMonitorWait
 } from "../types/sftp-monitor/sftp-monitor-service.js";
 
+/**
+ * SFTP monitor service contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface SftpMonitorService {
     /**
      * Updates monitor readiness

@@ -18,6 +18,11 @@ import type {
     FtpMoveSplit
 } from "../types/ftp-operations/ftp-operations-facade.js";
 
+/**
+ * FTP operations facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface FtpOperationsFacade<Transaction> {
     /**
      * Persists an operation in the queue

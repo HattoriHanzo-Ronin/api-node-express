@@ -9,6 +9,11 @@ import type {
     DeviceOperationsFilter
 } from "../types/device-operations/device-operations-model.js";
 
+/**
+ * Device operations model contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface DeviceOperationsModel<Transaction> {
     /**
      * Returns an operation by its identifier

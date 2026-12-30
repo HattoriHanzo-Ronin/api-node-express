@@ -1,6 +1,11 @@
 import type { UserRole, UsersByIdParams } from "../types/user-roles/user-roles-model.js";
 import type { CreateUserRolesParams, ReplaceUserRolesParams } from "../types/user-roles/user-roles-service.js";
 
+/**
+ * User roles service contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface UserRolesService<Transaction> {
     /**
      * Returns roles assigned to users
