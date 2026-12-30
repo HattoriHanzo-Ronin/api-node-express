@@ -1744,11 +1744,107 @@ describe("FtpService", () => {
                     })
                 );
                 await ftpService.rollbackUpload({ id, authUser });
+                if (storageError) {
+                    await expect(
+                        ftpService.upload({
+                            id,
+                            entryPath: "a.txt",
+                            authUser,
+                            file: {
+                                originalname: "a.txt",
+                                mimetype: "application/octet-stream",
+                                stream: Readable.from("retry")
+                            }
+                        })
+                    ).rejects.toMatchObject({ code, status, cause });
+                    expect(logger.error).toHaveBeenCalledOnce();
+                }
+
                 const [, uploadedPath] = mockClient.put.mock.calls[0];
                 expect(mockClient.delete).toHaveBeenCalledWith(uploadedPath);
                 expect(mockClient.delete).toHaveBeenCalledOnce();
             }
         );
+
+        it.each([
+            ["EDQUOT", "FTP_QUOTA_EXCEEDED", "SFTP storage quota exceeded"],
+            ["ENOSPC", "FTP_STORAGE_FULL", "SFTP filesystem has insufficient storage"]
+        ] as const)("does not hide a storage failure as a collision (%s)", async (storageError, code, message) => {
+            const cause = Object.assign(new Error("Failure"), { code: 4 });
+            const { id } = await ftpService.createUpload({
+                dir: "files",
+                entries: [{ path: "a.txt", type: "FILE" }],
+                authUser
+            });
+            mockClient.put.mockReset().mockRejectedValueOnce(cause).mockResolvedValue(undefined);
+            mockClient.exists.mockResolvedValue("-");
+            sftpMonitorService.consume.mockImplementation(async ({ userId, timestamp }) => {
+                return { type: "error", error: storageError, userId, timestamp };
+            });
+            await expect(
+                ftpService.upload({
+                    id,
+                    entryPath: "a.txt",
+                    authUser,
+                    file: {
+                        originalname: "a.txt",
+                        mimetype: "application/octet-stream",
+                        stream: Readable.from("data")
+                    }
+                })
+            ).rejects.toMatchObject({ code, status: 507, cause });
+            expect(mockClient.put).toHaveBeenCalledOnce();
+            expect(mockClient.createWriteStream).not.toHaveBeenCalled();
+            expect(logger.error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ error: cause, message }));
+            await ftpService.rollbackUpload({ id, authUser });
+        });
+
+        it("expires the retained quota error and does not expose it to another owner", async () => {
+            vi.useFakeTimers();
+            try {
+                const cause = Object.assign(new Error("Failure"), { code: 4 });
+                sftpMonitorService.consume.mockImplementation(async ({ userId, timestamp }) => {
+                    return { type: "error", error: "EDQUOT", userId, timestamp };
+                });
+                mockClient.put.mockResolvedValueOnce(undefined);
+                mockClient.createWriteStream.mockReturnValueOnce(
+                    new Writable({ write: (_chunk, _encoding, callback) => callback(cause) })
+                );
+                const { id } = await ftpService.createUpload({
+                    dir: "files",
+                    entries: [{ path: "a.txt", type: "FILE" }],
+                    authUser
+                });
+                await expect(
+                    ftpService.upload({
+                        id,
+                        entryPath: "a.txt",
+                        authUser,
+                        file: {
+                            originalname: "a.txt",
+                            mimetype: "application/octet-stream",
+                            stream: Readable.from("data")
+                        }
+                    })
+                ).rejects.toMatchObject({ code: "FTP_QUOTA_EXCEEDED", status: 507 });
+                await ftpService.rollbackUpload({ id, authUser });
+                await expect(
+                    ftpService.completeUpload({ id, authUser: { ...authUser, id: "another-user" } })
+                ).rejects.toMatchObject({ code: "FTP_UPLOAD_FAILED", status: 404 });
+                await expect(ftpService.completeUpload({ id, authUser })).rejects.toMatchObject({
+                    code: "FTP_QUOTA_EXCEEDED",
+                    status: 507
+                });
+                await vi.advanceTimersByTimeAsync(15 * 60_000);
+                await expect(ftpService.completeUpload({ id, authUser })).rejects.toMatchObject({
+                    code: "FTP_UPLOAD_FAILED",
+                    status: 404
+                });
+                expect(logger.error).toHaveBeenCalledOnce();
+            } finally {
+                vi.useRealTimers();
+            }
+        });
 
         it("cleans uploaded files before a queued rename can take their parent lock", async () => {
             mockClient.list.mockReset().mockResolvedValue([]);
