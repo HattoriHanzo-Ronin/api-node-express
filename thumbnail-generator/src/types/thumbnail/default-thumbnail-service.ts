@@ -48,3 +48,5 @@ export type ThumbnailGenerationParams = Omit<CreateThumbnailParams, "signal"> & 
 export type ThumbnailMediaParams = Pick<ThumbnailGenerationParams, "id" | "signal">;
 
 export type ThumbnailJobOutcome = keyof Pick<ThumbnailBatch, "generated" | "failed" | "cancelled">;
+
+export type ResourceUsageFallbackParams = { version: number; cause: unknown };
