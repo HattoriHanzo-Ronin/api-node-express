@@ -16,6 +16,19 @@ import FtpFacade from "../../src/facades/impl/default-ftp-facade.js";
 import FTP_QUEUE_CONTEXT from "../../src/utils/connection/ftp/manager/ftp-queue-context.js";
 import FtpMapper from "../../src/mappers/impl/default-ftp-mapper.js";
 
+vi.mock("../../src/utils/logger/logger.js", () => ({
+    default: class Logger {
+        static getLogger(): Logger {
+            return new Logger();
+        }
+
+        debug(): void {}
+        info(): void {}
+        warn(): void {}
+        error(): void {}
+    }
+}));
+
 vi.mock("../../src/config/environment.js", () => {
     return {
         default: {
