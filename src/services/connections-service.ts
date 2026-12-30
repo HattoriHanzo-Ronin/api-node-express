@@ -5,6 +5,11 @@ import type {
 } from "../types/connections/connections-model.js";
 import type { ConnectionsUpdateResult, UpdateConnectionsParams } from "../types/connections/connections-service.js";
 
+/**
+ * Device connections service contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface ConnectionsService<Transaction> {
     /**
      * Returns connections associated with devices

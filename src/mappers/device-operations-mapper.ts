@@ -7,6 +7,11 @@ import type {
 import type { DeviceOperationWrite } from "../types/device-operations/device-operations-model.js";
 import type { DeviceOperationItemsWrite } from "../types/device-operations/device-operation-items-model.js";
 
+/**
+ * Device operations mapper contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface DeviceOperationsMapper {
     /**
      * Serializes the requested device changes for persistence

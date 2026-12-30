@@ -7,6 +7,11 @@ import type {
 } from "../types/operations/operations-facade.js";
 import type { VersionedOperationsPage } from "../types/operations/operations-pagination.js";
 
+/**
+ * Operation history facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface OperationsFacade {
     /**
      * Returns a page of device operations with their items

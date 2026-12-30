@@ -8,6 +8,11 @@ import type {
     FtpOperationsFilter
 } from "../types/ftp-operations/ftp-operations-model.js";
 
+/**
+ * FTP operations service contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface FtpOperationsService<Transaction> {
     /**
      * Persists an operation in the queue

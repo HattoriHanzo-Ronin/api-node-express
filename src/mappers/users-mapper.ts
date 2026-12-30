@@ -6,6 +6,11 @@ import type {
     UsersMapperParams
 } from "../types/users/users-mapper.js";
 
+/**
+ * Users mapper contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface UsersMapper {
     /**
      * Maps persisted user data to the domain representation

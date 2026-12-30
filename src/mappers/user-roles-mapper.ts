@@ -2,6 +2,11 @@ import type { UserRolesMapperParams } from "../types/user-roles/user-roles-mappe
 import type { UserRole } from "../types/user-roles/user-roles-model.js";
 import type { UserAcl } from "../types/user-roles/user-roles-mapper.js";
 
+/**
+ * User roles mapper contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface UserRolesMapper {
     /**
      * Maps persistence roles to ACL data by user

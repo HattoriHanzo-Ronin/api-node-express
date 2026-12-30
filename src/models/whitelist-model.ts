@@ -6,6 +6,11 @@ import type {
     WhitelistKey
 } from "../types/whitelist/whitelist-model.js";
 
+/**
+ * Whitelist model contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface WhitelistModel<Transaction> {
     /**
      * Returns assigned and reserved router whitelist keys

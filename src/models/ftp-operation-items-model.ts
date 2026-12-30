@@ -10,6 +10,11 @@ import type {
     FtpOperationItemDestinationUpdate
 } from "../types/ftp-operations/ftp-operation-items-model.js";
 
+/**
+ * FTP operation items model contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface FtpOperationItemsModel<Transaction> {
     /**
      * Returns the items of the specified operations

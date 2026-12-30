@@ -1,6 +1,11 @@
 import type { UserCredentials } from "../types/users/users-model.js";
 import type { AuthRefreshParams, AuthSession } from "../types/auth/auth-facade.js";
 
+/**
+ * Authentication facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface AuthFacade {
     /**
      * Authenticates a user and creates a session

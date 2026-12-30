@@ -12,6 +12,11 @@ import type {
     UpdateDeviceFacadeParams
 } from "../types/devices/devices-facade.js";
 
+/**
+ * Devices facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface DevicesFacade {
     /**
      * Returns all devices

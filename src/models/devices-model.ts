@@ -10,6 +10,11 @@ import type {
     UpdateDeviceParams
 } from "../types/devices/devices-model.js";
 
+/**
+ * Devices model contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface DevicesModel<Transaction> {
     /**
      * Returns all devices

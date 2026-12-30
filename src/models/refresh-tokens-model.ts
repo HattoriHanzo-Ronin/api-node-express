@@ -4,6 +4,11 @@ import type {
     RefreshToken
 } from "../types/refresh-tokens/refresh-tokens-model.js";
 
+/**
+ * Refresh tokens model contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface RefreshTokensModel<Transaction> {
     /**
      * Inserts a refresh token

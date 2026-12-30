@@ -1,5 +1,10 @@
 import type { FtpDomainEntry, FtpEntrySource } from "../types/ftp/ftp-mapper.js";
 
+/**
+ * FTP mapper contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface FtpMapper<SourceEntry> {
     /**
      * Maps entries to FTP sources

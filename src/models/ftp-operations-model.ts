@@ -7,6 +7,11 @@ import type {
     FtpOperationsFilter
 } from "../types/ftp-operations/ftp-operations-model.js";
 
+/**
+ * FTP operations model contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface FtpOperationsModel<Transaction> {
     /**
      * Returns an operation by its identifier

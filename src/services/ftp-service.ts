@@ -24,6 +24,11 @@ import type {
     FtpUploadRollbackResult
 } from "../types/ftp/ftp-service.js";
 
+/**
+ * FTP service contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface FtpService<MediaStream, DownloadStream, UploadFile, Thumbnail, SourceEntry> {
     /**
      * Returns whether a user session is active

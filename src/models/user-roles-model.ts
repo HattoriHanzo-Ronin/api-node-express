@@ -5,6 +5,11 @@ import type {
     UsersByIdParams
 } from "../types/user-roles/user-roles-model.js";
 
+/**
+ * User roles model contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface UserRolesModel<Transaction> {
     /**
      * Returns roles assigned to users

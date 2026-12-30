@@ -6,6 +6,11 @@ import type {
     UpdateConnectionsParams
 } from "../types/connections/connections-facade.js";
 
+/**
+ * Device connections facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface ConnectionsFacade<Transaction> {
     /**
      * Returns connections by device identifier

@@ -7,6 +7,11 @@ import type {
     DeviceOperationItemStatusUpdate
 } from "../types/device-operations/device-operation-items-model.js";
 
+/**
+ * Device operation items model contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface DeviceOperationItemsModel<Transaction> {
     /**
      * Returns items for the specified operations

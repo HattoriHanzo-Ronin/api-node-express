@@ -1,5 +1,5 @@
 /**
- * VNC gateway contract
+ * Socket gateway contract
  *
  * @author HattoriHanzo-Ronin
  */

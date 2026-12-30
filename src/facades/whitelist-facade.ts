@@ -1,5 +1,10 @@
 import type { AllowedDevice, WhitelistParams } from "../types/whitelist/whitelist-facade.js";
 
+/**
+ * Whitelist facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface WhitelistFacade {
     /**
      * Creates a whitelist entry and synchronizes the router

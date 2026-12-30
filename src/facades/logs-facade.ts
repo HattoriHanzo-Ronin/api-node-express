@@ -1,6 +1,11 @@
 import type { AuthUserParams } from "../types/auth/auth-facade.js";
 import type { GetLogsParams, LogsResult } from "../types/log-records/logs-facade.js";
 
+/**
+ * Logs facade contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface LogsFacade {
     /**
      * Returns available dates or a versioned log page for a logging service

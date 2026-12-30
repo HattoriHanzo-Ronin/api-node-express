@@ -1,5 +1,15 @@
-import type { LogDateListing, LogPageParams, LogServiceParams, VersionedLogPage } from "../types/log-records/logs-service.js";
+import type {
+    LogDateListing,
+    LogPageParams,
+    LogServiceParams,
+    VersionedLogPage
+} from "../types/log-records/logs-service.js";
 
+/**
+ * Logs service contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface LogsService {
     /**
      * Returns available UTC dates for a logging service, newest first, and the version of its files

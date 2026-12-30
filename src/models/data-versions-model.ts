@@ -5,6 +5,11 @@ import type {
     DataVersionIds
 } from "../types/data-versions/data-versions-model.js";
 
+/**
+ * Data versions model contract
+ *
+ * @author HattoriHanzo-Ronin
+ */
 export default interface DataVersionsModel<Transaction> {
     /**
      * Returns a data version by its resource identifier
