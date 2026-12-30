@@ -93,6 +93,11 @@ export default class DefaultUsersService<Transaction> implements UsersService<Tr
     }
 
     async delete(params: DeleteUserParams<Transaction>) {
-        return this.dependencies.usersModel.delete(params);
+        try {
+            return await this.dependencies.usersModel.delete(params);
+        } catch (err) {
+            this.dependencies.entityError(err);
+            throw err;
+        }
     }
 }

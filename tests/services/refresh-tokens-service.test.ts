@@ -37,7 +37,10 @@ describe("RefreshTokensService", () => {
 
         it("should fail if user does not exist", async () => {
             refreshTokensModel.insert.mockRejectedValue(
-                Object.assign(new DatabaseError("database failure", 0, "error"), { code: "23503" })
+                Object.assign(new DatabaseError("database failure", 0, "error"), {
+                    code: "23503",
+                    constraint: "refresh_tokens_user_id_fk"
+                })
             );
             await expect(refreshTokensService.create({ userId: "1", token: "refresh-token" })).rejects.toThrow(
                 "El usuario no existe"
@@ -48,7 +51,7 @@ describe("RefreshTokensService", () => {
             refreshTokensModel.insert.mockRejectedValue(
                 Object.assign(new DatabaseError("User is inactive", 0, "error"), {
                     code: "23514",
-                    constraint: "refresh_tokens_user_active"
+                    constraint: "refresh_tokens_user_active_check"
                 })
             );
 

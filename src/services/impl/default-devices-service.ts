@@ -76,6 +76,11 @@ export default class DefaultDevicesService<Transaction> implements DevicesServic
     }
 
     async delete(params: DeleteDeviceParams<Transaction>) {
-        return this.dependencies.devicesModel.delete(params);
+        try {
+            return await this.dependencies.devicesModel.delete(params);
+        } catch (err) {
+            this.dependencies.entityError(err);
+            throw err;
+        }
     }
 }

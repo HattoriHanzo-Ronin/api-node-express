@@ -5,7 +5,7 @@ const FTP_OPERATIONS_COLUMNS = {
         [
             { name: "parent_id", cast: "uuid" },
             { name: "user_id", cast: "uuid" },
-            { name: "type", cast: "ftp_operation_type" }
+            { name: "type", cast: "ftp_operation_type_enum" }
         ],
         "ftp_operations"
     )
