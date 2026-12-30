@@ -55,6 +55,7 @@ export default class RouterCpanelClient implements RouterCpanel {
 
     private async request<Result>({ path, method, body }: RouterCpanelRequestParams): Promise<Result | undefined> {
         const url = new URL(path, this.routerCpanelServiceUrl);
+        const password = "routerPassword" in body && typeof body.routerPassword === "string" ? body.routerPassword : "";
         let response: Response;
         try {
             response = await fetch(url, {
@@ -63,8 +64,6 @@ export default class RouterCpanelClient implements RouterCpanel {
                 body: JSON.stringify(body)
             });
         } catch (error) {
-            const password =
-                "routerPassword" in body && typeof body.routerPassword === "string" ? body.routerPassword : "";
             RouterCpanelClient.LOGGER.error({
                 event: LOG_EVENT.routerCpanelConnectionFailed,
                 message: "Router panel service connection failed",
@@ -82,11 +81,30 @@ export default class RouterCpanelClient implements RouterCpanel {
             return response.status === 204 ? undefined : ((await response.json()) as Result);
         }
 
-        const { message, code }: Partial<ApiErrorResponse> = await response.json().catch(() => ({}));
+        let result: Partial<ApiErrorResponse> = {};
+        let cause: unknown;
+        try {
+            result = await response.json();
+            if (!result || typeof result.code !== "string" || typeof result.message !== "string") {
+                throw new Error("Router panel service returned an invalid error payload", { cause: result });
+            }
+        } catch (error) {
+            result = {};
+            cause = error;
+            RouterCpanelClient.LOGGER.error({
+                event: LOG_EVENT.routerCpanelConnectionFailed,
+                message: "Router panel service returned an invalid error response",
+                context: `Method: ${method}\nRoute: ${path}\nHTTP status: ${response.status}`,
+                error,
+                redact: [password]
+            });
+        }
+
         throw new ApiError({
-            message: message ?? "No se ha podido gestionar la sesión del panel de router",
+            message: result.message ?? "No se ha podido gestionar la sesión del panel de router",
             status: response.status,
-            apiError: code ?? routerCpanelSessionFailed
+            apiError: result.code ?? routerCpanelSessionFailed,
+            cause
         });
     }
 }
