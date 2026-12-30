@@ -26,9 +26,11 @@ export default class DefaultLogsFacade implements LogsFacade {
     async getLogs({ authUser, ...params }: GetLogsParams) {
         this.authorizeRead({ authUser });
         const { service, date, page, level } = params;
+        let dateUnavailable = false;
         try {
             const { logsService } = this.dependencies;
             const { dates, version } = await logsService.listLogDates({ service });
+            dateUnavailable = date !== undefined && !dates.includes(date);
             this.watch({ service, version });
             const data = date === undefined ? dates : await logsService.readLogPage({ ...params, date });
             return { version, data };
@@ -37,20 +39,25 @@ export default class DefaultLogsFacade implements LogsFacade {
                 throw error;
             }
 
+            const notFound = error instanceof Error && "code" in error && error.code === "ENOENT";
+            if (!notFound || !dateUnavailable) {
+                DefaultLogsFacade.LOGGER.error({
+                    event: LOG_EVENT.logsReadFailed,
+                    message: "Failed to read local logs",
+                    context: `Service: ${service}${date ? `\nDate: ${date}\nPage: ${page ?? 1}\nLevel: ${level ?? "all"}` : ""}`,
+                    error
+                });
+            }
+
             ApiError.handle([
                 {
-                    condition: error instanceof Error && "code" in error && error.code === "ENOENT",
+                    condition: notFound && dateUnavailable,
                     message: "No se encontraron registros",
                     status: 404,
-                    apiError: logsNotFound
+                    apiError: logsNotFound,
+                    cause: error
                 }
             ]);
-            DefaultLogsFacade.LOGGER.error({
-                event: LOG_EVENT.logsReadFailed,
-                message: "Failed to read local logs",
-                context: `Service: ${service}${date ? `\nDate: ${date}\nPage: ${page ?? 1}\nLevel: ${level ?? "all"}` : ""}`,
-                error
-            });
             throw new ApiError({
                 message: "No se pudieron leer los registros",
                 apiError: logsReadFailed,

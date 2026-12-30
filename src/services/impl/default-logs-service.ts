@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants, type Dirent } from "node:fs";
-import { lstat, open, readdir, stat } from "node:fs/promises";
+import { lstat, open, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { LOG_LEVELS, LOG_PAGE_SIZE, LOG_SERVICES } from "../../config/log-services.js";
 import API_ERROR from "../../config/errors.js";
@@ -33,7 +33,10 @@ export default class DefaultLogsService implements LogsService {
     private readonly dependencies: LogsServiceDependencies;
 
     constructor({ logDirectory, logServicesDirectory }: LogsServiceDependencies) {
-        this.dependencies = { logDirectory: resolve(logDirectory), logServicesDirectory: resolve(logServicesDirectory) };
+        this.dependencies = {
+            logDirectory: resolve(logDirectory),
+            logServicesDirectory: resolve(logServicesDirectory)
+        };
     }
 
     async listLogDates({ service }: LogServiceParams) {
@@ -103,17 +106,7 @@ export default class DefaultLogsService implements LogsService {
 
     private async findLogDates({ service }: LogServiceParams): Promise<string[]> {
         const directory = this.getServiceDirectory({ service });
-        let months: Dirent[];
-        try {
-            months = await readdir(directory, { withFileTypes: true });
-        } catch (error) {
-            if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-                await stat(dirname(directory));
-                return [];
-            }
-
-            throw error;
-        }
+        const months = await readdir(directory, { withFileTypes: true });
 
         const dates: string[] = [];
         for (const month of months) {
