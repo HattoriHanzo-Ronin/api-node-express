@@ -306,6 +306,27 @@ describe("ThumbnailService queue", () => {
         );
     });
 
+    it("preserves both resource read failures in one warning and continues generating thumbnails", async () => {
+        const primary = Object.assign(new Error("cgroup v2 permission denied"), { code: "EACCES" });
+        const legacy = Object.assign(new Error("cgroup v1 is unavailable"), { code: "ENOENT" });
+        mockReadFile.mockImplementation(async (file: string) => {
+            throw file.endsWith("cpu.stat") ? primary : legacy;
+        });
+        service.registerBatch({ id: "batch-1", userId: "user-1", files: [{ id: "first", size: 1 }] });
+        const pending = service.create({ id: "first", batchId: "batch-1" });
+        await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledOnce());
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                event: "thumbnail.scheduler.resources_unavailable",
+                error: expect.objectContaining({ cause: { v2: primary, v1: legacy } })
+            })
+        );
+        complete(childProcesses[0]);
+        await expect(pending).resolves.toBeInstanceOf(Buffer);
+        await vi.advanceTimersByTimeAsync(0);
+    });
+
     it.each(["v1", "v2"])("samples resources with unlimited memory on cgroup %s", async (version) => {
         mockReadFile.mockImplementation(async (file: string) => {
             const files: Record<string, string> =
