@@ -39,6 +39,8 @@ export type Environment = Readonly<{
     ftpMediaSessionTimeout: number;
     ftpTransferSessionTimeout: number;
     ftpMaxUploadChunkSize: number;
+    ftpDownloadReadBufferSize: number;
+    ftpUploadWriteBufferSize: number;
     ftpMaxThumbnailSize: number;
     ftpDirectoryCheckTimeout: number;
     memoryCacheMaxSize: number;
