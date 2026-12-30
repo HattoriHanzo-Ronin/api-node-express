@@ -1,4 +1,6 @@
 const LOG_EVENT = Object.freeze({
+    loggerWriteFailed: "logger.write.failed",
+    loggerCleanupFailed: "logger.cleanup.failed",
     serviceStarted: "service.started",
     httpRequestFailed: "http.request.failed",
     thumbnailGenerationFailed: "thumbnail.generation.failed",
