@@ -1,10 +1,25 @@
-import { closeSync, openSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import {
+    closeSync,
+    openSync,
+    mkdtempSync,
+    mkdirSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+    existsSync,
+    unlinkSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("node:fs", async (importOriginal) => {
     const original = await importOriginal<typeof import("node:fs")>();
-    return { ...original, openSync: vi.fn(original.openSync), closeSync: vi.fn(original.closeSync) };
+    return {
+        ...original,
+        openSync: vi.fn(original.openSync),
+        closeSync: vi.fn(original.closeSync),
+        unlinkSync: vi.fn(original.unlinkSync)
+    };
 });
 const environment = vi.hoisted(() => {
     return {
@@ -193,12 +208,55 @@ describe("Logger", () => {
         );
     });
 
-    it("does not interrupt work when the log directory cannot be written", () => {
-        const file = path.join(directory, "file");
-        writeFileSync(file, "not a directory");
-        environment.logDirectory = file;
-        const logger = Logger.getLogger({ name: "test" });
-        expect(() => logger.info({ event: "test", message: "test" })).not.toThrow();
+    it("reports write failures to stderr without interrupting work or exposing secrets", () => {
+        const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+        try {
+            const file = path.join(directory, "file");
+            writeFileSync(file, "not a directory");
+            environment.logDirectory = file;
+            const logger = Logger.getLogger({ name: "test" });
+            stderr.mockClear();
+            expect(() => {
+                logger.error({ event: "test", message: "test", error: { password: "private-value", code: 4 } });
+            }).not.toThrow();
+            expect(stderr).toHaveBeenCalledOnce();
+            const record = JSON.parse(String(stderr.mock.calls[0][0]));
+            expect(record).toMatchObject({
+                level: "error",
+                source: "Logger",
+                event: "logger.write.failed",
+                context: "Source: test\nEvent: test",
+                error: {
+                    cause: { code: "ENOTDIR" },
+                    record: { event: "test", error: { password: "[redacted]", code: 4 } }
+                }
+            });
+            expect(String(stderr.mock.calls[0][0])).not.toContain("private-value");
+        } finally {
+            stderr.mockRestore();
+        }
+    });
+
+    it("records a failed retention cleanup once and preserves the original error", () => {
+        const oldDirectory = path.join(directory, "2025-01");
+        mkdirSync(oldDirectory);
+        const expired = path.join(oldDirectory, "2025-01-01.log");
+        writeFileSync(expired, "expired");
+        const error = Object.assign(new Error("Permission denied"), { code: "EACCES", syscall: "unlink" });
+        vi.mocked(unlinkSync).mockImplementationOnce(() => {
+            throw error;
+        });
+        expect(() => Logger.getLogger({ name: "test" })).not.toThrow();
+        const records = readFileSync(path.join(directory, "2026-01", "2026-01-04.log"), "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+        expect(records).toHaveLength(1);
+        expect(records[0]).toMatchObject({
+            event: "logger.cleanup.failed",
+            error: { message: "Permission denied", code: "EACCES", syscall: "unlink" }
+        });
+        expect(existsSync(expired)).toBe(true);
     });
 
     it("retains the original failure while redacting a supplied password", () => {
