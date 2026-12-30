@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import LogsController from "../../src/controllers/logs-controller.js";
@@ -35,9 +35,8 @@ const RECORDS = Array.from({ length: 12 }, (_, index) => {
     };
 });
 
-vi.mock("../../src/utils/logger/logger.js", () => ({
-    default: { getLogger: () => ({ warn: vi.fn(), error: vi.fn() }) }
-}));
+const logger = vi.hoisted(() => ({ warn: vi.fn(), error: vi.fn() }));
+vi.mock("../../src/utils/logger/logger.js", () => ({ default: { getLogger: () => logger } }));
 vi.mock("../../src/config/environment.js", () => ({
     default: { protectedUsers: {}, socketMaxConnections: 300 }
 }));
@@ -180,6 +179,59 @@ describe("LogsRouter", () => {
         await expect(response.json()).resolves.toEqual({ error });
     });
 
+    it.each([
+        ["thumbnail-generator", "root"],
+        ["thumbnail-generator", "service"],
+        ["router-cpanel-service", "root"],
+        ["router-cpanel-service", "service"]
+    ])("records the original filesystem error when the %s log %s is missing", async (service, missing) => {
+        const servicesDirectory = join(directory, "services");
+        const unavailable = missing === "root" ? servicesDirectory : join(servicesDirectory, service);
+        const movedDirectory = join(directory, "services-unavailable");
+        await rename(unavailable, movedDirectory);
+        logger.error.mockClear();
+        try {
+            const response = await fetch(`${origin}?service=${service}`, { headers: ADMIN_HEADERS });
+            expect(response.status).toBe(500);
+            await expect(response.json()).resolves.toEqual({ error: "Unable to read local logs" });
+            expect(logger.error).toHaveBeenCalledExactlyOnceWith({
+                event: "logs.read.failed",
+                message: "Failed to read local logs",
+                context: `Service: ${service}`,
+                error: expect.objectContaining({
+                    code: "ENOENT",
+                    syscall: "scandir",
+                    path: join(servicesDirectory, service)
+                })
+            });
+        } finally {
+            await rename(movedDirectory, unavailable);
+        }
+    });
+
+    it("returns an empty list for an existing service directory without log files", async () => {
+        const serviceDirectory = join(directory, "services", "thumbnail-generator");
+        const movedDirectory = join(directory, "thumbnail-logs-backup");
+        await rename(serviceDirectory, movedDirectory);
+        await mkdir(serviceDirectory);
+        try {
+            const response = await fetch(`${origin}?service=thumbnail-generator`, { headers: ADMIN_HEADERS });
+            expect(response.status).toBe(200);
+            await expect(response.json()).resolves.toEqual([]);
+        } finally {
+            await rm(serviceDirectory, { recursive: true });
+            await rename(movedDirectory, serviceDirectory);
+        }
+    });
+
+    it("does not log a missing requested date as an unexpected read failure", async () => {
+        logger.error.mockClear();
+        const response = await fetch(`${origin}?service=main-api&date=2026-12-08`, { headers: ADMIN_HEADERS });
+        expect(response.status).toBe(404);
+        await expect(response.json()).resolves.toEqual({ error: "Logs not found" });
+        expect(logger.error).not.toHaveBeenCalled();
+    });
+
     it("returns method not allowed for an authenticated request that is not GET", async () => {
         const response = await fetch(origin, { method: "POST", headers: ADMIN_HEADERS });
         expect(response.status).toBe(405);
@@ -203,7 +255,11 @@ describe("LogsRouter", () => {
         expect(version).not.toBe(initialVersion);
         await expect(updated.json()).resolves.toEqual([DAY, "2026-12-09"]);
         await vi.waitFor(
-            () => expect(notify).toHaveBeenCalledExactlyOnceWith({ entity: "logs", data: { service: "main-api", version } }),
+            () =>
+                expect(notify).toHaveBeenCalledExactlyOnceWith({
+                    entity: "logs",
+                    data: { service: "main-api", version }
+                }),
             { timeout: 7_000 }
         );
 
