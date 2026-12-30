@@ -139,6 +139,13 @@ export default class DefaultFtpService implements FtpService<
             logMessage: "SFTP filesystem has insufficient storage"
         }
     } as const);
+    private static readonly THUMBNAIL_HANDLED_ERRORS = new Set([
+        "THUMBNAIL_REQUEST_CANCELLED",
+        "THUMBNAIL_GENERATION_TIMEOUT",
+        "THUMBNAIL_OUTPUT_TOO_LARGE",
+        "THUMBNAIL_MEDIA_INVALID",
+        "THUMBNAIL_GENERATION_FAILED"
+    ]);
     private readonly dependencies: FtpServiceDependencies<SftpClient>;
     private readonly transferSessions = new Map<string, FtpTransferState>();
     private readonly uploadFailures = new Map<string, FtpUploadFailure>();
@@ -260,6 +267,7 @@ export default class DefaultFtpService implements FtpService<
                                     remotePath,
                                     size,
                                     id,
+                                    ownerId: authUser.id,
                                     signal,
                                     batchId: registered ? batchId : undefined
                                 });
@@ -2184,6 +2192,7 @@ export default class DefaultFtpService implements FtpService<
         remotePath,
         size,
         id,
+        ownerId,
         signal,
         batchId
     }: FtpThumbnailParams): Promise<Buffer | null> {
@@ -2205,6 +2214,29 @@ export default class DefaultFtpService implements FtpService<
                 signal: AbortSignal.any([signal, AbortSignal.timeout(ftpMediaSessionTimeout)])
             });
             if (!response.ok) {
+                let error: unknown;
+                try {
+                    error = await response.json();
+                } catch (cause) {
+                    error = cause;
+                }
+
+                signal.throwIfAborted();
+                const handled =
+                    error !== null &&
+                    typeof error === "object" &&
+                    "code" in error &&
+                    typeof error.code === "string" &&
+                    DefaultFtpService.THUMBNAIL_HANDLED_ERRORS.has(error.code);
+                if (!handled) {
+                    DefaultFtpService.LOGGER.warn({
+                        event: backgroundFailed,
+                        message: "Thumbnail service returned an unexpected HTTP error",
+                        context: `User: ${ownerId}\nRequest: ${id}\nBatch: ${batchId ?? "unknown"}\nFile: ${remotePath}\nHTTP status: ${response.status}`,
+                        error
+                    });
+                }
+
                 return null;
             }
 
@@ -2657,6 +2689,12 @@ export default class DefaultFtpService implements FtpService<
         } catch (error) {
             const failedAt = Date.now();
             if (await client.exists(destinationPath)) {
+                DefaultFtpService.LOGGER.warn({
+                    event: sftpOperationFailed,
+                    message: "SFTP rename failed with an occupied destination",
+                    context: `Source: ${sourcePath}\nDestination: ${destinationPath}`,
+                    error
+                });
                 return true;
             }
 

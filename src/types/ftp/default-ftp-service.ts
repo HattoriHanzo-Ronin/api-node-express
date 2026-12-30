@@ -107,6 +107,7 @@ export type FtpThumbnailParams = Pick<FtpMediaState, "size" | "signal"> & {
     client: SftpClient;
     remotePath: string;
     id: string;
+    ownerId: string;
     batchId?: string;
 };
 
@@ -160,7 +161,8 @@ export type FtpDownloadEntriesParams = {
 };
 
 export type FtpDownloadEntry = { name: string; remotePath: string } & (
-    { type: "DIR" } | { type: "FILE"; size: number }
+    | { type: "DIR" }
+    | { type: "FILE"; size: number }
 );
 
 export type FtpRangeParams = { source?: string; size: number };
