@@ -1,6 +1,7 @@
 import { closeSync, mkdirSync, openSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import ENV from "../../config/environment.js";
+import LOG_EVENT from "../../config/log-events.js";
 import type { LogEvent, LoggerOptions, LogLevel } from "../../types/logger/logger.js";
 
 /**
@@ -107,9 +108,41 @@ export default class Logger {
             }
 
             writeFileSync(Logger.FILE.descriptor, `${JSON.stringify(record)}\n`);
-        } catch {
+        } catch (failure) {
             Logger.closeFile();
+            Logger.writeFallback({
+                event: LOG_EVENT.loggerWriteFailed,
+                message: "Failed to write log record",
+                context: `Source: ${this.source}\nEvent: ${event}`,
+                error: { cause: failure, record: { level, event, message, context, error } },
+                redact,
+                completeResult
+            });
         }
+    }
+
+    private static writeFallback({
+        event,
+        message,
+        context,
+        error,
+        redact = [],
+        completeResult = false
+    }: LogEvent): void {
+        try {
+            const seen = new WeakSet<object>();
+            const record = {
+                timestamp: new Date().toISOString(),
+                level: "error",
+                service: "main-api",
+                source: "Logger",
+                event,
+                message,
+                context,
+                error: Logger.sanitize(error, seen, redact, false, completeResult)
+            };
+            process.stderr.write(`${JSON.stringify(record)}\n`);
+        } catch {}
     }
 
     private static closeFile(): void {
@@ -203,7 +236,8 @@ export default class Logger {
         return result;
     }
 
-    private static cleanup({ directory: logDirectory, retentionWeeks }: LoggerOptions): void {
+    private static cleanup(options: LoggerOptions): void {
+        const { directory: logDirectory, retentionWeeks } = options;
         try {
             const now = new Date();
             const monday = Date.UTC(
@@ -238,7 +272,17 @@ export default class Logger {
                     rmdirSync(directory);
                 }
             }
-        } catch {}
+        } catch (error) {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+                return;
+            }
+
+            new Logger(options, "Logger").warn({
+                event: LOG_EVENT.loggerCleanupFailed,
+                message: "Failed to clean expired log files",
+                error
+            });
+        }
     }
 
     private static scheduleCleanup(options: LoggerOptions): void {
