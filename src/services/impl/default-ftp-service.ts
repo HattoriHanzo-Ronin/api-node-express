@@ -18,6 +18,7 @@ import type {
     FtpDownloadState,
     FtpDownloadCompletionParams,
     FtpTransferCancellationLog,
+    FtpTransferSessionParams,
     FtpChunkCounter,
     FtpThumbnailParams,
     FtpCopyEntryParams,
@@ -1364,13 +1365,8 @@ export default class DefaultFtpService implements FtpService<
                     }
 
                     DefaultFtpService.ensureUploadActive(session);
-                    const timeout = setTimeout(
-                        () => void this.expireTransfer({ id }).catch(DefaultFtpService.logBackgroundFailure),
-                        ftpTransferSessionTimeout
-                    );
-                    timeout.unref();
-                    session.timeout = timeout;
                     this.transferSessions.set(id, session);
+                    this.scheduleTransferExpiration({ id, session });
                     return { id, entries: resolvedEntries };
                 }
             });
@@ -1436,6 +1432,7 @@ export default class DefaultFtpService implements FtpService<
             destination?.destroy();
         };
         const upload = Promise.withResolvers<void>();
+        clearTimeout(session.timeout);
         session.activeUploads.add(upload.promise);
         entry.uploading = true;
         entry.uploaded = false;
@@ -1589,6 +1586,8 @@ export default class DefaultFtpService implements FtpService<
             if (destination) {
                 session.activeStreams.delete(destination);
             }
+
+            this.scheduleTransferExpiration({ id, session });
         }
     }
 
@@ -1716,23 +1715,18 @@ export default class DefaultFtpService implements FtpService<
                     return { id, totalBytes, entries: resolvedEntries };
                 }
             });
-            const timeout = setTimeout(
-                () => void this.expireTransfer({ id }).catch(DefaultFtpService.logBackgroundFailure),
-                ftpTransferSessionTimeout
-            );
-            timeout.unref();
             const session: FtpDownloadState = {
                 type: FTP_TRANSFER_TYPE.download,
                 dir,
                 ownerId: authUser.id,
                 startedAt,
-                timeout,
                 releaseLocks,
                 entries: downloadSession.entries,
                 completedEntries: new Set(),
                 activeDownloads: new Set()
             };
             this.transferSessions.set(id, session);
+            this.scheduleTransferExpiration({ id, session });
             if (!downloadSession.entries.some((entry) => entry.type === fileType)) {
                 releaseLocks!();
                 session.releaseLocks = undefined;
@@ -1796,6 +1790,7 @@ export default class DefaultFtpService implements FtpService<
             }
         };
         stream.once("close", onClose);
+        clearTimeout(session.timeout);
         session.activeDownloads.add(controller);
         try {
             await this.dependencies.ftpConnectionManager.execute({
@@ -1923,6 +1918,8 @@ export default class DefaultFtpService implements FtpService<
                 session.releaseLocks?.();
                 session.releaseLocks = undefined;
             }
+
+            this.scheduleTransferExpiration({ id, session });
         }
     }
 
@@ -2408,7 +2405,7 @@ export default class DefaultFtpService implements FtpService<
         return true;
     }
 
-    private static transferLogContext({ id, session }: Pick<FtpTransferCancellationLog, "id" | "session">): string {
+    private static transferLogContext({ id, session }: FtpTransferSessionParams): string {
         const upload = session.type === FTP_TRANSFER_TYPE.upload;
         const operationId = upload ? session.lifecycle?.operationId : undefined;
         return `User: ${session.ownerId}\n${upload ? "uploadId" : "downloadId"}: ${id}${operationId ? `\noperationId: ${operationId}` : ""}\nOperation: ${session.type.toLowerCase()}`;
@@ -2432,6 +2429,21 @@ export default class DefaultFtpService implements FtpService<
             message,
             context: `${DefaultFtpService.transferLogContext({ id, session })}\n${sizeLabel}: ${size} bytes\nDuration: ${performance.now() - session.startedAt} ms`
         });
+    }
+
+    private scheduleTransferExpiration({ id, session }: FtpTransferSessionParams): void {
+        const active =
+            session.type === FTP_TRANSFER_TYPE.upload ? session.activeUploads.size : session.activeDownloads.size;
+        if (this.transferSessions.get(id) !== session || session.cancelled || active) {
+            return;
+        }
+
+        clearTimeout(session.timeout);
+        session.timeout = setTimeout(
+            () => void this.expireTransfer({ id }).catch(DefaultFtpService.logBackgroundFailure),
+            ftpTransferSessionTimeout
+        );
+        session.timeout.unref();
     }
 
     private async expireTransfer({ id }: Pick<FtpTransferParams, "id">): Promise<void> {

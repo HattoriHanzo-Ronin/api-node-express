@@ -68,7 +68,7 @@ export type FtpDownloadState = {
     dir: string;
     ownerId: string;
     startedAt: number;
-    timeout: NodeJS.Timeout;
+    timeout?: NodeJS.Timeout;
     releaseLocks?: Release;
     entries: FtpDownloadManifestEntry[];
     completedEntries: Set<string>;
@@ -88,7 +88,9 @@ export type FtpTransferState = FtpUploadState | FtpDownloadState;
 
 export type FtpDownloadCompletionParams = { id: string; session: FtpDownloadState };
 
-export type FtpTransferCancellationLog = { id: string; session: FtpTransferState; message: string };
+export type FtpTransferSessionParams = { id: string; session: FtpTransferState };
+
+export type FtpTransferCancellationLog = FtpTransferSessionParams & { message: string };
 
 export type FtpMediaState = {
     size: number;
