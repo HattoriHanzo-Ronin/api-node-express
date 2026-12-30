@@ -143,7 +143,29 @@ describe("UsersService", () => {
         });
     });
 
+    it("preserves an unexpected primary key violation instead of reporting a duplicated username", async () => {
+        const error = Object.assign(new DatabaseError("duplicate identifier", 0, "error"), {
+            code: "23505",
+            constraint: "users_pk"
+        });
+        usersModel.insert.mockRejectedValue(error);
+        await expect(usersService.create({ clientTx: CLIENT_TX, user: USER })).rejects.toBe(error);
+    });
+
     describe("delete", () => {
+        it("reports a conflict when persisted FTP operations prevent deleting the user", async () => {
+            const error = Object.assign(new DatabaseError("user referenced by FTP operations", 0, "error"), {
+                code: "23503",
+                constraint: "ftp_operations_user_id_fk"
+            });
+            usersModel.delete.mockRejectedValue(error);
+            await expect(usersService.delete({ id: "1" })).rejects.toMatchObject({
+                code: "USER_HAS_FTP_OPERATIONS",
+                status: 409,
+                cause: error
+            });
+        });
+
         it("should delete user", async () => {
             usersModel.delete.mockResolvedValue({ id: "1" });
             const result = await usersService.delete({ id: "1" });
