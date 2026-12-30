@@ -84,6 +84,7 @@ const { jwtSecret, refreshJwtSecret } = SECRETS;
 const {
     connections: connectionsEntityError,
     devices: devicesEntityError,
+    deviceOperations: deviceOperationsEntityError,
     whitelist: whitelistEntityError,
     users: usersEntityError,
     refreshTokens: refreshTokensEntityError
@@ -144,7 +145,8 @@ const routerAutomation = RouterAutomation;
 const devicesMapper = new DefaultDevicesMapper({ routerAutomation });
 const routerCpanel = new RouterCpanelClient({ routerCpanelServiceUrl });
 const deviceOperationsService = new DefaultDeviceOperationsService({
-    deviceOperationsModel: DefaultDeviceOperationsModel
+    deviceOperationsModel: DefaultDeviceOperationsModel,
+    entityError: deviceOperationsEntityError
 });
 const deviceOperationItemsService = new DefaultDeviceOperationItemsService({
     deviceOperationItemsModel: DefaultDeviceOperationItemsModel

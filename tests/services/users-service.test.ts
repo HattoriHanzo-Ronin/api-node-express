@@ -99,7 +99,10 @@ describe("UsersService", () => {
 
         it("should fail if username already exists", async () => {
             usersModel.insert.mockRejectedValue(
-                Object.assign(new DatabaseError("database failure", 0, "error"), { code: "23505" })
+                Object.assign(new DatabaseError("database failure", 0, "error"), {
+                    code: "23505",
+                    constraint: "users_username_unique"
+                })
             );
             await expect(usersService.create({ clientTx: CLIENT_TX, user: USER })).rejects.toThrow(
                 "El nombre de usuario ya está en uso"
@@ -121,7 +124,10 @@ describe("UsersService", () => {
 
         it("should fail if username already exists", async () => {
             usersModel.update.mockRejectedValue(
-                Object.assign(new DatabaseError("database failure", 0, "error"), { code: "23505" })
+                Object.assign(new DatabaseError("database failure", 0, "error"), {
+                    code: "23505",
+                    constraint: "users_username_unique"
+                })
             );
             await expect(
                 usersService.update({ clientTx: CLIENT_TX, id: "1", data: { username: "updated" } })

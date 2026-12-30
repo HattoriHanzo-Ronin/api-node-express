@@ -14,29 +14,35 @@ import type {
  * @author HattoriHanzo-Ronin
  */
 export default class DefaultDeviceOperationsService<Transaction> implements DeviceOperationsService<Transaction> {
-    private readonly deviceOperationsModel: DeviceOperationsServiceDependencies<Transaction>["deviceOperationsModel"];
-
-    constructor({ deviceOperationsModel }: DeviceOperationsServiceDependencies<Transaction>) {
-        this.deviceOperationsModel = deviceOperationsModel;
-    }
+    constructor(private readonly dependencies: DeviceOperationsServiceDependencies<Transaction>) {}
 
     async getById(params: DeviceOperationRead<Transaction>) {
-        return this.deviceOperationsModel.getById(params);
+        return this.dependencies.deviceOperationsModel.getById(params);
     }
 
     async getAll(params: DeviceOperationsFilter) {
-        return this.deviceOperationsModel.getAll(params);
+        return this.dependencies.deviceOperationsModel.getAll(params);
     }
 
     async insert(params: DeviceOperationInsert<Transaction>) {
-        return this.deviceOperationsModel.insert(params);
+        try {
+            return await this.dependencies.deviceOperationsModel.insert(params);
+        } catch (err) {
+            this.dependencies.entityError(err);
+            throw err;
+        }
     }
 
     async getStatusForUpdate(params: DeviceOperationStatusRead<Transaction>) {
-        return this.deviceOperationsModel.getStatusForUpdate(params);
+        return this.dependencies.deviceOperationsModel.getStatusForUpdate(params);
     }
 
     async updateStatus(params: DeviceOperationStatusUpdate<Transaction>) {
-        return this.deviceOperationsModel.updateStatus(params);
+        try {
+            return await this.dependencies.deviceOperationsModel.updateStatus(params);
+        } catch (err) {
+            this.dependencies.entityError(err);
+            throw err;
+        }
     }
 }
