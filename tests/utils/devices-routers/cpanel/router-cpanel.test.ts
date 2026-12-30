@@ -39,6 +39,52 @@ describe("RouterCpanelClient", () => {
         );
     });
 
+    it("records an invalid upstream error response once and preserves its HTTP status and cause", async () => {
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>Bad gateway</html>", { status: 502 })));
+        const routerCpanel = new RouterCpanelClient({ routerCpanelServiceUrl: "http://router-cpanel-service:3000" });
+        await expect(routerCpanel.close({ sessionId: "session-id", ownerId: "user-id" })).rejects.toMatchObject({
+            code: "ROUTER_CPANEL_SESSION_FAILED",
+            status: 502,
+            cause: expect.any(SyntaxError)
+        });
+        expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+                event: "router.cpanel.connection.failed",
+                context: "Method: DELETE\nRoute: /sessions/session-id\nHTTP status: 502",
+                error: expect.any(SyntaxError)
+            })
+        );
+    });
+
+    it.each([null, { error: "Bad gateway" }])("records an unexpected JSON error payload (%s)", async (payload) => {
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(payload, { status: 502 })));
+        const routerCpanel = new RouterCpanelClient({ routerCpanelServiceUrl: "http://router-cpanel-service:3000" });
+        await expect(routerCpanel.close({ sessionId: "session-id", ownerId: "user-id" })).rejects.toMatchObject({
+            code: "ROUTER_CPANEL_SESSION_FAILED",
+            status: 502,
+            cause: expect.any(Error)
+        });
+        expect(logger.error).toHaveBeenCalledOnce();
+    });
+
+    it("propagates an error already identified by the service without logging it twice", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi
+                .fn()
+                .mockResolvedValue(
+                    Response.json({ code: "ROUTER_SESSION_FAILED", message: "Fallo del panel" }, { status: 500 })
+                )
+        );
+        const routerCpanel = new RouterCpanelClient({ routerCpanelServiceUrl: "http://router-cpanel-service:3000" });
+        await expect(routerCpanel.close({ sessionId: "session-id", ownerId: "user-id" })).rejects.toMatchObject({
+            code: "ROUTER_SESSION_FAILED",
+            message: "Fallo del panel",
+            status: 500
+        });
+        expect(logger.error).not.toHaveBeenCalled();
+    });
+
     it("should translate an unavailable internal service", async () => {
         const error = new Error("Connection refused");
         vi.stubGlobal("fetch", vi.fn().mockRejectedValue(error));
