@@ -551,6 +551,34 @@ describe("FtpService", () => {
             await ftpService.getThumbnails({ dir: "media", names: ["photo.PNG"], authUser, callback: vi.fn() });
         });
 
+        it("records an unexpected thumbnail HTTP failure and continues with the remaining files", async () => {
+            let requests = 0;
+            vi.stubGlobal(
+                "fetch",
+                vi.fn(async (url: string) => {
+                    if (url.endsWith("/batches")) {
+                        return new Response(null, { status: 204 });
+                    }
+
+                    requests += 1;
+                    return requests === 1 ? new Response("Bad gateway", { status: 502 }) : new Response(thumbnail);
+                })
+            );
+            const callback = vi.fn();
+            await ftpService.getThumbnails({ dir: "media", names: ["first.PNG", "second.PNG"], authUser, callback });
+            expect(callback).toHaveBeenCalledWith({ name: "first.PNG", thumbnail: null });
+            expect(callback).toHaveBeenCalledWith({ name: "second.PNG", thumbnail });
+            expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({
+                    message: "Thumbnail service returned an unexpected HTTP error",
+                    context: expect.stringMatching(
+                        /^User: user-id\nRequest: .*\nBatch: .*\nFile: media\/first.PNG\nHTTP status: 502$/
+                    ),
+                    error: expect.any(SyntaxError)
+                })
+            );
+        });
+
         it("leaves logging of generator HTTP errors to the generator", async () => {
             vi.stubGlobal(
                 "fetch",
@@ -1630,6 +1658,28 @@ describe("FtpService", () => {
             expect(mockClient.list).toHaveBeenCalledWith("files");
             expect(mockClient.rename).toHaveBeenCalledWith("files/file.txt", "files/renamed.txt");
             expect(execute).toHaveBeenCalledWith(expect.objectContaining({ pool: "interactive" }));
+        });
+
+        it("records the original rename error without changing destination resolution", async () => {
+            const error = new Error("Failure");
+            mockClient.list.mockResolvedValueOnce([]).mockResolvedValueOnce([{ name: "renamed.txt" }]);
+            mockClient.rename.mockReset().mockRejectedValueOnce(error).mockResolvedValue(undefined);
+            mockClient.exists.mockResolvedValue("-");
+            await expect(
+                ftpService.rename({
+                    dir: "files",
+                    entry: { name: "file.txt", type: "FILE" },
+                    newName: "renamed.txt",
+                    authUser
+                })
+            ).resolves.toEqual({ name: "renamed (1).txt", type: "FILE" });
+            expect(logger.warn).toHaveBeenCalledExactlyOnceWith({
+                event: "sftp.operation.failed",
+                message: "SFTP rename failed with an occupied destination",
+                context: "Source: files/file.txt\nDestination: files/renamed.txt",
+                error
+            });
+            expect(mockClient.rename).toHaveBeenCalledTimes(2);
         });
 
         it("should generate a copy name when new name already exists", async () => {
