@@ -166,6 +166,23 @@ describe("DevicesService", () => {
         });
     });
 
+    it.each(["update", "delete"] as const)("translates the active operation trigger on %s", async (method) => {
+        const error = Object.assign(new DatabaseError("active operation", 0, "error"), {
+            code: "23503",
+            constraint: "devices_active_operations_fk"
+        });
+        devicesModel[method].mockRejectedValue(error);
+        const result =
+            method === "update"
+                ? devicesService.update({ clientTx: {}, id: "device-1", data: { name: "Updated" } })
+                : devicesService.delete({ id: "device-1" });
+        await expect(result).rejects.toMatchObject({
+            code: "DEVICE_OPERATION_IN_PROGRESS",
+            status: 409,
+            cause: error
+        });
+    });
+
     describe("delete", () => {
         it("should delete device", async () => {
             devicesModel.delete.mockResolvedValue({ id: "device-1" });

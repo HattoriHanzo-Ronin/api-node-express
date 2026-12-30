@@ -60,6 +60,15 @@ describe("RefreshTokensService", () => {
             ).rejects.toMatchObject({ status: 401 });
         });
 
+        it("preserves an unknown foreign key violation instead of reporting a missing user", async () => {
+            const error = Object.assign(new DatabaseError("unexpected foreign key", 0, "error"), {
+                code: "23503",
+                constraint: "another_foreign_key"
+            });
+            refreshTokensModel.insert.mockRejectedValue(error);
+            await expect(refreshTokensService.create({ userId: "1", token: "refresh-token" })).rejects.toBe(error);
+        });
+
         it("should rethrow unexpected errors", async () => {
             refreshTokensModel.insert.mockRejectedValue(new Error("Database error"));
             await expect(refreshTokensService.create({ userId: "1", token: "refresh-token" })).rejects.toThrow(
