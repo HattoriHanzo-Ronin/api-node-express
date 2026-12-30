@@ -86,6 +86,8 @@ const {
     ftpMediaSessionTimeout,
     ftpTransferSessionTimeout,
     ftpMaxUploadChunkSize,
+    ftpDownloadReadBufferSize,
+    ftpUploadWriteBufferSize,
     ftpMaxThumbnailSize,
     thumbnailGeneratorUrl
 } = ENV;
@@ -1503,7 +1505,11 @@ export default class DefaultFtpService implements FtpService<
                         }
 
                         DefaultFtpService.ensureUploadActive(session);
-                        destination = client.createWriteStream(entry.remotePath, { flags: "r+", start: offset });
+                        destination = client.createWriteStream(entry.remotePath, {
+                            flags: "r+",
+                            start: offset,
+                            highWaterMark: ftpUploadWriteBufferSize
+                        });
                         session.activeStreams.add(destination);
                         const counter = DefaultFtpService.createChunkCounter({
                             entry,
@@ -1844,7 +1850,11 @@ export default class DefaultFtpService implements FtpService<
                         return;
                     }
 
-                    source = client.createReadStream(remotePath, { start: offset, end: entry.size - 1 });
+                    source = client.createReadStream(remotePath, {
+                        start: offset,
+                        end: entry.size - 1,
+                        highWaterMark: ftpDownloadReadBufferSize
+                    });
                     source.once("error", onSourceError);
                     source.once("close", onSourceClose);
                     body.pipe(stream);
