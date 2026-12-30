@@ -60,6 +60,8 @@ vi.mock("../../src/config/environment.js", () => ({
         ftpMediaSessionTimeout: 60_000,
         ftpTransferSessionTimeout: 15 * 60_000,
         ftpMaxUploadChunkSize: 0,
+        ftpDownloadReadBufferSize: 10 * 1024 * 1024,
+        ftpUploadWriteBufferSize: 50 * 1024 * 1024,
         ftpMaxThumbnailSize: 5 * 1024 * 1024
     }
 }));
@@ -2041,7 +2043,8 @@ describe("FtpService", () => {
             });
             expect(mockClient.createWriteStream).toHaveBeenCalledWith("upload/new/images (2)/photo.jpg", {
                 flags: "r+",
-                start: 0
+                start: 0,
+                highWaterMark: 50 * 1024 * 1024
             });
             await expect(ftpService.completeUpload({ id: session.id, authUser })).resolves.toEqual({
                 dir: "upload/new"
@@ -2149,7 +2152,8 @@ describe("FtpService", () => {
             });
             expect(mockClient.createWriteStream).toHaveBeenCalledWith("upload/file (1).txt", {
                 flags: "r+",
-                start: 0
+                start: 0,
+                highWaterMark: 50 * 1024 * 1024
             });
             expect(mockClient.rename).not.toHaveBeenCalled();
         });
@@ -2181,7 +2185,8 @@ describe("FtpService", () => {
             });
             expect(mockClient.createWriteStream).toHaveBeenCalledWith("upload/file (1).txt", {
                 flags: "r+",
-                start: 0
+                start: 0,
+                highWaterMark: 50 * 1024 * 1024
             });
             await ftpService.cancelTransfer({ id: session.id, authUser });
         });
@@ -2224,7 +2229,8 @@ describe("FtpService", () => {
             const [remotePath] = mockClient.createWriteStream.mock.calls[0];
             expect(mockClient.createWriteStream).toHaveBeenNthCalledWith(2, remotePath, {
                 flags: "r+",
-                start: 5
+                start: 5,
+                highWaterMark: 50 * 1024 * 1024
             });
             await expect(ftpService.completeUpload({ id: session.id, authUser })).resolves.toEqual({ dir: "upload" });
         });
@@ -2786,7 +2792,11 @@ describe("FtpService", () => {
             const chunks: Buffer[] = [];
             stream.on("data", (chunk) => chunks.push(chunk));
             await ftpService.download({ id: session.id, entryPath: "docs/nested.txt", offset: 2, authUser, stream });
-            expect(mockClient.createReadStream).toHaveBeenCalledWith("files/docs/nested.txt", { start: 2, end: 5 });
+            expect(mockClient.createReadStream).toHaveBeenCalledWith("files/docs/nested.txt", {
+                start: 2,
+                end: 5,
+                highWaterMark: 10 * 1024 * 1024
+            });
             expect(stream.setHeader).toHaveBeenCalledWith("Content-Length", 4);
             expect(Buffer.concat(chunks).toString()).toBe("sted");
             await ftpService.cancelTransfer({ id: session.id, authUser });

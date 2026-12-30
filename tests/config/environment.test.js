@@ -38,6 +38,8 @@ const validEnvironment = {
     FTP_MEDIA_SESSION_TIMEOUT: "60000",
     FTP_TRANSFER_SESSION_TIMEOUT: "1800000",
     FTP_MAX_UPLOAD_CHUNK_SIZE: "0",
+    FTP_DOWNLOAD_READ_BUFFER_SIZE: "10485760",
+    FTP_UPLOAD_WRITE_BUFFER_SIZE: "52428800",
     FTP_MAX_THUMBNAIL_SIZE: "5242880",
     FTP_DIRECTORY_CHECK_TIMEOUT: "5000",
     MEMORY_CACHE_MAX_SIZE: "2147483648",
@@ -80,6 +82,8 @@ describe("environment", () => {
             ftpThumbnailPoolMin: 0,
             ftpThumbnailPoolMax: 1,
             ftpMaxUploadChunkSize: 0,
+            ftpDownloadReadBufferSize: 10485760,
+            ftpUploadWriteBufferSize: 52428800,
             ftpTransferPoolMax: 4,
             jwtAccessTokenExpiresIn: "30min",
             memoryCacheMaxSize: 2147483648,
@@ -114,6 +118,8 @@ describe("environment", () => {
         "SFTP_MONITOR_MAX_EVENTS",
         "SFTP_MONITOR_MAX_MESSAGE_BYTES",
         "SFTP_MONITOR_PROBE_TIMEOUT",
+        "FTP_DOWNLOAD_READ_BUFFER_SIZE",
+        "FTP_UPLOAD_WRITE_BUFFER_SIZE",
         "LOG_CLEANUP_WEEKDAY",
         "LOG_CLEANUP_HOUR"
     ])("should require %s", async (key) => {
@@ -144,7 +150,13 @@ describe("environment", () => {
         ["LOG_CLEANUP_WEEKDAY", ""],
         ["LOG_CLEANUP_HOUR", "24"],
         ["LOG_CLEANUP_HOUR", ""],
-        ["SFTP_MONITOR_MAX_EVENTS", "0"]
+        ["SFTP_MONITOR_MAX_EVENTS", "0"],
+        ["FTP_DOWNLOAD_READ_BUFFER_SIZE", "0"],
+        ["FTP_DOWNLOAD_READ_BUFFER_SIZE", "-1"],
+        ["FTP_DOWNLOAD_READ_BUFFER_SIZE", "1.5"],
+        ["FTP_UPLOAD_WRITE_BUFFER_SIZE", "0"],
+        ["FTP_UPLOAD_WRITE_BUFFER_SIZE", "-1"],
+        ["FTP_UPLOAD_WRITE_BUFFER_SIZE", "1.5"]
     ])("rejects invalid %s: %s", async (key, value) => {
         setEnvironment({ ...validEnvironment, [key]: value });
         await expect(import("../../src/config/environment.js")).rejects.toMatchObject({
