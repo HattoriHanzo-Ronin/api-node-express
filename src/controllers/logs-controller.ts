@@ -29,9 +29,11 @@ export default class LogsController {
     getLogs: LogsHandler = async ({ query, headers, user: authUser }, res) => {
         const knownVersion = headers["if-none-match"]?.match(/^"([^"]+)"$/)?.[1];
         try {
-            const { service, date, page, level } = validateData(query, logQuerySchema);
+            const { service, date, page, level, event } = validateData(query, logQuerySchema);
             const { version, data } = await this.logsFacade.getLogs(
-                date === undefined ? { authUser, service } : { authUser, service, date, page, level, knownVersion }
+                date === undefined
+                    ? { authUser, service }
+                    : { authUser, service, date, page, level, event, knownVersion }
             );
             res.set("Data-Version", version);
             if (data === null) {

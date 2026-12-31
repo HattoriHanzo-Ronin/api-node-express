@@ -10,8 +10,13 @@ export type IndexedLogLine = {
     lineNumber: number;
     timestamp: string;
     level: LogLevel;
+    event: string;
 };
 
 export type LogFileSnapshot = { file: FileHandle; size: number; logFile: LogFileParams };
-export type LogLineIndexParams = LogFileSnapshot & Pick<LogPageParams, "level">;
+export type LogLineIndexParams = LogFileSnapshot & Pick<LogPageParams, "level" | "event">;
 export type IndexedLogRecordParams = Pick<LogFileSnapshot, "file" | "logFile"> & { line: IndexedLogLine };
+
+export type LogFileMetadata = { date: string; version: string };
+export type LogFilesMetadata = { files: LogFileMetadata[]; version: string };
+export type LogEventIndex = { version: string; events: readonly string[] };

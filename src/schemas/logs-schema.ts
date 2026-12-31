@@ -20,8 +20,11 @@ const LOG_QUERY_SCHEMA = z
                     .max(Math.floor(Number.MAX_SAFE_INTEGER / LOG_PAGE_SIZE))
             )
             .optional(),
-        level: z.enum(LOG_LEVELS, invalidEnum(Object.values(LOG_LEVELS))).optional()
+        level: z.enum(LOG_LEVELS, invalidEnum(Object.values(LOG_LEVELS))).optional(),
+        event: z.string(typeRequired).min(1).optional()
     })
-    .refine(({ date, page, level }) => date !== undefined || (page === undefined && level === undefined));
+    .refine(({ date, page, level, event }) => {
+        return date !== undefined || (page === undefined && level === undefined && event === undefined);
+    });
 
 export default LOG_QUERY_SCHEMA;

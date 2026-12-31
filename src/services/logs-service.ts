@@ -12,10 +12,10 @@ import type {
  */
 export default interface LogsService {
     /**
-     * Returns available UTC dates for a logging service, newest first, and the version of its files
+     * Returns available UTC dates with their recorded events and the service version
      *
      * @param params.service Logging service
-     * @returns Log dates in YYYY-MM-DD format and service version
+     * @returns Log dates in YYYY-MM-DD format newest first, unique event names and service version
      */
     listLogDates(params: LogServiceParams): Promise<LogDateListing>;
 
@@ -34,6 +34,7 @@ export default interface LogsService {
      * @param params.date UTC log date
      * @param [params.page] Page number starting at one
      * @param [params.level] Log level filter
+     * @param [params.event] Exact event name filter
      * @param [params.knownVersion] Previously read version
      * @returns Log page and version or null when unchanged
      */
