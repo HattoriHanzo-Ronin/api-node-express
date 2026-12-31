@@ -26,7 +26,7 @@ const RECORDS = Array.from({ length: 12 }, (_, index) => {
     return {
         timestamp: `${DAY}T00:00:${String(index).padStart(2, "0")}.000Z`,
         source: "Test",
-        event: "test",
+        event: index === 11 ? "test.beta" : "test.alpha",
         service: "main-api",
         level: index % 2 === 0 ? "info" : "warn",
         message: `Record ${index}`,
@@ -58,16 +58,19 @@ describe("LogsRouter", () => {
         const logsMonth = join(mainLogDirectory, "2026-12");
         const thumbnailMonth = join(logServicesDirectory, "thumbnail-generator", "2026-12");
         const routerMonth = join(logServicesDirectory, "router-cpanel-service", "2026-12");
+        const springMonth = join(logServicesDirectory, "api-spring", "2026-12");
         await Promise.all([
             mkdir(logsMonth, { recursive: true }),
             mkdir(thumbnailMonth, { recursive: true }),
-            mkdir(routerMonth, { recursive: true })
+            mkdir(routerMonth, { recursive: true }),
+            mkdir(springMonth, { recursive: true })
         ]);
         await Promise.all([
             writeFile(join(logsMonth, `${DAY}.log`), RECORDS.map((record) => JSON.stringify(record)).join("\n") + "\n"),
             writeFile(join(logsMonth, "2026-12-09.log"), ""),
             writeFile(join(logsMonth, "2026-12-99.log"), ""),
             writeFile(join(routerMonth, `${DAY}.log`), "Invalid JSON\n"),
+            writeFile(join(springMonth, `${DAY}.log`), JSON.stringify({ ...RECORDS[0], service: "api-spring" }) + "\n"),
             writeFile(
                 join(thumbnailMonth, `${DAY}.log`),
                 JSON.stringify({ ...RECORDS[0], service: "thumbnail-generator" }) + "\n"
@@ -116,21 +119,50 @@ describe("LogsRouter", () => {
         expect(response.status).toBe(403);
     });
 
-    it("lists available dates newest first and reads the selected service folder", async () => {
+    it("lists available dates newest first", async () => {
         const response = await fetch(`${origin}?service=main-api`, { headers: ADMIN_HEADERS });
         expect(response.status).toBe(200);
         expect(response.headers.get("ETag")).toBeNull();
         expect(response.headers.get("Cache-Control")).toBe("no-store");
-        await expect(response.json()).resolves.toEqual([DAY, "2026-12-09"]);
+        await expect(response.json()).resolves.toEqual([
+            { date: DAY, events: ["test.alpha", "test.beta"] },
+            { date: "2026-12-09", events: [] }
+        ]);
+    });
 
-        const thumbnailResponse = await fetch(`${origin}?service=thumbnail-generator&date=${DAY}`, {
-            headers: ADMIN_HEADERS
-        });
-        await expect(thumbnailResponse.json()).resolves.toEqual({
-            records: [{ ...RECORDS[0], service: "thumbnail-generator" }],
-            nextPage: null,
-            totalPages: 1
-        });
+    it.each(["thumbnail-generator", "api-spring"])(
+        "reads dates and records from the %s service folder",
+        async (service) => {
+            const dates = await fetch(`${origin}?service=${service}`, { headers: ADMIN_HEADERS });
+            expect(dates.status).toBe(200);
+            expect(dates.headers.get("Data-Version")).toMatch(/^[a-f0-9]{64}$/);
+            await expect(dates.json()).resolves.toEqual([{ date: DAY, events: ["test.alpha"] }]);
+
+            const response = await fetch(`${origin}?service=${service}&date=${DAY}`, { headers: ADMIN_HEADERS });
+            expect(response.status).toBe(200);
+            expect(response.headers.get("ETag")).toMatch(/^".+"$/);
+            await expect(response.json()).resolves.toEqual({
+                records: [{ ...RECORDS[0], service }],
+                nextPage: null,
+                totalPages: 1
+            });
+        }
+    );
+
+    it("reads the selected day without parsing unrelated daily log files", async () => {
+        const unrelated = join(directory, "services", "api-spring", "2026-12", "2026-12-09.log");
+        await writeFile(unrelated, "Invalid JSON\n");
+        try {
+            const response = await fetch(`${origin}?service=api-spring&date=${DAY}`, { headers: ADMIN_HEADERS });
+            expect(response.status).toBe(200);
+            await expect(response.json()).resolves.toEqual({
+                records: [{ ...RECORDS[0], service: "api-spring" }],
+                nextPage: null,
+                totalPages: 1
+            });
+        } finally {
+            await rm(unrelated);
+        }
     });
 
     it("keeps pagination, ETags, level filtering and structured records", async () => {
@@ -168,8 +200,69 @@ describe("LogsRouter", () => {
         });
     });
 
+    it("filters events before paginating and combines them with the level filter", async () => {
+        const url = `${origin}?service=main-api&date=${DAY}&event=test.alpha`;
+        const matches = RECORDS.toReversed().filter(({ event }) => event === "test.alpha");
+        const first = await fetch(url, { headers: ADMIN_HEADERS });
+        expect(first.status).toBe(200);
+        await expect(first.json()).resolves.toEqual({ records: matches.slice(0, 10), nextPage: 2, totalPages: 2 });
+
+        const second = await fetch(`${url}&page=2`, { headers: ADMIN_HEADERS });
+        await expect(second.json()).resolves.toEqual({ records: matches.slice(10), nextPage: null, totalPages: 2 });
+
+        const filtered = await fetch(`${url}&level=warn`, { headers: ADMIN_HEADERS });
+        await expect(filtered.json()).resolves.toEqual({
+            records: matches.filter(({ level }) => level === "warn"),
+            nextPage: null,
+            totalPages: 1
+        });
+
+        const unknown = await fetch(`${origin}?service=main-api&date=${DAY}&event=unknown`, { headers: ADMIN_HEADERS });
+        expect(unknown.status).toBe(200);
+        await expect(unknown.json()).resolves.toEqual({ records: [], nextPage: null, totalPages: 0 });
+    });
+
+    it("keeps event filters in the page ETag", async () => {
+        const url = `${origin}?service=main-api&date=${DAY}`;
+        const initial = await fetch(url, { headers: ADMIN_HEADERS });
+        const initialEtag = initial.headers.get("ETag")!;
+        await initial.json();
+        const filtered = await fetch(`${url}&event=test.alpha`, {
+            headers: { ...ADMIN_HEADERS, "If-None-Match": initialEtag }
+        });
+        expect(filtered.status).toBe(200);
+        const etag = filtered.headers.get("ETag")!;
+        expect(etag).not.toBe(initialEtag);
+        await filtered.json();
+        const unchanged = await fetch(`${url}&event=test.alpha`, {
+            headers: { ...ADMIN_HEADERS, "If-None-Match": etag }
+        });
+        expect(unchanged.status).toBe(304);
+        expect(unchanged.headers.get("ETag")).toBe(etag);
+    });
+
+    it("refreshes the per-day event catalog and accepts exact event names with reserved characters", async () => {
+        const event = 'test:"quoted"/event';
+        const record = { ...RECORDS[0], service: "api-spring", event };
+        await appendFile(
+            join(directory, "services", "api-spring", "2026-12", `${DAY}.log`),
+            JSON.stringify(record) + "\n"
+        );
+        const dates = await fetch(`${origin}?service=api-spring`, { headers: ADMIN_HEADERS });
+        await expect(dates.json()).resolves.toEqual([{ date: DAY, events: ["test.alpha", event] }]);
+        const response = await fetch(`${origin}?service=api-spring&date=${DAY}&event=${encodeURIComponent(event)}`, {
+            headers: ADMIN_HEADERS
+        });
+        expect(response.status).toBe(200);
+        expect(response.headers.get("ETag")).toMatch(/^"[a-f0-9]{64}"$/);
+        await expect(response.json()).resolves.toEqual({ records: [record], nextPage: null, totalPages: 1 });
+    });
+
     it.each([
         ["service=main-api&level=warn", 400, "Invalid log query"],
+        ["service=main-api&event=test.alpha", 400, "Invalid log query"],
+        [`service=main-api&date=${DAY}&event=`, 400, "Invalid log query"],
+        [`service=main-api&date=${DAY}&event=test.alpha&event=test.beta`, 400, "Invalid log query"],
         ["service=main-api&date=2026-02-30", 400, "Invalid log query"],
         ["service=main-api&date=2026-12-08", 404, "Logs not found"],
         [`service=router-cpanel-service&date=${DAY}`, 500, "Unable to read local logs"]
@@ -240,6 +333,8 @@ describe("LogsRouter", () => {
     });
 
     it("publishes the new service version when a log file grows", async () => {
+        logsFacade.stopWatching();
+        notify.mockClear();
         const url = `${origin}?service=main-api`;
         const initial = await fetch(url, { headers: ADMIN_HEADERS });
         const initialVersion = initial.headers.get("Data-Version");
@@ -247,13 +342,16 @@ describe("LogsRouter", () => {
         await initial.json();
         await appendFile(
             join(directory, "api-node-express", "2026-12", `${DAY}.log`),
-            JSON.stringify(RECORDS[0]) + "\n"
+            JSON.stringify({ ...RECORDS[0], event: "sftp.operation.failed" }) + "\n"
         );
 
         const updated = await fetch(url, { headers: ADMIN_HEADERS });
         const version = updated.headers.get("Data-Version");
         expect(version).not.toBe(initialVersion);
-        await expect(updated.json()).resolves.toEqual([DAY, "2026-12-09"]);
+        await expect(updated.json()).resolves.toEqual([
+            { date: DAY, events: ["sftp.operation.failed", "test.alpha", "test.beta"] },
+            { date: "2026-12-09", events: [] }
+        ]);
         await vi.waitFor(
             () =>
                 expect(notify).toHaveBeenCalledExactlyOnceWith({
@@ -267,6 +365,10 @@ describe("LogsRouter", () => {
         await writeFile(join(directory, "api-node-express", "2026-12", `${nextDay}.log`), "");
         const latest = await fetch(url, { headers: ADMIN_HEADERS });
         expect(latest.headers.get("Data-Version")).not.toBe(version);
-        await expect(latest.json()).resolves.toEqual([nextDay, DAY, "2026-12-09"]);
+        await expect(latest.json()).resolves.toEqual([
+            { date: nextDay, events: [] },
+            { date: DAY, events: ["sftp.operation.failed", "test.alpha", "test.beta"] },
+            { date: "2026-12-09", events: [] }
+        ]);
     }, 10_000);
 });
