@@ -208,6 +208,8 @@ Collection endpoints keep their original response bodies and expose synchronizat
 
 FTP directory listings and applicable write responses expose a SHA-256 directory hash through `Data-Version`. `POST /ftp/copy` accepts the same `dir`, `entries` and `destination` fields as `POST /ftp/move` and returns the refreshed destination listing. Upload completion, directory creation, renaming and deletion also return refreshed listings. A move returns a JSON object with `origin` and `destination` listings and publishes directory changes for both.
 
+Users and their Role + Scope ACL are managed together through `/users`. Users, including limited administrators, can edit their own username and change their password through `/users/password` after verifying the current password. Administrator scope checks apply when updating other accounts. Direct own-password updates through `/users`, changes to the caller's own active state, and ACL edits by limited administrators remain forbidden.
+
 Refresh token rotation stores the replacement and consumes the previous token in one PostgreSQL transaction. Authentication is attached to each protected endpoint instead of being applied globally. Requests to existing protected routes without a valid bearer token return `AUTHENTICATION_REQUIRED`, while unknown paths reach the standard `ROUTE_NOT_FOUND` response.
 
 Clients create an authenticated socket session, then connect to `/events/:sessionId` and subscribe with their access token and the authorized entities they need:
