@@ -128,7 +128,13 @@ The thumbnail generator records a summary for each registered batch, including t
 
 Operation log context separates the operation type in `Operation` from its persisted identifier in `operationId`, when available. Upload and download sessions use `uploadId` and `downloadId`; persisted uploads include both `uploadId` and `operationId`. Device and whitelist logs include their persisted operation identifier when router actions are recorded. Context fields are separated by newlines. FTP recovery summaries include duration and an `Outcome` of `completed`, `rolled_back` or `cleaned`. Expired uploads are identified separately from requested cancellations in the log message.
 
-The API reads its own logs from `LOG_DIRECTORY`. Set `LOG_SERVICES_DIRECTORY` to the directory visible to the API that contains the `thumbnail-generator` and `router-cpanel-service` log directories. Mount each service's log directory there when running in containers.
+The API reads its own logs from `LOG_DIRECTORY`. Set `LOG_SERVICES_DIRECTORY` to the directory visible to the API that contains the `api-spring`, `thumbnail-generator` and `router-cpanel-service` log directories. Mount each service's log directory there when running in containers.
+
+`GET /api/logs?service=<service>` requires the `ADMIN` role and `ADMIN` scope. Supported services are `main-api`, `api-spring`, `thumbnail-generator` and `router-cpanel-service`. The response is an array of `{ date, events }` objects: UTC dates are ordered newest first, and each date contains its unique event names in alphabetical order. Empty daily files have an empty event array.
+
+Adding `date=YYYY-MM-DD` returns `{ records, nextPage, totalPages }`, with up to ten matching records per page, newest first. Optional `page`, `level` and `event` parameters require a date. The event filter matches the complete, case-sensitive event name and combines with the level filter before pagination. An unknown event returns an empty page.
+
+Successful queries include `Data-Version` for the service. Daily page responses also include an `ETag` specific to the file, page and filters; sending it in `If-None-Match` returns `304` when unchanged. Clients subscribed to the `logs` socket entity receive `{ entity: "logs", service, version }` when that service's log files change and can refresh the catalog or page. The socket subscription requires the same role and scope as the HTTP queries.
 
 Logs are appended to daily UTC files at `<LOG_DIRECTORY>/YYYY-MM/YYYY-MM-DD.log`. Retention removes files older than the configured number of completed UTC calendar weeks. Cleanup runs at startup and weekly at the UTC weekday (0 for Sunday through 6 for Saturday) and hour (0–23) configured for that service.
 
