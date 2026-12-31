@@ -171,7 +171,7 @@ export default class DefaultUsersFacade<Transaction> implements UsersFacade {
                                     condition:
                                         updatedUserRoles ||
                                         updatedUserScope ||
-                                        !this.allowedManage({ authUser, userRoles })
+                                        (!isSelf && !this.allowedManage({ authUser, userRoles }))
                                 });
                             }
                         },
