@@ -9,7 +9,7 @@ import Logger from "../../utils/logger/logger.js";
 import ApiError from "../../utils/error/api-error.js";
 
 const { admin } = USER_ROLE;
-const { aclPermissionDenied, logsNotFound, logsReadFailed } = API_ERROR;
+const { aclPermissionDenied, logsReadFailed } = API_ERROR;
 
 /**
  * Default logs facade
@@ -25,39 +25,30 @@ export default class DefaultLogsFacade implements LogsFacade {
 
     async getLogs({ authUser, ...params }: GetLogsParams) {
         this.authorizeRead({ authUser });
-        const { service, date, page, level } = params;
-        let dateUnavailable = false;
+        const { service, date, page, level, event } = params;
         try {
             const { logsService } = this.dependencies;
-            const { dates, version } = await logsService.listLogDates({ service });
-            dateUnavailable = date !== undefined && !dates.includes(date);
+            if (date === undefined) {
+                const { dates, version } = await logsService.listLogDates({ service });
+                this.watch({ service, version });
+                return { version, data: dates };
+            }
+
+            const version = await logsService.getVersion({ service });
+            const data = await logsService.readLogPage({ ...params, date });
             this.watch({ service, version });
-            const data = date === undefined ? dates : await logsService.readLogPage({ ...params, date });
             return { version, data };
         } catch (error) {
             if (error instanceof ApiError) {
                 throw error;
             }
 
-            const notFound = error instanceof Error && "code" in error && error.code === "ENOENT";
-            if (!notFound || !dateUnavailable) {
-                DefaultLogsFacade.LOGGER.error({
-                    event: LOG_EVENT.logsReadFailed,
-                    message: "Failed to read local logs",
-                    context: `Service: ${service}${date ? `\nDate: ${date}\nPage: ${page ?? 1}\nLevel: ${level ?? "all"}` : ""}`,
-                    error
-                });
-            }
-
-            ApiError.handle([
-                {
-                    condition: notFound && dateUnavailable,
-                    message: "No se encontraron registros",
-                    status: 404,
-                    apiError: logsNotFound,
-                    cause: error
-                }
-            ]);
+            DefaultLogsFacade.LOGGER.error({
+                event: LOG_EVENT.logsReadFailed,
+                message: "Failed to read local logs",
+                context: `Service: ${service}${date ? `\nDate: ${date}\nPage: ${page ?? 1}\nLevel: ${level ?? "all"}\nEvent: ${event ?? "all"}` : ""}`,
+                error
+            });
             throw new ApiError({
                 message: "No se pudieron leer los registros",
                 apiError: logsReadFailed,

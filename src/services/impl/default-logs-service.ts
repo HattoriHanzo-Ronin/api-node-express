@@ -12,9 +12,12 @@ import type {
     IndexedLogRecordParams,
     LogFileSnapshot,
     LogLineIndexParams,
+    LogFilesMetadata,
+    LogEventIndex,
     LogsServiceDependencies
 } from "../../types/log-records/default-logs-service.js";
 import type {
+    LogDateEvents,
     LogFileParams,
     LogPageParams,
     LogRecord,
@@ -22,6 +25,8 @@ import type {
     LogServiceParams,
     LogValue
 } from "../../types/log-records/logs-service.js";
+
+const { logsNotFound } = API_ERROR;
 
 /**
  * Default filesystem log reader
@@ -31,6 +36,7 @@ import type {
 export default class DefaultLogsService implements LogsService {
     private static readonly LEVELS: readonly string[] = Object.values(LOG_LEVELS);
     private readonly dependencies: LogsServiceDependencies;
+    private readonly eventIndexes = new Map<LogService, Map<string, LogEventIndex>>();
 
     constructor({ logDirectory, logServicesDirectory }: LogsServiceDependencies) {
         this.dependencies = {
@@ -40,53 +46,49 @@ export default class DefaultLogsService implements LogsService {
     }
 
     async listLogDates({ service }: LogServiceParams) {
-        const dates = await this.findLogDates({ service });
-        const hash = createHash("sha256");
-        const availableDates: string[] = [];
-        for (const date of dates) {
-            try {
-                const file = await lstat(this.getLogPath({ service, date }));
-                if (file.isFile()) {
-                    const { dev, ino, size, mtimeMs, ctimeMs } = file;
-                    availableDates.push(date);
-                    hash.update(`${date}:${dev}:${ino}:${size}:${mtimeMs}:${ctimeMs}\n`);
-                }
-            } catch (error) {
-                if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-                    throw error;
-                }
+        const { files, version } = await this.getLogFilesMetadata({ service });
+        const indexes = this.eventIndexes.get(service) ?? new Map<string, LogEventIndex>();
+        this.eventIndexes.set(service, indexes);
+        const dates: LogDateEvents[] = [];
+        const availableDates = new Set<string>();
+        for (const { date, version: fileVersion } of files) {
+            let index = indexes.get(date);
+            if (index?.version !== fileVersion) {
+                index = { version: fileVersion, events: await this.readLogEvents({ service, date }) };
+                indexes.set(date, index);
+            }
+
+            availableDates.add(date);
+            dates.push({ date, events: index.events });
+        }
+
+        for (const date of indexes.keys()) {
+            if (!availableDates.has(date)) {
+                indexes.delete(date);
             }
         }
 
-        return { dates: availableDates, version: hash.digest("hex") };
+        return { dates, version };
     }
 
     async getVersion(params: LogServiceParams) {
-        const { version } = await this.listLogDates(params);
+        const { version } = await this.getLogFilesMetadata(params);
         return version;
     }
 
-    async readLogPage({ service, date, page = 1, level, knownVersion }: LogPageParams) {
-        const logPath = this.getLogPath({ service, date });
-        const directory = await lstat(dirname(logPath));
-        ApiError.handle([
-            {
-                condition: !directory.isDirectory(),
-                message: "No se encontraron registros",
-                status: 404,
-                apiError: API_ERROR.logsNotFound
-            }
-        ]);
-        const file = await open(logPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    async readLogPage({ service, date, page = 1, level, event, knownVersion }: LogPageParams) {
+        const file = await this.openLogPage({ service, date });
         try {
-            const { ino, size, mtimeMs } = await file.stat();
-            const version = `${service}:${date}:${page}:${level ?? "all"}:${ino}:${size}:${mtimeMs}`;
+            const { dev, ino, size, mtimeMs, ctimeMs } = await file.stat();
+            const version = createHash("sha256")
+                .update(JSON.stringify({ service, date, page, level, event, dev, ino, size, mtimeMs, ctimeMs }))
+                .digest("hex");
             if (knownVersion === version) {
                 return null;
             }
 
             const logFile = { service, date };
-            const matchingLines = await DefaultLogsService.indexMatchingLines({ file, size, logFile, level });
+            const matchingLines = await DefaultLogsService.indexMatchingLines({ file, size, logFile, level, event });
             const totalPages = Math.ceil(matchingLines.length / LOG_PAGE_SIZE);
             matchingLines.sort((first, second) => {
                 return second.timestamp.localeCompare(first.timestamp) || second.lineNumber - first.lineNumber;
@@ -99,6 +101,76 @@ export default class DefaultLogsService implements LogsService {
             }
 
             return { records, totalPages, nextPage: page < totalPages ? page + 1 : null, version };
+        } finally {
+            await file.close();
+        }
+    }
+
+    private async openLogPage(logFile: LogFileParams): Promise<LogFileSnapshot["file"]> {
+        const logPath = this.getLogPath(logFile);
+        try {
+            const directory = await lstat(dirname(logPath));
+            ApiError.handle([
+                {
+                    condition: !directory.isDirectory(),
+                    message: "No se encontraron registros",
+                    status: 404,
+                    apiError: logsNotFound
+                }
+            ]);
+            return await open(logPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+        } catch (error) {
+            const notFound = error instanceof Error && "code" in error && error.code === "ENOENT";
+            if (notFound) {
+                await lstat(this.getServiceDirectory(logFile));
+            }
+
+            ApiError.handle([
+                {
+                    condition: notFound,
+                    message: "No se encontraron registros",
+                    status: 404,
+                    apiError: logsNotFound,
+                    cause: error
+                }
+            ]);
+            throw error;
+        }
+    }
+
+    private async getLogFilesMetadata({ service }: LogServiceParams): Promise<LogFilesMetadata> {
+        const dates = await this.findLogDates({ service });
+        const hash = createHash("sha256");
+        const files: LogFilesMetadata["files"] = [];
+        for (const date of dates) {
+            try {
+                const file = await lstat(this.getLogPath({ service, date }));
+                if (file.isFile()) {
+                    const { dev, ino, size, mtimeMs, ctimeMs } = file;
+                    const version = `${date}:${dev}:${ino}:${size}:${mtimeMs}:${ctimeMs}`;
+                    files.push({ date, version });
+                    hash.update(`${version}\n`);
+                }
+            } catch (error) {
+                if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+                    throw error;
+                }
+            }
+        }
+
+        return { files, version: hash.digest("hex") };
+    }
+
+    private async readLogEvents(logFile: LogFileParams): Promise<string[]> {
+        const file = await open(this.getLogPath(logFile), constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+            const { size } = await file.stat();
+            const events = new Set<string>();
+            for await (const { event } of DefaultLogsService.indexLogLines({ file, size, logFile })) {
+                events.add(event);
+            }
+
+            return [...events].sort();
         } finally {
             await file.close();
         }
@@ -151,39 +223,44 @@ export default class DefaultLogsService implements LogsService {
     }
 
     private static async indexMatchingLines({
-        file,
-        size,
-        logFile,
-        level
+        level,
+        event,
+        ...snapshot
     }: LogLineIndexParams): Promise<IndexedLogLine[]> {
         const matchingLines: IndexedLogLine[] = [];
-        let offset = 0;
-        let lineNumber = 0;
-        for await (const line of DefaultLogsService.readLogLines({ file, size })) {
-            lineNumber += 1;
-            const { timestamp, level: recordLevel } = DefaultLogsService.parseLogRecord({
-                line: line.toString("utf8"),
-                logFile,
-                lineNumber
-            });
-            if (level === undefined || recordLevel === level) {
-                matchingLines.push({
-                    offset,
-                    length: line.length,
-                    lineNumber,
-                    timestamp: DefaultLogsService.getSortTimestamp(timestamp),
-                    level: recordLevel
-                });
+        for await (const line of DefaultLogsService.indexLogLines(snapshot)) {
+            if ((level === undefined || line.level === level) && (event === undefined || line.event === event)) {
+                matchingLines.push(line);
             }
-
-            offset += line.length + 1;
         }
 
         return matchingLines;
     }
 
+    private static async *indexLogLines({ file, size, logFile }: LogFileSnapshot): AsyncGenerator<IndexedLogLine> {
+        let offset = 0;
+        let lineNumber = 0;
+        for await (const line of DefaultLogsService.readLogLines({ file, size })) {
+            lineNumber += 1;
+            const { timestamp, level, event } = DefaultLogsService.parseLogRecord({
+                line: line.toString("utf8"),
+                logFile,
+                lineNumber
+            });
+            yield {
+                offset,
+                length: line.length,
+                lineNumber,
+                timestamp: DefaultLogsService.getSortTimestamp(timestamp),
+                level,
+                event
+            };
+            offset += line.length + 1;
+        }
+    }
+
     private static async readIndexedRecord({ file, line, logFile }: IndexedLogRecordParams): Promise<LogRecord> {
-        const { offset, length, lineNumber, timestamp, level } = line;
+        const { offset, length, lineNumber, timestamp, level, event } = line;
         const buffer = Buffer.alloc(length);
         let bytesRead = 0;
         while (bytesRead < length) {
@@ -196,7 +273,11 @@ export default class DefaultLogsService implements LogsService {
         }
 
         const record = DefaultLogsService.parseLogRecord({ line: buffer.toString("utf8"), logFile, lineNumber });
-        if (DefaultLogsService.getSortTimestamp(record.timestamp) !== timestamp || record.level !== level) {
+        if (
+            DefaultLogsService.getSortTimestamp(record.timestamp) !== timestamp ||
+            record.level !== level ||
+            record.event !== event
+        ) {
             throw new Error("Log file changed while reading the selected page");
         }
 

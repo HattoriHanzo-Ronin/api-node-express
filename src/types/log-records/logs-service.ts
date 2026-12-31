@@ -15,11 +15,13 @@ export type LogRecord = {
     readonly error?: LogValue;
 };
 
-export type LogDateListing = { readonly dates: string[]; readonly version: string };
+export type LogDateEvents = { readonly date: string; readonly events: readonly string[] };
+
+export type LogDateListing = { readonly dates: LogDateEvents[]; readonly version: string };
 
 export type LogServiceParams = { service: LogService };
 export type LogFileParams = LogServiceParams & { date: string };
-export type LogPageParams = LogFileParams & { page?: number; level?: LogLevel; knownVersion?: string };
+export type LogPageParams = LogFileParams & { page?: number; level?: LogLevel; event?: string; knownVersion?: string };
 
 export type LogPage = {
     readonly records: readonly LogRecord[];
