@@ -36,8 +36,8 @@
 * When an arrow function spans more than one line, use a block body with braces; use an explicit return when it must return a value
 * Do not write inline `if` statements; always use a block with braces
 * Preserve intentional `value == null` and `value != null` comparisons: they deliberately match both `null` and `undefined`; do not replace them solely to satisfy `eqeqeq`
-* Allow simple `if/else` statements when they clearly express two paths
-* Avoid `else if` chains and trees with new nested `if/else` statements inside both branches; prefer independent conditions, returns, or `continue` to keep the flow flat
+* Allow simple `if/else` statements when they clearly express two paths, and shallow nesting when it keeps the code clear
+* Avoid `else if` chains and deeply nested `if` trees. Prefer early returns, independent conditions, or `continue` when they simplify the code; do not flatten conditions at the cost of readability or added complexity
 * Use `switch` when it more clearly represents several discrete cases
 * If more code continues in the same block after an `if` block, add a blank line
 * Declare each variable with its own `const` or `let`; do not group multiple declarations in the same statement
@@ -82,13 +82,13 @@ Apply the principles of object-oriented programming encapsulation consistently, 
 
 ### 2. Getters and setters
 
-* Use getters to expose encapsulated properties when access to them is needed.
-* Implement setters only when a property is intended to be modifiable.
-* Do not indiscriminately generate getters and setters for every property.
-* Prefer native TypeScript accessors (`get` and `set`) over traditional Java methods (`getX()` and `setX()`) for simple access.
-* Always declare getters and setters at the end of the public section of the class, immediately before private methods.
+* Expose encapsulated state only when access is needed; use explicit `getX()` methods when the access is defined by a behavior interface.
+* Implement setters or explicit `setX(...)` methods only when external modification is part of the public contract.
+* Do not indiscriminately generate native accessors or getter/setter methods for every property.
+* Use explicit `getX()` and `setX(...)` methods when implementing a behavior interface. Outside those contracts, prefer native TypeScript accessors (`get` and `set`) for simple access.
+* Declare native accessors and explicit getter/setter methods at the end of the public section of the class, immediately before private methods.
 * Use specific methods when a modification represents a business operation or involves significant side effects.
-* Do not allow external modification of properties that should only be read.
+* Do not allow external modification of read-only state through either native setters or explicit write methods.
 
 ### 3. DTOs and data contracts
 
@@ -97,7 +97,7 @@ Apply the principles of object-oriented programming encapsulation consistently, 
 * Expose their values through getters and allow modifications through setters when appropriate.
 * Use getters only for read-only properties.
 * Avoid unnecessary setters in immutable DTOs.
-* Plain objects, interfaces, types, and configuration structures may use properties directly, without needing to create artificial classes or accessors.
+* Plain objects, data interfaces, types, and configuration structures may use properties directly, without needing to create artificial classes or accessors.
 * Maintain the property names and types established in public contracts.
 * Ensure that introducing getters and setters does not alter DTO serialization or deserialization.
 * When a DTO must be converted to JSON, ensure its properties are correctly included, using an appropriate serialization mechanism when necessary.
@@ -106,8 +106,8 @@ Apply the principles of object-oriented programming encapsulation consistently, 
 
 * Interfaces must define public contracts without exposing internal implementation details.
 * Do not bind an interface or its public data types to an implementation-specific package or technology; use a generic parameter when the implementation determines the type, as with token providers and socket gateways.
-* Declare properties as `readonly` when consumers should only read them.
-* Public getters and setters can be represented as properties in interfaces.
+* Interfaces that describe class behavior expose methods only, not instance properties or native `get`/`set` accessor signatures. Expose read access through explicit methods such as `getRevision(): number`; declare `setX(...)` methods only when modification is part of the contract.
+* Interfaces for data, DTOs, or dependencies may declare properties; mark them `readonly` when consumers should only read them.
 * Do not include `private` or `protected` members in interfaces.
 * Child classes should preferably use the available getters, setters, or methods, avoiding direct manipulation of inherited properties when controlled access exists.
 * Use `protected` only when inheritance justifies it.
@@ -115,9 +115,9 @@ Apply the principles of object-oriented programming encapsulation consistently, 
 ### 5. Compatibility and refactoring
 
 * Maintain existing public contracts whenever possible.
-* Prefer native getters when they improve encapsulation without changing the syntax used by consumers.
+* Outside behavior interface contracts, prefer native getters when they improve encapsulation without changing the syntax used by consumers.
 * Do not modify public contracts for aesthetic reasons alone.
-* Review compatibility before replacing public properties with getters or setters.
+* Review compatibility before replacing public properties with native accessors or explicit getter/setter methods.
 * Consider serialization, enumerability, mutability, and runtime behavior.
 * Avoid refactorings that add complexity without genuinely improving the architecture.
 
@@ -161,10 +161,10 @@ Prioritize architectural consistency, maintainability, and compatibility over th
 * Before documenting a parameter, check its contract and existing types; do not infer or redefine the contract from local use
 * Avoid generic types when a more precise alternative exists
 * Document base types such as `ApiResponse` and `ApiErrorResponse`
-* Document interfaces reused throughout the application
-* Document types whose purpose is not obvious
+* Document shared data types whose purpose is not obvious
 * Do not document CRUD DTOs, such as `LoginRequest`, `UserResponse`, or `UpdateDeviceRequest`
-* Do not document interfaces whose name clearly explains their purpose
+* Behavior interfaces implemented by classes always require a declaration header, even when their name explains their purpose
+* Data types and interfaces, including DTOs, component props, context values, configuration, state, and dependencies, do not require class-style headers or `@author`; add brief documentation only when their purpose needs explanation or a base type is explicitly required to be documented
 * Do not document `params` as an intermediate object
 * Document `params.id`, `params.data`, etc. directly
 * Do not add `@returns` if the function does not explicitly return anything
@@ -175,6 +175,7 @@ Prioritize architectural consistency, maintainability, and compatibility over th
 ### Classes
 
 * All public classes must be documented
+* Behavior interfaces implemented by classes must use the same multiline declaration header as classes, with a brief responsibility description and `@author`; keep method contract documentation on the interface
 * The description must be brief and direct
 * Do not use a period at the end of descriptions
 
