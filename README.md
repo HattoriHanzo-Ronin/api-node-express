@@ -240,6 +240,12 @@ The server publishes changes only for the subscribed entities. Database notifica
 
 Uploads are parsed as multipart streams and files may be sent individually through ordered, offset-based requests without writing intermediate data to local storage. The API cleans up files created by a failed or abandoned upload. Download sessions return a recursive manifest. Clients download each file individually and may pass a byte offset. A failed download invalidates its session. When SFTP disconnects after the response has started, the download stream closes.
 
+`FTP_TRANSFER_SESSION_TIMEOUT` limits inactivity between upload or download requests. Its timer pauses while any request in that transfer session is active, including time spent waiting for a connection, and restarts when the last active request ends. A transfer can therefore exceed this interval while uploading or downloading. SFTP connection pool inactivity is configured separately through `FTP_IDLE_TIMEOUT`.
+
+`FTP_DOWNLOAD_READ_BUFFER_SIZE` sets the download SFTP reader's `highWaterMark` in bytes. The example configuration uses `10485760` (10 MiB). This controls the reader's buffering threshold; SFTP requests and HTTP writes can have different sizes.
+
+`FTP_UPLOAD_WRITE_BUFFER_SIZE` sets the upload SFTP writer's `highWaterMark` in bytes. The example configuration uses `52428800` (50 MiB). `FTP_MAX_UPLOAD_CHUNK_SIZE` separately limits the bytes accepted in each upload request.
+
 Router control panel sessions are created through `POST /devices/:id/cpanel` with a validated `clientType`, optional `language` and theme. The API obtains router credentials internally and returns a public noVNC viewer URL with the session identifier and expiry. `POST /devices/cpanel/:sessionId/navigation` accepts `back` or `reload`, and `DELETE /devices/cpanel/:sessionId` closes the session. Closing, replacing or expiring a session closes its VNC connections and status stream. The API is the only consumer of the cPanel service session API, and the browser viewer uses the service's dedicated, revocable JWT and never receives router credentials.
 
 ### SFTP operation recovery
@@ -249,6 +255,8 @@ The API records file operation state in PostgreSQL so work interrupted by an API
 Moves use SFTP rename within a filesystem. When the local SFTP monitor reports a cross-filesystem rename failure, the API copies the affected entries and deletes their originals after the copy completes. The API receives those reports through `SFTP_MONITOR_SOCKET`. The socket probe uses `SFTP_MONITOR_PROBE_TIMEOUT` in milliseconds.
 
 When a write fails, the API can correlate a generic SFTP failure with a storage error reported by the monitor. An exceeded quota (`EDQUOT`) returns HTTP `507` with `FTP_QUOTA_EXCEEDED`. A full filesystem (`ENOSPC`) returns HTTP `507` with `FTP_STORAGE_FULL`. The API attempts any applicable rollback before sending the error response.
+
+A confirmed upload storage error is retained for `FTP_TRANSFER_SESSION_TIMEOUT` from its detection so subsequent requests from the same owner receive the original `507` after cleanup. Returning that retained error preserves its original log without emitting another record for each request.
 
 A disconnected SFTP server normally returns HTTP `503` with `FTP_POOL_RESTORE_FAILED`. When a persisted copy, move, delete, mkdir or rename will resume in the background, the API returns HTTP `500` with the corresponding `FTP_<OPERATION>_INTERRUPTED` code and a message in `details` explaining that it will resume on reconnection. Operation errors are reported to the requesting client or logged for background work. After any applicable cleanup, they end the operation.
 
