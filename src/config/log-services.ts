@@ -1,5 +1,6 @@
 const LOG_SERVICES = Object.freeze({
     mainApi: "main-api",
+    apiSpring: "api-spring",
     thumbnailGenerator: "thumbnail-generator",
     routerCpanelService: "router-cpanel-service"
 } as const);
