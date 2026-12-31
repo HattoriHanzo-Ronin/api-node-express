@@ -6,7 +6,11 @@ import type { ITask } from "pg-promise";
 import UsersFacade from "../../src/facades/impl/default-users-facade.js";
 import type { UsersFacadeDependencies } from "../../src/types/users/default-users-facade.js";
 import type { VerifiedAccessToken } from "../../src/types/auth/auth-facade.js";
+import type { UpdateUser } from "../../src/types/users/users-facade.js";
+import ApiError from "../../src/utils/error/api-error.js";
+import API_ERROR from "../../src/config/errors.js";
 
+const { aclPermissionDenied, userIncorrectPassword } = API_ERROR;
 const CLIENT_TX = {} as ITask<unknown>;
 const ADMIN_FTP: VerifiedAccessToken = {
     iat: 1_800_000_000,
@@ -15,6 +19,14 @@ const ADMIN_FTP: VerifiedAccessToken = {
     roles: ["ADMIN"],
     scope: ["FTP"]
 };
+const USER_PROFILES = [
+    {
+        profile: "regular user",
+        authUser: { id: "1", roles: ["FTP"], iat: ADMIN_FTP.iat, exp: ADMIN_FTP.exp }
+    },
+    { profile: "limited administrator", authUser: ADMIN_FTP },
+    { profile: "superadministrator", authUser: { ...ADMIN_FTP, scope: ["ADMIN"] } }
+] satisfies { profile: string; authUser: VerifiedAccessToken }[];
 const createUsersServiceMock = () => ({
     getAll: vi.fn(),
     getById: vi.fn(),
@@ -209,14 +221,38 @@ describe("UsersFacade", () => {
             ).rejects.toThrow("No tiene permisos para realizar esa acción");
         });
 
-        it("should require a password challenge when a user changes his own password", async () => {
+        it.each(USER_PROFILES)("rejects a direct own-password update for $profile", async ({ authUser }) => {
+            usersMapper.userToDomain.mockReturnValue({ roles: authUser.roles, scope: authUser.scope });
             await expect(
-                usersFacade.update({
-                    authUser: { iat: 1_800_000_000, exp: 1_900_000_000, id: "1", roles: ["FTP"], scope: ["FTP"] },
-                    data: { id: "1", password: "NewPassword123!" }
-                })
-            ).rejects.toThrow("No tiene permisos para realizar esa acción");
+                usersFacade.update({ authUser, data: { id: authUser.id, password: "NewPassword123!" } })
+            ).rejects.toMatchObject({ code: aclPermissionDenied, status: 403 });
+            expect(usersService.update).not.toHaveBeenCalled();
         });
+
+        it("allows a limited administrator to update his own username", async () => {
+            usersMapper.userToDomain.mockReturnValue({ roles: ["ADMIN"], scope: ["FTP"] });
+            await expect(
+                usersFacade.update({ authUser: ADMIN_FTP, data: { id: ADMIN_FTP.id, username: "updated" } })
+            ).resolves.toEqual({ id: "1", username: "updated" });
+            expect(usersService.update).toHaveBeenCalledWith({
+                clientTx: CLIENT_TX,
+                id: ADMIN_FTP.id,
+                data: { username: "updated" }
+            });
+            expect(userRolesFacade.replace).not.toHaveBeenCalled();
+        });
+
+        it.each([{ roles: ["FTP"] }, { scope: ["FTP", "NET"] }, { active: true }] satisfies Partial<UpdateUser>[])(
+            "rejects restricted own-account fields for a limited administrator (%j)",
+            async (data) => {
+                usersMapper.userToDomain.mockReturnValue({ roles: ["ADMIN"], scope: ["FTP"] });
+                await expect(
+                    usersFacade.update({ authUser: ADMIN_FTP, data: { id: ADMIN_FTP.id, ...data } })
+                ).rejects.toMatchObject({ code: aclPermissionDenied, status: 403 });
+                expect(usersService.update).not.toHaveBeenCalled();
+                expect(userRolesFacade.replace).not.toHaveBeenCalled();
+            }
+        );
 
         it("should allow an admin to change another user's password", async () => {
             usersMapper.userToDomain.mockReturnValue({ roles: ["FTP"], scope: [] });
@@ -238,15 +274,16 @@ describe("UsersFacade", () => {
             ).rejects.toThrow("No tiene permisos para realizar esa acción");
         });
 
-        it("should fail when admin updates user outside managed scope", async () => {
-            usersMapper.userToDomain.mockReturnValue({ roles: ["NET"] });
-            await expect(
-                usersFacade.update({
-                    authUser: { iat: 1_800_000_000, exp: 1_900_000_000, id: "1", roles: ["ADMIN"], scope: ["FTP"] },
-                    data: { id: "2", username: "updated" }
-                })
-            ).rejects.toThrow("No tiene permisos para realizar esa acción");
-        });
+        it.each([{ username: "updated" }, { password: "NewPassword123!" }])(
+            "rejects an update outside the administrator scope (%j)",
+            async (data) => {
+                usersMapper.userToDomain.mockReturnValue({ roles: ["NET"] });
+                await expect(
+                    usersFacade.update({ authUser: ADMIN_FTP, data: { id: "2", ...data } })
+                ).rejects.toMatchObject({ code: aclPermissionDenied, status: 403 });
+                expect(usersService.update).not.toHaveBeenCalled();
+            }
+        );
 
         it("should allow super admin to update roles", async () => {
             usersMapper.userToDomain.mockReturnValue({ roles: ["ADMIN"], scope: ["ADMIN"] });
@@ -300,17 +337,10 @@ describe("UsersFacade", () => {
     });
 
     describe("changePassword", () => {
-        it("should check current password and update it", async () => {
-            const authUser: VerifiedAccessToken = {
-                iat: 1_800_000_000,
-                exp: 1_900_000_000,
-                id: "1",
-                roles: ["FTP"],
-                scope: ["FTP"]
-            };
-            usersService.checkPassword.mockResolvedValue(undefined);
-            vi.spyOn(usersFacade, "update").mockResolvedValue({ username: "user" });
-
+        it.each(USER_PROFILES)("checks and changes the own password for $profile", async ({ authUser }) => {
+            usersService.getById.mockResolvedValue({ id: authUser.id, username: "user" });
+            usersService.update.mockResolvedValue({ id: authUser.id, username: "user" });
+            usersMapper.userToDomain.mockReturnValue({ roles: authUser.roles, scope: authUser.scope });
             await expect(
                 usersFacade.changePassword({
                     authUser,
@@ -318,26 +348,34 @@ describe("UsersFacade", () => {
                     newPassword: "NewPassword123!"
                 })
             ).resolves.toBeUndefined();
-            expect(usersService.checkPassword).toHaveBeenCalledWith({ id: "1", password: "Password123!" });
-            expect(usersFacade.update).toHaveBeenCalledWith({
-                authUser,
-                data: { id: "1", password: "NewPassword123!" },
-                changePassword: true
+            expect(usersService.checkPassword).toHaveBeenCalledWith({ id: authUser.id, password: "Password123!" });
+            expect(usersService.update).toHaveBeenCalledWith({
+                clientTx: CLIENT_TX,
+                id: authUser.id,
+                data: { password: "NewPassword123!" }
             });
+            expect(usersService.checkPassword).toHaveBeenCalledBefore(usersService.update);
+            expect(userRolesFacade.replace).not.toHaveBeenCalled();
+            expect(socketSessionsFacade.notify).toHaveBeenCalledWith({ versions: { users: "4" } });
         });
 
-        it("should not update when current password is incorrect", async () => {
-            usersService.checkPassword.mockRejectedValue(new Error("Contraseña incorrecta"));
-            const update = vi.spyOn(usersFacade, "update");
-
+        it.each(USER_PROFILES)("rejects an incorrect current password for $profile", async ({ authUser }) => {
+            const error = new ApiError({
+                message: "Contraseña incorrecta",
+                status: 401,
+                apiError: userIncorrectPassword
+            });
+            usersService.checkPassword.mockRejectedValue(error);
             await expect(
                 usersFacade.changePassword({
-                    authUser: { iat: 1_800_000_000, exp: 1_900_000_000, id: "1", roles: ["FTP"] },
+                    authUser,
                     currentPassword: "WrongPassword1!",
                     newPassword: "NewPassword123!"
                 })
-            ).rejects.toThrow("Contraseña incorrecta");
-            expect(update).not.toHaveBeenCalled();
+            ).rejects.toBe(error);
+            expect(usersService.getById).not.toHaveBeenCalled();
+            expect(usersService.update).not.toHaveBeenCalled();
+            expect(socketSessionsFacade.notify).not.toHaveBeenCalled();
         });
     });
 
