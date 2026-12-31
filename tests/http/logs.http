@@ -1,17 +1,24 @@
 @baseUrl = http://localhost:60004/api/logs
 @adminToken = PASTE_ADMIN_ACCESS_TOKEN_WITH_ADMIN_SCOPE
+@service = main-api
+# Services: main-api, api-spring, thumbnail-generator, router-cpanel-service
 @date = 2026-12-10
+@event = sftp.operation.failed
 @etag = PASTE_QUOTED_ETAG
 
-### List available UTC dates
-GET {{baseUrl}}?service=main-api
+### List available UTC dates and their event names
+GET {{baseUrl}}?service={{service}}
 Authorization: Bearer {{adminToken}}
 
 ### Read the first page of warnings for the selected date
-GET {{baseUrl}}?service=main-api&date={{date}}&page=1&level=warn
+GET {{baseUrl}}?service={{service}}&date={{date}}&page=1&level=warn
 Authorization: Bearer {{adminToken}}
 
 ### Check whether that page has changed
-GET {{baseUrl}}?service=main-api&date={{date}}&page=1&level=warn
+GET {{baseUrl}}?service={{service}}&date={{date}}&page=1&level=warn
 Authorization: Bearer {{adminToken}}
 If-None-Match: {{etag}}
+
+### Filter by an event and log level for the selected date
+GET {{baseUrl}}?service={{service}}&date={{date}}&page=1&level=error&event={{event}}
+Authorization: Bearer {{adminToken}}
